@@ -302,14 +302,14 @@ def _main(argv=None):
                 parser.error("Only resettable reference environments are supported by this CLI")
             if spec.environment in ("gates", "targets") and default_profile:
                 parser.error("Specify a separate --profile for this game")
-            from .actions import ActionCapabilities, action_authorized
-            factory = games[spec.environment][0]
-            caps = getattr(factory, "action_capabilities", ActionCapabilities(factory.allowed_keys))
+            from .actions import capabilities_for, action_authorized
+            caps = capabilities_for(games[spec.environment][0])
             if not action_authorized(caps, spec.skill.action):
                 parser.error("Experiment key or action not authorized for this environment")
             print(store.enqueue(spec))
         elif args.command == "experiment-propose":
-            print(json.dumps(store.propose(game)))
+            from .actions import capabilities_for
+            print(json.dumps(store.propose(game, capabilities=capabilities_for(games[game][0]))))
         elif args.command == "experiment-run":
             if not 1 <= args.limit <= 100:
                 parser.error("Invalid trial limit")
