@@ -40,7 +40,7 @@ class RandomDuelPolicy:
         return Decision(Action(self.rng.choice(allowed_keys)))
 
 
-def play_match(root,candidate,opponent,*,seed,role,sampler=None,opponent_id=None):
+def play_match(root,candidate,opponent,*,seed,role,sampler=None,opponent_id=None,generation=None,parent=None):
     """Dedicated offline broker. Native terminal result credits the last own action.
 
     Each policy sees only its own rendered observation, the authorized keys,
@@ -52,6 +52,11 @@ def play_match(root,candidate,opponent,*,seed,role,sampler=None,opponent_id=None
         raise ValueError("Invalid candidate sampler")
     if sampler is not None and seed not in SPLIT_SEEDS["train"]:
         raise ValueError("Self-play training must use reserved train seeds")
+    if sampler is not None and (type(generation) is not int or not 1<=generation<=MAX_GENERATIONS or
+            any(not isinstance(v,str) or not DIGEST.fullmatch(v) for v in (parent,opponent_id))):
+        raise ValueError("Invalid training generation binding")
+    if sampler is None and (generation is not None or parent is not None):
+        raise ValueError("Evaluation cannot carry training generation binding")
     env=TakeawayDuel()
     rec=None
     pending=None
@@ -63,7 +68,7 @@ def play_match(root,candidate,opponent,*,seed,role,sampler=None,opponent_id=None
         for obs in initial_observations:
             rec.frame(obs)
         rec.event("configuration",mode="selfplay-train" if sampler else "selfplay-evaluate",
-                  seed=seed,candidate_role=role,opponent=opponent_id,capabilities=CAPS.describe(),
+                  seed=seed,candidate_role=role,opponent=opponent_id,generation=generation,parent=parent,capabilities=CAPS.describe(),
                   initial_frames=initial)
         winner=None
         moves=[]
@@ -102,7 +107,7 @@ def play_match(root,candidate,opponent,*,seed,role,sampler=None,opponent_id=None
             raise ValueError("Self-play trajectory differs from recorded match")
         rec.event("match_end",winner=winner,candidate_reward=score,plies=len(moves),terminal=True,reward_source="native")
         return dict(session=rec.id,seed=seed,role=role,winner=winner,reward=score,plies=len(moves),
-                    initial_frame=initial[role],opponent=opponent_id)
+                    initial_frame=initial[role],opponent=opponent_id,generation=generation,parent=parent)
     except BaseException as exc:
         if rec is not None:
             try:
@@ -181,7 +186,7 @@ def validate_training_audit(profile,training,generation,parent,pool):
         role=index%2
         rival=pool[(index//(2*len(seeds)))%len(pool)]
         if (not isinstance(row,dict) or row.get("seed")!=seed or type(row.get("role")) is not int or row["role"]!=role
-                or row.get("opponent")!=rival or type(row.get("winner")) is not int or row["winner"] not in (0,1)
+                or row.get("opponent")!=rival or row.get("generation")!=generation or row.get("parent")!=parent or type(row.get("winner")) is not int or row["winner"] not in (0,1)
                 or type(row.get("reward")) is not int or row["reward"]!=(1 if row["winner"]==role else -1)
                 or type(row.get("plies")) is not int or not 1<=row["plies"]<=MAX_PLIES):
             raise ValueError("Invalid self-play match audit")
@@ -199,7 +204,7 @@ def validate_training_audit(profile,training,generation,parent,pool):
         cfg=config[0]
         initial=cfg.get("initial_frames")
         if (cfg.get("mode")!="selfplay-train" or cfg.get("seed")!=seed or cfg.get("candidate_role")!=role or
-                cfg.get("opponent")!=rival or cfg.get("capabilities")!=CAPS.describe() or
+                cfg.get("opponent")!=rival or cfg.get("generation")!=generation or cfg.get("parent")!=parent or cfg.get("capabilities")!=CAPS.describe() or
                 not isinstance(initial,list) or len(initial)!=2 or initial[role]!=row.get("initial_frame")):
             raise ValueError("Self-play recording scope differs")
         for digest in initial:
@@ -270,11 +275,16 @@ class SelfplayStore:
         candidate,training=checkpoints.load(ident,device=device)
         validate_training_audit(self.profile,training,generation,parent,pool)
         current,_=checkpoints.load(parent,device=device)
+        before=(state_digest(candidate),state_digest(current))
         report=dict(head_to_head=tournament(candidate,current,split="development"),
                     candidate_random=tournament(candidate,None,split="development",random_opponent=True),
                     champion_random=tournament(current,None,split="development",random_opponent=True))
+        if before!=(state_digest(candidate),state_digest(current)):
+            raise RuntimeError("Frozen evaluation policy changed")
         promoted=promotion_gate(report)
-        payload=canonical(report)
+        payload=canonical(dict(schema_version=1,generation=generation,checkpoint=ident,parent=parent,
+                               runtime=dict(device=device,torch_version=str(torch.__version__),pillow_version=pillow_version),
+                               report=report))
         if len(payload.encode())>1024*1024:
             raise ValueError("Self-play report exceeds budget")
         with closing(self.connect(write=True)) as db,db:
@@ -304,8 +314,17 @@ class SelfplayStore:
             else:
                 if not isinstance(payload,str):
                     raise ValueError("Missing self-play promotion report")
-                report=json.loads(payload)
-                if canonical(report)!=payload or bool(promoted)!=promotion_gate(report):
+                envelope=json.loads(payload)
+                if (not isinstance(envelope,dict) or set(envelope)!={"schema_version","generation","checkpoint","parent","runtime","report"} or
+                        envelope["schema_version"]!=1 or envelope["generation"]!=generation or envelope["checkpoint"]!=ident or
+                        envelope["parent"]!=parent or canonical(envelope)!=payload):
+                    raise ValueError("Self-play promotion identity differs")
+                runtime=envelope["runtime"]
+                if (not isinstance(runtime,dict) or set(runtime)!={"device","torch_version","pillow_version"} or
+                        any(not isinstance(v,str) or not v for v in runtime.values())):
+                    raise ValueError("Invalid self-play promotion runtime")
+                report=envelope["report"]
+                if bool(promoted)!=promotion_gate(report):
                     raise ValueError("Self-play promotion history differs")
             if promoted:
                 champion=ident
@@ -345,7 +364,7 @@ def train_selfplay(root,*,generations=2,matches=256,seed=0,device="cpu"):
             opponent_id=pool[(index//(2*len(seeds)))%len(pool)]
             sampler=SamplingActor(candidate,rng)
             row=play_match(root,candidate,frozen[opponent_id],seed=match_seed,role=role,
-                           sampler=sampler,opponent_id=opponent_id)
+                           sampler=sampler,opponent_id=opponent_id,generation=generation,parent=champion_id)
             audit.append(row)
             trajectories.append(tuple(sampler.trials))
             if len(trajectories)==ROLLOUTS or index==matches-1:
