@@ -137,11 +137,20 @@ class CreditPolicy:
 
 class CreditStore:
     """Atomic episode audit and cumulative values, separate from champion evidence."""
-    def __init__(self, profile, game, caps):
+    def __init__(self, profile, game, caps, *, create=True):
         self.profile = profile
         self.scope = canonical(dict(game=game, capabilities=caps.describe(), gamma=GAMMA, schema_version=1))
         self.caps = caps
         profile.check_environment(game)
+        if not create:
+            with closing(profile.connect()) as db:
+                exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='credit_scope'").fetchone()
+                if not exists:
+                    raise ValueError("No trained credit policy; run credit-train first")
+                row = db.execute("SELECT scope FROM credit_scope WHERE id=1").fetchone()
+                if row is None or row[0] != self.scope:
+                    raise ValueError("Credit policy scope changed")
+            return
         with closing(profile.connect()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS credit_scope (id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL);
@@ -192,6 +201,8 @@ class CreditStore:
         if len(trials) != result.steps or len(trials) > MAX_STEPS:
             raise ValueError("Incomplete trajectory feedback")
         for trial in trials:
+            if not isinstance(trial, Trial):
+                raise ValueError("Invalid trajectory entry")
             self._authorize(trial.action)
         estimates = returns(trials) if trials else None
         accepted = estimates is not None and result.terminal and not result.unknown_rewards
@@ -199,6 +210,12 @@ class CreditStore:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT COUNT(*) FROM credit_episodes").fetchone()[0] != revision:
                 raise RuntimeError("Credit policy changed; retry from latest snapshot")
+            evidence = db.execute("""SELECT step,before_hash,key,reward,reward_source
+                FROM evidence WHERE session=? ORDER BY step LIMIT ?""",
+                (result.session,MAX_STEPS+1)).fetchall()
+            expected = [(i,t.state,t.action,t.reward,t.source) for i,t in enumerate(trials)]
+            if evidence != expected:
+                raise ValueError("Trajectory feedback disagrees with recorded evidence")
             db.execute("INSERT INTO credit_episodes VALUES (?,?,?,?,?)",
                        (revision+1,result.session,seed,int(accepted),canonical([asdict(t) for t in trials])))
             if accepted:
@@ -248,7 +265,11 @@ def train_credit(profile, game, *, episodes=16, max_steps=40):
         accepted = store.commit(revision,seed,result,policy.trials)
         rows.append(dict(session=result.session,seed=seed,steps=result.steps,reward=result.reward,
                          terminal=result.terminal,accepted=bool(accepted)))
-        revision,values = store.snapshot()
+        if accepted:
+            for key, value in returns(policy.trials):
+                total, count = values.get(key, (0.0,0))
+                values[key] = (total+value,count+1)
+        revision += 1
     return dict(game=game,episodes=rows,revision=revision,state_actions=len(values),
                 accepted=sum(row["accepted"] for row in rows),promotion=False)
 
@@ -258,7 +279,7 @@ def evaluate_credit(profile, game, *, split="holdout", max_steps=40):
     if split not in ("development","holdout"):
         raise ValueError("Invalid credit evaluation split")
     factory,goal,caps = _settings(game,max_steps)
-    revision,values = CreditStore(profile,game,caps).snapshot()
+    revision,values = CreditStore(profile,game,caps,create=False).snapshot()
     arms = {"baseline":{}, "candidate":values}
     rows = {name:[] for name in arms}
     with TemporaryDirectory(prefix="cv-play-credit-") as root:
