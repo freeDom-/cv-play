@@ -7,7 +7,7 @@ torch=pytest.importorskip("torch")
 
 from cvplay.actions import ActionCapabilities
 from cvplay.actor_benchmark import ActorChallenge
-from cvplay.actor_critic import action_catalog,ActorTrial,SamplingActor,trajectory_returns
+from cvplay.actor_critic import action_catalog,ActorTrial,SamplingActor,trajectory_returns,ActorCriticTrainer
 from cvplay.actor_training import train_actor,evaluate_actor
 from cvplay.algorithms import create_algorithm
 from cvplay.benchmark_games import SPLIT_SEEDS
@@ -46,7 +46,15 @@ def test_parameterized_catalog_and_native_feedback():
     sample.observe_action_outcome(obs,action,Outcome(1,True),"native")
     assert trajectory_returns(sample.trials)==[1.]
     with pytest.raises(ValueError):
-        trajectory_returns([ActorTrial(obs.png,0,1,False)])
+        sample.decide_action(obs,env.action_capabilities,[],"")
+    with pytest.raises(ValueError):
+        trajectory_returns([ActorTrial(obs.png,0,1,True,"visual_proxy",0)])
+    trainer=ActorCriticTrainer(policy)
+    trainer.update([sample.trials])
+    with pytest.raises(ValueError,match="stale"):
+        trainer.update([sample.trials])
+    with pytest.raises(ValueError):
+        trajectory_returns([ActorTrial(obs.png,0,1,False,"native",0)])
     with pytest.raises(ValueError):
         policy.decide_action(obs,caps,[],"")
 
@@ -85,3 +93,17 @@ def test_actor_learns_authorized_click_and_hold(tmp_path,monkeypatch):
     profile.set_setting("actor_manifest",{})
     with pytest.raises(ValueError,match="manifest"):
         evaluate_actor(root,training["checkpoint"])
+
+
+def test_actor_aggregate_rollout_limit(monkeypatch):
+    from cvplay import actor_critic
+    env=ActorChallenge()
+    env.reset(SPLIT_SEEDS["train"][0])
+    obs=env.observe()
+    policy=create_algorithm("actor-critic-v1",capabilities=env.action_capabilities,seed=1)
+    trainer=ActorCriticTrainer(policy)
+    trial=ActorTrial(obs.png,0,1,True,"native",0)
+    monkeypatch.setattr(actor_critic,"MAX_ROLLOUT_BYTES",len(obs.png))
+    with pytest.raises(ValueError,match="byte budget"):
+        trainer.update([[trial],[trial]])
+    assert trainer.updates==0
