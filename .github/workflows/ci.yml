@@ -62,4 +62,4 @@ jobs:
       - run: python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -e ".[dev,neural]"
       - run: python -c "import torch; assert torch.version.cuda is None"
-      - run: python -m pytest -q tests/test_neural.py tests/test_algorithms.py
+      - run: python -m pytest -q tests/test_neural.py tests/test_dqn.py tests/test_algorithms.py

@@ -76,3 +76,15 @@ def test_replay_rejects_incomplete_and_corrupt_storage(tmp_path):
     path.write_text("\n".join(lines[:-1])+"\n")
     with pytest.raises(ValueError, match="completed"):
         store.ingest(unfinished.session)
+
+
+def test_replay_terminal_tampering_is_rejected(tmp_path):
+    profile=Profile(tmp_path)
+    profile.bind_environment("stages")
+    training=episode(profile)
+    store=ReplayStore(profile)
+    assert store.ingest(training.session)
+    with store.connect() as db:
+        db.execute("UPDATE transitions SET terminal=1-terminal")
+    with pytest.raises(ValueError,match="terminal"):
+        store.sample(32,0)

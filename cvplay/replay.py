@@ -71,7 +71,7 @@ def _scope(profile, capabilities):
         row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
     if not row or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", row[0]):
         raise ValueError("Replay requires a bound environment")
-    if row[0] not in ("stages", "gates", "targets", "markers", "anchors", "moving", "tictactoe", "platformer", "workshop"):
+    if row[0] not in ("stages", "gates", "targets", "markers", "anchors", "moving", "tictactoe", "platformer", "workshop", "neural-chain"):
         raise ValueError("Replay v1 supports offline reference profiles only")
     if not isinstance(capabilities, ActionCapabilities):
         raise ValueError("Invalid replay capabilities")
@@ -161,6 +161,31 @@ def _episode(profile, session):
     return scope, rows, size
 
 
+def _recorded_terminals(profile,session):
+    if not isinstance(session,str) or not SESSION.fullmatch(session):
+        raise ValueError("Invalid replay session")
+    path = profile.root/"sessions"/session/"events.jsonl"
+    events = [json.loads(line) for line in _read(path,MAX_LOG_BYTES).splitlines()]
+    if not events or any(not isinstance(e,dict) for e in events) or events[-1].get("event")!="session_end" or any(e.get("event")=="session_error" for e in events):
+        raise ValueError("Replay source recording is incomplete")
+    config=[e for e in events if e.get("event")=="configuration"]
+    if len(config)!=1 or config[0].get("mode")!="train" or config[0].get("learn") is not True:
+        raise ValueError("Replay source is not training")
+    rows=[e for e in events if e.get("event")=="action_result"]
+    if not 1<=len(rows)<=MAX_EPISODE_STEPS or events[-1].get("steps")!=len(rows):
+        raise ValueError("Replay source trajectory differs")
+    values=[]
+    for index,row in enumerate(rows):
+        if type(row.get("step")) is not int or row["step"]!=index or type(row.get("terminal")) is not bool:
+            raise ValueError("Invalid replay terminal evidence")
+        if row["terminal"] and index!=len(rows)-1:
+            raise ValueError("Premature replay terminal evidence")
+        values.append(row["terminal"])
+    if events[-1].get("terminal") is not values[-1]:
+        raise ValueError("Replay terminal evidence differs")
+    return values
+
+
 class ReplayStore:
     """Atomic episode import, whole-episode FIFO eviction and seeded native sampling.
 
@@ -233,6 +258,7 @@ class ReplayStore:
             if len(ids) > MAX_TRANSITIONS:
                 raise ValueError("Replay capacity exceeded")
             result = []
+            terminal_cache = {}
             for episode, step in random.Random(seed).sample(ids, min(count,len(ids))):
                 session,before,after,action,reward,source,terminal = db.execute(
                     "SELECT e.session,CASE WHEN length(t.before)<=? THEN t.before END,CASE WHEN length(t.after)<=? THEN t.after END,t.action,t.reward,t.source,t.terminal FROM transitions t JOIN episodes e ON e.ordinal=t.episode WHERE t.episode=? AND t.step=?",
@@ -245,5 +271,10 @@ class ReplayStore:
                     recorded = evidence_db.execute("SELECT before_hash,after_hash,key,reward,reward_source FROM evidence WHERE session=? AND step=?", (session,step)).fetchone()
                 if recorded != (hashlib.sha256(before).hexdigest(),hashlib.sha256(after).hexdigest(),action,reward,source):
                     raise ValueError("Stored replay transition disagrees with training evidence")
+                if session not in terminal_cache:
+                    terminal_cache[session] = _recorded_terminals(self.profile,session)
+                original = terminal_cache[session]
+                if type(step) is not int or not 0<=step<len(original) or bool(terminal) is not original[step]:
+                    raise ValueError("Stored replay terminal disagrees with source recording")
                 result.append(Transition(session,step,before,after,action,reward,source,bool(terminal)))
             return result

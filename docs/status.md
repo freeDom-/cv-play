@@ -188,3 +188,7 @@ Operator-run structured diagnostics with synthetic local capture/decision/dispat
 ## PR #36 — Optional trainable visual neural policy
 
 Trainable RGB convolutional encoder and discrete key head, optional CPU/CUDA PyTorch, explicit supervised warm start on positive native replay transitions, canonical non-executable content-addressed weights, paired frozen evaluation against initialized and random policies. No DQN, automatic champion promotion, live input or independent unseen-layout generalization claim. CPU dependency CI required; GPU performance remains unverified.
+
+## PR #37 — Deep Q-learning on native replay
+
+Bounded DQN updates use native reward transitions only, a periodically synchronized target network, seeded epsilon-greedy exploration and terminal-aware bootstrapping. The dedicated delayed-reward chain uses reserved train seeds and a fresh profile; immutable checkpoints are evaluated on public development or holdout layouts in temporary profiles. GPU performance and general game mastery remain unverified. Optimizer and exact mid-run resume are not implemented.
