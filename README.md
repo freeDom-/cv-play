@@ -248,3 +248,15 @@ cv-play --profile .cv-play/markers-adaptive experiment-propose --game markers
 ```
 
 The acceptance test expects the finite explorer to fail to promote and the adaptive explorer to promote three skills, score 3/3 and replay without model calls. The default offline policy is adaptive for markers and finite for targets; `--explorer` explicitly selects either on these two fixtures. External model selection is unchanged. The policy's trial memory is process-local; recorded evidence and champion skills are persisted. Region sampling is heuristic, coordinates in skills are absolute and the fixture is deterministic: moving objects, unseen mechanics, continuous-action optimization and real-game generalization are not demonstrated.
+
+
+## Object-relative declarative skills
+
+Version 4 skills locate a unique connected quantized-color region in the current screenshot and resolve a single click or drag to its representative cell. Missing or ambiguous anchors abstain. The original v1–v3 schemas and the authorized action interface remain unchanged. The new offline anchor fixture varies the target's position by reset seed; the learner proposes an anchor for an actually sampled action and promotion uses native rewards on reserved seeds.
+
+```bash
+cv-play --profile .cv-play/anchors train-demo --game anchors --offline --episodes 4 --iterations 1
+cv-play --profile .cv-play/anchors play-demo --game anchors --seed 48
+```
+
+`--explorer relative` selects this reference learner explicitly. Current anchors describe quantized RGB and bounded component area, not semantic object identities or continuously moving targets. Older releases cannot interpret v4 skill JSON; back up profiles before downgrading.
