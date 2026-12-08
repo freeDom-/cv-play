@@ -53,3 +53,15 @@ PRs #11–19 delivered the bounded reference implementations described in [statu
 | #30 | Optional external educational environment library with paired pixel-only benchmark | Native commercial-game platformer/RTS/management validation and unseen mechanics |
 
 See the linked [status](status.md) and [external integration guide](external-games.md). These are bounded research increments, not completion of the original universal game-learning goal. Next research priorities: pluggable algorithm interfaces, replay-based RL, neural visual policies, imitation, self-play, validated simulator generation, transfer and parallel isolation; then UI and production packaging. Release numbers remain unchanged until an explicit release decision.
+
+## Learning infrastructure increments #31–35
+
+| PR | Target | Acceptance criteria |
+|---|---|---|
+| #31 | Versioned learning algorithm registry | Existing explorer and credit construction use trusted registry; no change to dispatch, persistence or promotion |
+| #32 | Unified replay buffer | Bounded persistent provenance-aware experience, reproducible sampling and split isolation |
+| #33 | Checkpoint registry | Immutable scoped configuration and checkpoints, integrity verification and explicit rollback |
+| #34 | Independent benchmarks v2 | Held-out mechanics/layouts, split isolation and paired metrics |
+| #35 | Integration validation | Operator-run Windows and real endpoint checks, capture/inference/dispatch latency reports |
+
+Neural learning, arbitrary plugin loading and real desktop validation are not established by #31. Release version remains unchanged pending explicit release decision.
