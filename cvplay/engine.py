@@ -48,11 +48,15 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
                 max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
                 objective: VisualObjective | None = None, tool=None, refresh_unchanged=False, expected_capabilities=None,
-                plan: Plan | Hierarchy | None = None) -> Result:
+                plan: Plan | Hierarchy | None = None, temporal_samples: int = 0) -> Result:
     rec = None
     try:
         if type(max_steps) is not int or not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
             raise ValueError("Invalid execution limits")
+        if type(temporal_samples) is not int or not 0 <= temporal_samples <= 4:
+            raise ValueError("Invalid temporal sample count")
+        if temporal_samples and (mode not in ("play", "train") or plan is not None or tool is not None):
+            raise ValueError("Temporal sampling is limited to direct gameplay")
         if refresh_unchanged and (mode not in ("train", "evaluate") or tool is not None):
             raise ValueError("Freshness renewal is limited to resettable training/evaluation")
         request_start = _http_requests(model)
@@ -76,6 +80,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
                   max_steps=max_steps, max_age=max_age, refresh_unchanged=refresh_unchanged,
+                  temporal_samples=temporal_samples,
                   objective=objective.describe() if objective else None,
                   tool=tool.describe() if tool else None, action_capabilities=caps.describe(),
                   **({"plan": runner.plan.to_dict()} if runner is not None else {}))
@@ -194,6 +199,11 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 rec.event("plan_progress", completed_steps=runner.index, complete=runner.complete, reason=runner.reason,
                           **({"completed_subgoals": runner.subgoal_index} if isinstance(runner, HierarchyRunner) else {}))
             obs = after
+            if not terminal:
+                for _ in range(temporal_samples):
+                    time.sleep(.05)
+                    obs = env.observe()
+                    rec.event("temporal_sample", step=step, frame=rec.frame(obs), geometry=obs.geometry)
             if terminal or (runner is not None and (runner.complete or runner.reason)):
                 break
         requests = max(0, _http_requests(model) - request_start)
