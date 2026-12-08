@@ -384,3 +384,13 @@ Install the neural extra and use an existing neural-chain checkpoint (for exampl
 ## Automated algorithm and parameter tuning
 
 Install the neural extra, then run `cv-play --profile .cv-play/tuning tuning-train --workers 2 --seed 0 --device cpu` on a fresh directory. It collects 64 native training episodes in isolated profiles, compares supervised warm start and DQN at two fixed learning rates under equal optimizer-step budgets, and freezes all four checkpoints. The warm-start candidate uses only native-positive examples while DQN uses all native transitions; equal updates do not imply equal computational cost. Selection uses only paired development runs and must beat initialized and random baselines. Run `cv-play --profile .cv-play/tuning tuning-evaluate ID --device cpu` using the returned artifact ID to verify the source dataset, repeat the pinned development gate, and evaluate only the selected checkpoint on public holdout. Use the same device and runtime versions. No automatic champion replacement, unlimited search or guarantee of hardware speedup.
+
+## Experimental supervised hybrid playback (native Windows)
+
+Run only against an authorized offline game in a reversible state. Use a separate profile and a previously reviewed visual skill catalog (schema from reactive gameplay), or its frozen champion:
+
+```powershell
+cv-play --profile .cv-play/hybrid-game hybrid-live --hwnd 123456 --keys a,s,d --goal "Practice movement" --skills skills.json --authorize
+```
+
+Optional `--authorize-model --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL` permits selected screenshot uploads to the explicitly configured endpoint. Requests are bounded, stale and changed frames abstain. F12 and a separate cooperative heartbeat monitor stop input on supported paths. `--objective objective.json` records visual proxy diagnostics, never native reward. Run `capture-demo`, `watchdog-demo` and the existing integration validation first. Recordings contain game screenshots; do not capture sensitive content. Native interactive operation, endpoint latency, controller hardware, human demonstrations and learning arbitrary desktop games remain unverified. A hard crash can leave inputs held; the watchdog does not inject release events.

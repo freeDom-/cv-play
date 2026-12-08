@@ -260,3 +260,7 @@ A trusted operator can supply up to sixteen fixed visual skills, all pre-authori
 ## PR #55 — Independent cooperative stop watchdog
 
 A spawned process monitors owner-written heartbeats in a private temporary directory and latches an existing stop-sentinel contract on timeout, parent exit or failure. A dead monitor fails closed in the owner. `cv-play watchdog-demo --timeout-ms 500` performs fault injection without input. The watchdog has no OS input authority and cannot guarantee key release after a hard process kill; native adapter integration and interactive validation remain separate.
+
+## PR #56 — Supervised native hybrid integration
+
+Opt-in native Windows hybrid playback uses the existing foreground/identity/lease/F12 checks, scoped local catalog or optional separately authorized endpoint, independent owner-heartbeat watchdog, exact frame and generation verification and bounded recording. Visual objectives are diagnostics only; unknown native rewards remain unknown. Actual endpoint, Windows input, native controller drivers, live human demonstrations and autonomous native learning are not validated or claimed. The owner thread cannot interrupt a blocked native call, and the watchdog does not force-release OS inputs after a hard crash.

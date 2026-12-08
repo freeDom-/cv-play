@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import threading
 import time
 
-from .actions import capabilities_for
+from .actions import capabilities_for, action_dict
 from .capture_stream import LatestFrame
 from .reactive import freeze, propose, MAX_TICKS
 
@@ -85,12 +85,14 @@ class Reasoner:
 
 
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
-               max_age_ms=100, max_actions=32, max_requests=32, cancelled=None):
-    """Experimental offline scheduler. Callback receives only immutable pixels.
+               max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
+               expected_capabilities=None, recording=None, objective=None):
+    """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
     A late callback cannot dispatch or modify the environment. No learning,
-    recording or automatic promotion; caller must use a trusted callback.
+    or automatic promotion; caller must use a trusted callback. Optional recording
+    and visual proxy diagnostics are owner-thread only.
     """
     worker = None
     mailbox = LatestFrame()
@@ -103,6 +105,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 (cancelled is not None and not callable(cancelled))):
             raise ValueError("Invalid hybrid limits")
         caps = capabilities_for(env)
+        if expected_capabilities is not None and caps != expected_capabilities:
+            raise ValueError("Hybrid capability scope changed")
+        if objective is not None and recording is None:
+            raise ValueError("Visual proxy diagnostics require recording")
         skills = freeze(skills,caps) if skills else ()
         worker = Reasoner(decide)
         start = time.monotonic()
@@ -113,6 +119,11 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         terminal = False
         stop = "deadline"
         latched = False
+        dispatch_ages = []
+        if recording is not None:
+            recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
+                            seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
+                            max_requests=max_requests,objective=objective.describe() if objective else None)
 
         def stopping():
             nonlocal latched
@@ -127,6 +138,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             tick_start = time.monotonic()
             ticks += 1
             frame = mailbox.publish(env.observe())
+            if ticks == 1 and recording is not None:
+                recording.event("initial_observation",frame=recording.frame(frame.observation),
+                                geometry=frame.observation.geometry,terminal=False,terminal_source="unknown")
             result = worker.poll()
             candidate = None
             local = propose(frame.observation,skills,caps) if skills and fresh(frame) else None
@@ -159,7 +173,16 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
                         caps.authorize(candidate.action)
+                        if recording is not None:
+                            recording.event("action_request",step=generation,
+                                            before=recording.frame(check.observation),
+                                            key=candidate.action.key,action=action_dict(candidate.action),
+                                            source="skill" if local is not None else "model",
+                                            geometry=check.observation.geometry)
+                        if capabilities_for(env) != caps:
+                            raise RuntimeError("Hybrid capability scope changed")
                         if not stopping() and fresh(candidate.frame) and fresh(check):
+                            dispatch_ages.append((time.monotonic()-candidate.frame.observation.captured_at)*1000)
                             outcome = env.act(candidate.action)
                             generation += 1
                             if local is not None:
@@ -170,6 +193,18 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                 known = True
                                 reward += outcome.reward
                             terminal = outcome.terminal
+                            if recording is not None:
+                                after = mailbox.publish(env.observe()).observation
+                                recording.event("action_result",step=generation-1,
+                                                after=recording.frame(after),reward=outcome.reward,
+                                                reward_source="native",terminal=terminal,
+                                                geometry=after.geometry)
+                                if objective is not None:
+                                    proxy = objective.assess(check.observation,after,outcome)
+                                    recording.event("objective_diagnostic",step=generation-1,
+                                                    reward=proxy.reward,terminal=proxy.terminal,
+                                                    reward_source="visual_proxy_diagnostic",
+                                                    native_evidence=False)
                             if terminal:
                                 stop = "terminal"
                                 break
@@ -187,7 +222,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     reasoning_actions=reasoning_actions,reasoning_requests=worker.requests,
                     ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
                     reward=reward if known else None,stop=stop,
-                    elapsed_seconds=time.monotonic()-start,promotion=False)
+                    elapsed_seconds=time.monotonic()-start,promotion=False,
+                    capture_to_dispatch_ms=None if not dispatch_ages else dict(
+                        mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
     finally:
         mailbox.close()
         try:

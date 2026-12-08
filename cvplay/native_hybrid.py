@@ -1,0 +1,91 @@
+"""Opt-in native hybrid gameplay with an independent cooperative watchdog."""
+import sys
+import time
+
+from .actions import ActionCapabilities
+from .hybrid import run_hybrid
+from .reactive import freeze
+from .storage import Recording
+from .watchdog import Watchdog
+
+
+def supported():
+    return sys.platform == "win32"
+
+
+def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
+                      model=None, authorize_model=False, objective=None,
+                      seconds=10, interval_ms=50, max_age_ms=500,
+                      max_actions=20, max_requests=10, watchdog_ms=3000):
+    """No automatic learning: native Windows rewards are unknown.
+
+    Only explicitly selected frames go to an explicitly authorized endpoint.
+    Operator-provided catalog playback and proxy observations are not proof of
+    game learning or human demonstration capture.
+    """
+    if authorize is not True or type(authorize_model) is not bool or authorize_model != (model is not None):
+        raise ValueError("Explicit window and model authorizations required")
+    if type(hwnd) is not int or hwnd <= 0 or type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
+        raise ValueError("Invalid native window or capabilities")
+    if not isinstance(goal,str) or not goal.strip() or len(goal)>1000:
+        raise ValueError("Invalid native gameplay goal")
+    if (type(seconds) not in (int,float) or not .1 <= seconds <= 120 or
+            type(interval_ms) is not int or not 10 <= interval_ms <= 1000 or
+            type(max_age_ms) is not int or not 10 <= max_age_ms <= 1000 or
+            type(max_actions) is not int or not 1 <= max_actions <= 256 or
+            type(max_requests) is not int or not 0 <= max_requests <= 256 or
+            type(watchdog_ms) is not int or not 2000 <= watchdog_ms <= 10000):
+        raise ValueError("Invalid native gameplay limits")
+    frozen = freeze(skills,caps) if skills else ()
+    if not frozen and (model is None or max_requests == 0):
+        raise ValueError("A local catalog or authorized model is required")
+    if not supported():
+        raise RuntimeError("Native Windows Python is required")
+    profile.check_environment("windows")
+    profile.bind_environment("windows")
+    from .windows import WindowsGame
+    recording = Recording(profile.root)
+    try:
+        with Watchdog(timeout_ms=watchdog_ms) as monitor:
+            monitor.pulse()
+            env = WindowsGame(hwnd,caps.keys,extended=caps.extended,buttons=caps.buttons,
+                              stop_file=monitor.stop_file)
+            last = 0.
+            def cancelled():
+                nonlocal last
+                if monitor.stopped():
+                    return True
+                now = time.monotonic()
+                if now-last >= .1:
+                    try:
+                        monitor.pulse()
+                    except InterruptedError:
+                        return True
+                    last = now
+                return False
+            def decide(obs):
+                if model is None:
+                    return None
+                if caps.extended:
+                    decision = model.decide_action(obs,caps,[],goal)
+                else:
+                    decision = model.decide(obs,caps.keys,[],goal)
+                return decision.action
+            report = run_hybrid(env,frozen,decide,seconds=seconds,interval_ms=interval_ms,
+                                max_age_ms=max_age_ms,max_actions=max_actions,
+                                max_requests=max_requests if model is not None else 0,
+                                cancelled=cancelled,expected_capabilities=caps,
+                                recording=recording,objective=objective)
+            watchdog_stopped = monitor.stopped()
+        report.update(session=recording.id,watchdog_stop=watchdog_stopped,
+                      network_authorized=authorize_model,
+                      http_requests=getattr(model,"calls",0) if model is not None else 0,
+                      native_delivery_verified=False,game_learning_verified=False)
+        recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
+        return report
+    except BaseException as exc:
+        try:
+            recording.event("session_error",error_type=type(exc).__name__)
+        except Exception:
+            pass
+        raise
