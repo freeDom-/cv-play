@@ -75,3 +75,15 @@ def test_batched_rejects_bad_scope_and_deadline(tmp_path):
     with pytest.raises((TimeoutError,RuntimeError)):
         collect_batched(root,source,ident,workers=2,episodes=2,timeout=.001)
     assert not (root/"manifest.json").exists()
+
+
+def test_request_validation_and_aggregate_budget(monkeypatch):
+    from cvplay import batched_inference as batch
+    expected={0:(0,100,0),2:(2,102,0)}
+    batch.validate_request((0,0,b"x"),expected,{},0)
+    for value in ((2,0,b"x"),(0,1,b"x"),(False,0,b"x"),(0,0,b"")):
+        with pytest.raises(ValueError,match="request"):
+            batch.validate_request(value,expected,{},0)
+    monkeypatch.setattr(batch,"MAX_QUEUED_BYTES",3)
+    with pytest.raises(ValueError,match="request"):
+        batch.validate_request((0,0,b"xx"),expected,{},2)

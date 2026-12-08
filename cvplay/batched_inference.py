@@ -12,6 +12,7 @@ from .parallel import CAPS,GAME,MAX_WORKERS,MAX_EPISODES,MAX_SECONDS,_collect,_v
 from .storage import canonical
 
 MAX_WAIT=.01
+MAX_QUEUED_BYTES=MAX_WORKERS*MAX_FRAME_BYTES
 
 
 class RemotePolicy:
@@ -58,6 +59,15 @@ def infer_batch(policy,frames):
         if scores.shape!=(len(frames),len(CAPS.keys)) or not torch.isfinite(scores).all().item():
             raise ValueError("Invalid batched neural output")
         return [CAPS.keys[i] for i in scores.argmax(1).cpu().tolist()]
+
+
+def validate_request(value,expected,served,queued_bytes):
+    if (not isinstance(value,tuple) or len(value)!=3 or type(value[0]) is not int or
+            not expected or value[0]!=next(iter(expected)) or type(value[1]) is not int or
+            value[1]!=len(served.get(value[0],[])) or not 0<=value[1]<2 or
+            not isinstance(value[2],bytes) or not 1<=len(value[2])<=MAX_FRAME_BYTES or
+            queued_bytes+len(value[2])>MAX_QUEUED_BYTES):
+        raise ValueError("Invalid inference request")
 
 
 def collect_batched(root,source,checkpoint,*,workers=2,episodes=8,batch_size=2,device="cpu",timeout=MAX_SECONDS):
@@ -134,14 +144,11 @@ def collect_batched(root,source,checkpoint,*,workers=2,episodes=8,batch_size=2,d
                     conn.close()
                     del pending[conn]
                 elif kind=="infer":
-                    if (not isinstance(value,tuple) or len(value)!=3 or type(value[0]) is not int or value[0] not in expected or
-                            type(value[1]) is not int or value[1]!=len(served.get(value[0],[])) or not 0<=value[1]<2 or
-                            not isinstance(value[2],bytes) or not 1<=len(value[2])<=MAX_FRAME_BYTES):
-                        raise ValueError("Invalid inference request")
+                    validate_request(value,expected,served,sum(len(row[2]) for row in queue.values()))
                     queue[conn]=(*value,time.monotonic())
                 elif kind=="row":
                     index=value.get("index") if isinstance(value,dict) else None
-                    if type(index) is not int or index not in expected or index in rows or index not in served:
+                    if type(index) is not int or not expected or index!=next(iter(expected)) or index in rows or index not in served:
                         raise ValueError("Unexpected inference worker result")
                     rows[index]=_verify(root,value,expected.pop(index),served=served.pop(index))
                 else:
@@ -173,7 +180,9 @@ def collect_batched(root,source,checkpoint,*,workers=2,episodes=8,batch_size=2,d
                 episodes=[rows[i] for i in range(episodes)],seconds=elapsed,episodes_per_second=episodes/max(elapsed,1e-9),
                 inference_calls=len(sizes),inference_frames=sum(sizes),batch_sizes=sizes,
                 mean_batch_size=sum(sizes)/len(sizes),inference_seconds=inference_seconds,
-                mean_queue_seconds=sum(wait_times)/len(wait_times),promotion=False,shared_profile=False)
+                mean_queue_seconds=sum(wait_times)/len(wait_times),max_queue_seconds=max(wait_times),
+                inference_frames_per_second=sum(sizes)/max(inference_seconds,1e-9),
+                coalescing_window_seconds=MAX_WAIT,hard_latency_guarantee=False,promotion=False,shared_profile=False)
     temporary=root/"manifest.tmp"
     with temporary.open("x",encoding="utf-8") as file:
         file.write(canonical(report))
