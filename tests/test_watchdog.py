@@ -35,3 +35,20 @@ def test_monitor_death_fails_closed():
 def test_limits(value):
     with pytest.raises(ValueError):
         Watchdog(timeout_ms=value)
+
+
+def test_heartbeat_owner_and_idempotent_close():
+    import threading
+    errors=[]
+    with Watchdog(timeout_ms=1500) as monitor:
+        def other():
+            try:
+                monitor.pulse()
+            except RuntimeError as exc:
+                errors.append(str(exc))
+        thread=threading.Thread(target=other)
+        thread.start()
+        thread.join()
+        assert errors==["Heartbeat must come from the session owner"]
+    monitor.close()
+    assert monitor.stopped()

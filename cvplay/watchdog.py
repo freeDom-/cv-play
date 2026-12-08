@@ -7,6 +7,7 @@ import multiprocessing as mp
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 import time
 
 from .integration import stop_requested
@@ -59,6 +60,8 @@ class Watchdog:
         self.root = None
         self.process = None
         self.counter = 0
+        self._owner = None
+        self._closed = False
 
     @property
     def stop_file(self):
@@ -69,6 +72,7 @@ class Watchdog:
     def start(self):
         if self.root is not None:
             raise RuntimeError("Watchdog is single use")
+        self._owner = threading.get_ident()
         self.root = Path(tempfile.mkdtemp(prefix="cv-play-watchdog-")).resolve()
         try:
             (self.root/"heartbeat").write_text("0",encoding="ascii")
@@ -88,7 +92,7 @@ class Watchdog:
             raise
 
     def stopped(self):
-        if self.root is None or self.process is None:
+        if self._closed or self.root is None or self.process is None:
             return True
         if stop_requested(self.stop_file):
             return True
@@ -98,6 +102,8 @@ class Watchdog:
         return False
 
     def pulse(self):
+        if threading.get_ident() != self._owner:
+            raise RuntimeError("Heartbeat must come from the session owner")
         if self.stopped():
             raise InterruptedError("Watchdog stopped")
         self.counter += 1
@@ -116,8 +122,10 @@ class Watchdog:
         _latch(self.stop_file)
 
     def close(self):
-        if self.root is None:
+        if self._closed or self.root is None:
             return
+        if threading.get_ident() != self._owner:
+            raise RuntimeError("Watchdog must close on its owner thread")
         self.request_stop()
         if self.process is not None and self.process.pid is not None:
             self.process.join(2)
@@ -125,6 +133,7 @@ class Watchdog:
                 # Keep the sentinel; never claim orderly shutdown.
                 raise TimeoutError("Watchdog did not exit")
         shutil.rmtree(self.root,ignore_errors=False)
+        self._closed = True
 
     def __enter__(self):
         return self.start()
