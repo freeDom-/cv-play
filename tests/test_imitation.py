@@ -88,3 +88,27 @@ def test_rejects_bad_split_failed_and_corrupted_demonstrations(tmp_path):
     path.write_bytes(b"corrupt")
     with pytest.raises(ValueError,match="checksum"):
         train_imitation(profile,"neural-chain",epochs=1)
+
+
+def test_operator_provenance_and_aggregate_admission(tmp_path,monkeypatch):
+    from cvplay import demonstrations
+    from cvplay.storage import canonical
+    import json
+    profile=Profile(tmp_path)
+    game="actor-challenge"
+    seed=SPLIT_SEEDS["train"][0]
+    actions=operator_actions(game,seed)
+    with pytest.raises(ValueError,match="sequence"):
+        record_demonstration(profile,game,split="train",seed=seed,operator_actions=actions+["a"])
+    good=record_demonstration(profile,game,split="train",seed=seed,operator_actions=actions)
+    store=DemonstrationStore(profile,game)
+    with closing(store.connect()) as db:
+        used=db.execute("SELECT SUM(bytes) FROM demonstrations").fetchone()[0]
+    monkeypatch.setattr(demonstrations,"MAX_DATA_BYTES",used)
+    with pytest.raises(ValueError,match="budget"):
+        record_demonstration(profile,game,split="train",seed=seed,operator_actions=actions)
+    with closing(store.connect(write=True)) as db,db:
+        record=dict(good,source_id="0"*64)
+        db.execute("UPDATE demonstrations SET record=? WHERE session=?",(canonical(record),good["session"]))
+    with pytest.raises(ValueError,match="scope or split"):
+        train_imitation(profile,game,epochs=1)
