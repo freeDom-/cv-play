@@ -81,3 +81,10 @@ Baseline: PR #9 merged at `3b01bbe2254010c4792d3bc2e5b2f50e9cb90f79`; merged pus
 - Add an independent MarkerPuzzle fixture and expose it in train/play/experiment and approved reference tool workflows. Keep existing defaults intact; `--explorer` allows comparative finite/adaptive runs on fresh profiles. Reuse the native evidence gate and immutable champion playback.
 - Regression tests specify identical finite/adaptive training settings, frozen replay, proposal authorization, state/trial bounds, native reward provenance and CLI scope/profile isolation. New CI must verify these assertions; local checkout and Docker are unavailable in this environment.
 - Remaining: independent held-out mechanics, moving targets and relative skills, durable training/search jobs, model-driven experiments, tool composition and benchmark-gated Python champion selection. Real endpoint and supervised Windows execution remain unverified.
+
+
+### PR #10 review
+
+- Original PR CI passed all five jobs: 155 regular tests passed, five Docker cases skipped in the regular test job; the separate real Docker job passed all five cases.
+- Balance drag enumeration across paths, durations and buttons; alternate visual and fallback paths. Include detected region positions/colors in trial signatures, cache the last screenshot signature, and decline new fixed-probe skill proposals when observed layouts alias all probes. This does not add relative-coordinate skills or retroactively invalidate persisted skills.
+- Three regression tests cover early drag diversity, equal-probe layouts with different target positions/colors, and exhaustion of all 256 trial proposals. Updated CI must verify the combined source. Local Git checkout remains unavailable (DNS), and native Windows/real endpoint integration remains unverified.
