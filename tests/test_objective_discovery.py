@@ -20,10 +20,12 @@ def test_discovery_and_frozen_holdout(tmp_path,monkeypatch):
     assert set(seen)==set(SPLIT_SEEDS["train"])|set(SPLIT_SEEDS["development"])
     assert not report["holdout_evaluated"] and not report["promotion"]
     assert all(r["accepted"] and r["confidence_score"]==1 for r in report["objectives"])
+    assert report["train_samples"]==32 and report["development_samples"]==32
+    assert not set(report["train_frames"])&set(report["development_frames"])
     seen.clear()
     evaluation=evaluate_objectives(root,report["artifact"])
     assert set(seen)==set(SPLIT_SEEDS["holdout"])
-    assert len(evaluation["results"])==3
+    assert len(evaluation["results"])==3 and evaluation["holdout_frame_overlap"]==0
     assert all(r["validated"] and r["metrics"]["balanced_accuracy"]==1 for r in evaluation["results"])
     assert not evaluation["native_authority"] and not evaluation["causal"]
     store=ReasoningArtifacts(root)
@@ -51,3 +53,16 @@ def test_artifact_kind_and_scope_validation(tmp_path):
         evaluate_objectives(tmp_path,ident)
     with pytest.raises(ValueError,match="kind"):
         store.load("world-v1",ident)
+
+
+def test_metrics_tamper_even_with_recomputed_artifact_id(tmp_path,monkeypatch):
+    from cvplay import objective_discovery as discovery
+    root=tmp_path/"reasoning"
+    report=discover_objectives(root)
+    store=ReasoningArtifacts(root)
+    payload=store.load("objective-v1",report["artifact"])
+    payload["objectives"][0]["training"]["precision"]=.99
+    bad=store.save("objective-v1",payload)
+    monkeypatch.setattr(discovery,"collect_split",lambda _:pytest.fail("Invalid artifact reached holdout"))
+    with pytest.raises(ValueError,match="metrics"):
+        evaluate_objectives(root,bad)
