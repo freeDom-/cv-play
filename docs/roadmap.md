@@ -77,3 +77,7 @@ Neural learning, arbitrary plugin loading and real desktop validation are not es
 | #40 | Self-play | Frozen opponents, role-balanced paired matches and benchmark-gated policy improvement |
 
 Keep PyTorch optional and legacy learning methods unchanged. GPU support requires operator validation; synthetic tests do not establish arbitrary-game mastery. Releases remain explicit decisions.
+
+### Advanced-learning milestone limits
+
+PRs #36–40 target bounded offline neural warm start, native replay DQN, finite parameterized actor-critic, recorded demonstration behavior cloning and frozen-generation two-player self-play. Continuous action optimization, live human recording, exact neural optimizer resume, general world models, transfer and real desktop validation remain future increments. Public reference benchmarks do not prove universal learning. The package version remains unchanged until an explicit release decision.
