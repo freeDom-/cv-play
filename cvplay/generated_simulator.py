@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .benchmark_games import SPLIT_SEEDS
-from .reasoning_data import collect_split,dataset_digest,encode_features,MAX_TRANSITIONS
+from .reasoning_data import Sample,collect_split,dataset_digest,encode_features,MAX_TRANSITIONS
 from .reasoning_artifacts import ReasoningArtifacts,DIGEST
 from .reasoning_game import GAME,CAPS,MAX_STEPS
 from .world_model import load_world,decode_features,MAX_ENTRIES,MIN_SUPPORT,MIN_CONFIDENCE,Consequence
@@ -64,6 +64,17 @@ class Simulator:
             raise ValueError("Noncanonical simulator graph")
         if any(not any((start,key) in self._edges for key in CAPS.keys) for start in self.starts):
             raise ValueError("Simulator start lacks a supported transition")
+        reachable=set(self.starts)
+        queue=list(self.starts)
+        while queue:
+            state=queue.pop()
+            for key in CAPS.keys:
+                edge=self._edges.get((state,key))
+                if edge is not None and not edge.consequence.terminal and edge.consequence.state not in reachable:
+                    reachable.add(edge.consequence.state)
+                    queue.append(edge.consequence.state)
+        if any(state not in reachable for state,_ in self._edges):
+            raise ValueError("Unreachable simulator edge")
 
     @classmethod
     def from_model(cls,model,payload):
@@ -124,8 +135,18 @@ class Simulator:
 
 
 def validate_simulator(simulator,samples):
-    if not samples or len(samples)>MAX_TRANSITIONS:
+    if not isinstance(samples,(tuple,list)) or not samples or len(samples)>MAX_TRANSITIONS or any(not isinstance(s,Sample) for s in samples):
         raise ValueError("Invalid simulator validation sample count")
+    seeds={sample.seed for sample in samples}
+    if not any(seeds<=set(values) for values in SPLIT_SEEDS.values()):
+        raise ValueError("Simulator validation mixes reserved splits")
+    for sample in samples:
+        if (type(sample.seed) is not int or type(sample.step) is not int or not 0<=sample.step<MAX_STEPS or
+                type(sample.sequence) is not tuple or len(sample.sequence)!=sample.step+1 or sample.sequence[-1]!=sample.action or
+                any(key not in CAPS.keys for key in sample.sequence) or type(sample.terminal) is not bool or
+                type(sample.reward) not in (int,float) or not -1e6<=sample.reward<=1e6 or
+                any(not isinstance(h,str) or not DIGEST.fullmatch(h) for h in (sample.before_hash,sample.after_hash))):
+            raise ValueError("Invalid simulator validation sample")
     indexed={(sample.seed,sample.sequence):sample for sample in samples}
     if len(indexed)!=len(samples):
         raise ValueError("Duplicate simulator validation sample")
@@ -139,7 +160,10 @@ def validate_simulator(simulator,samples):
         if not sample.terminal:
             continue
         terminal_trajectories+=1
-        expected=[indexed[sample.seed,sample.sequence[:i+1]] for i in range(len(sample.sequence))]
+        expected=[indexed.get((sample.seed,sample.sequence[:i+1])) for i in range(len(sample.sequence))]
+        if (any(item is None for item in expected) or any(item.terminal for item in expected[:-1]) or
+                any(a.after!=b.before or a.after_hash!=b.before_hash for a,b in zip(expected,expected[1:]))):
+            raise ValueError("Simulator validation trajectory continuity differs")
         rollout=simulator.rollout(expected[0].before,sample.sequence)
         steps=rollout["steps"]
         matched=rollout["simulated_terminal"] and len(steps)==len(expected)
@@ -206,6 +230,16 @@ def load_simulator(root,ident):
     _validate_metrics(payload["development"])
     if payload["accepted"]!=qualifies(payload["development"]) or payload["development"]["samples"]!=world["development"]["samples"]:
         raise ValueError("Simulator acceptance differs")
+    return simulator,payload,world
+
+
+def revalidate_development(root,ident):
+    simulator,payload,world=load_simulator(root,ident)
+    development=collect_split("development")
+    metrics=validate_simulator(simulator,development)
+    if (dataset_digest(development)!=payload["development_sha256"] or frame_hashes(development)!=world["development_frames"] or
+            metrics!=payload["development"] or not payload["accepted"] or not qualifies(metrics)):
+        raise ValueError("Fresh simulator development gate failed")
     return simulator,payload,world
 
 
