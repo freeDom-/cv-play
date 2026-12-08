@@ -24,7 +24,7 @@ class LearningSpec:
     device: str = "cpu"
 
     def __post_init__(self):
-        if self.algorithm not in ("relative","dqn","actor-critic"):
+        if type(self.algorithm) is not str or self.algorithm not in ("relative","dqn","actor-critic"):
             raise ValueError("Unknown orchestration algorithm")
         minimum, maximum = {"relative":(8,8),"dqn":(8,128),"actor-critic":(16,512)}[self.algorithm]
         if (type(self.episodes) is not int or not minimum<=self.episodes<=maximum or
@@ -83,6 +83,19 @@ def _gate(report,split):
     values=[row["mean_reward"] for row in summary.values()]
     if any(type(x) not in (int,float) or not math.isfinite(x) for x in values):
         return False
+    results=report.get("results")
+    seeds=report.get("seeds")
+    if (not isinstance(results,dict) or set(results)!=set(summary) or
+            not isinstance(seeds,list) or not seeds or len(set(seeds))!=len(seeds)):
+        raise ValueError("Invalid paired evaluation evidence")
+    for rows in results.values():
+        if not isinstance(rows,list) or [row["seed"] for row in rows]!=seeds:
+            raise ValueError("Evaluation seed pairing differs")
+        if any(row["unknown_rewards"] or type(row["reward"]) not in (int,float) or
+               not math.isfinite(row["reward"]) for row in rows):
+            return False
+    if any(len({rows[i]["initial_frame"] for rows in results.values()})!=1 for i in range(len(seeds))):
+        raise ValueError("Evaluation initial frames differ")
     candidate=summary["candidate"]
     return (candidate["terminal_rate"]==1 and
             candidate["mean_reward"]>max(row["mean_reward"] for name,row in summary.items() if name!="candidate"))
@@ -123,7 +136,7 @@ class LearningRun:
 
     def status(self):
         with closing(self.connect()) as db:
-            row=db.execute("SELECT spec,state,trained,development,holdout,error FROM run WHERE id=1").fetchone()
+            row=db.execute("SELECT spec,state,CASE WHEN length(CAST(trained AS BLOB))<=2097152 THEN trained END,CASE WHEN length(CAST(development AS BLOB))<=2097152 THEN development END,CASE WHEN length(CAST(holdout AS BLOB))<=2097152 THEN holdout END,error FROM run WHERE id=1").fetchone()
         if row is None:
             raise ValueError("Learning run is missing")
         spec,state,trained,development,holdout,error=row

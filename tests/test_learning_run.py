@@ -39,7 +39,7 @@ def test_explicit_holdout_and_development_recheck(tmp_path,monkeypatch):
     monkeypatch.setattr(learning_run,"_train",lambda *a:{"candidate":"frozen"})
     def evaluate(root,spec,trained,split):
         calls.append(split)
-        return dict(split=split,promotion=False,summary={
+        return dict(split=split,promotion=False,seeds=[1],results={name:[dict(seed=1,unknown_rewards=0,reward=score,initial_frame="paired")] for name,score in (("candidate",1),("initial",0),("random",0))},summary={
             "candidate":{"mean_reward":1,"terminal_rate":1},
             "initial":{"mean_reward":0},"random":{"mean_reward":0}})
     monkeypatch.setattr(learning_run,"_evaluate",evaluate)
@@ -69,3 +69,19 @@ def test_cli_status(tmp_path,capsys):
     assert json.loads(capsys.readouterr().out)["state"]=="created"
     main(prefix+["learning-status"])
     assert json.loads(capsys.readouterr().out)["game"]=="benchmark-v2-relay"
+
+
+def test_gate_rejects_unknown_reward_and_mismatched_frames():
+    from cvplay.learning_run import _gate
+    report=dict(split="development",promotion=False,seeds=[1],
+                summary={"candidate":{"mean_reward":1,"terminal_rate":1},
+                         "initial":{"mean_reward":0},"random":{"mean_reward":0}},
+                results={name:[dict(seed=1,unknown_rewards=0,reward=score,initial_frame="same")]
+                         for name,score in (("candidate",1),("initial",0),("random",0))})
+    assert _gate(report,"development")
+    report["results"]["candidate"][0]["unknown_rewards"]=1
+    assert not _gate(report,"development")
+    report["results"]["candidate"][0]["unknown_rewards"]=0
+    report["results"]["candidate"][0]["initial_frame"]="different"
+    with pytest.raises(ValueError,match="frames differ"):
+        _gate(report,"development")
