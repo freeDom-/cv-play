@@ -5,6 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import re
 import sqlite3
 
 from .actions import capabilities_for
@@ -18,6 +19,8 @@ from .knowledge_library import KnowledgeLibrary,_entry
 from .learning_run import _gate
 from .reasoning_artifacts import ReasoningArtifacts
 from .relative import RelativeSkill
+from .reactive import propose
+from .replay import _read,MAX_LOG_BYTES
 from .storage import Profile,canonical
 from .transfer import _catalog as transfer_catalog
 from .transfer_game import TransferChallenge
@@ -82,12 +85,62 @@ def _run(profile,seed,*,skills=(),model=None,steps=MAX_STEPS,learn=False):
 
 
 def _catalog(raw):
-    if not isinstance(raw,list) or len(raw)>100:
-        raise ValueError("Invalid strategy skill catalog")
-    skills=[Skill.parse(s) for s in raw]
-    for skill in skills:
-        CAPS.authorize(skill.action)
-    return skills
+    if not isinstance(raw,dict) or set(raw)!={"first","second"}:
+        raise ValueError("Invalid strategy phase catalog")
+    result={}
+    for phase,items in raw.items():
+        if not isinstance(items,list) or len(items)>100:
+            raise ValueError("Invalid strategy skill catalog")
+        result[phase]=[Skill.parse(s) for s in items]
+        for skill in result[phase]:
+            CAPS.authorize(skill.action)
+    return result
+
+
+def _phase_catalog(db):
+    """Qualify skills separately using the preceding native feedback only.
+
+    The first positive outcome advances the local phase; no private adapter
+    state or game rules are exposed to the policy. This is a two-objective
+    fixture-specific contract, not general state inference.
+    """
+    votes={"first":{},"second":{}}
+    session=None
+    phase=0
+    rows=db.execute("SELECT session,step,skill,reward,reward_source FROM evidence ORDER BY session,step LIMIT ?",
+                    (ROUNDS*len(SPLIT_SEEDS["train"])*MAX_STEPS+1,)).fetchall()
+    if len(rows)>ROUNDS*len(SPLIT_SEEDS["train"])*MAX_STEPS:
+        raise ValueError("Strategy training evidence budget exceeded")
+    for ident,step,raw,reward,source in rows:
+        if ident!=session:
+            session=ident
+            phase=0
+        if source!="native" or reward not in (-1,1) or phase>1:
+            raise ValueError("Invalid native strategy phase evidence")
+        if raw is not None:
+            skill=Skill.parse(json.loads(raw))
+            CAPS.authorize(skill.action)
+            key=canonical(skill.to_dict())
+            counts=votes["first" if phase==0 else "second"].setdefault(key,[0,0])
+            counts[0 if reward>0 else 1]+=1
+        if reward>0:
+            phase+=1
+    return {phase:[json.loads(key) for key,counts in sorted(items.items()) if counts[0] and not counts[1]][:100]
+            for phase,items in votes.items()}
+
+
+class PhasePolicy:
+    def __init__(self,catalog):
+        self.catalog=catalog
+
+    def decide_action(self,obs,caps,history,goal):
+        if caps!=CAPS or any(row.get("reward_source")!="native" or row.get("reward") not in (-1,1) for row in history):
+            raise ValueError("Strategy phase requires native feedback")
+        progress=sum(row["reward"]>0 for row in history)
+        if progress>=2:
+            return Decision(None)
+        return Decision(propose(obs,self.catalog["first" if progress==0 else "second"],caps),
+                        "Frozen phase-specific visual skill")
 
 
 def _digest(raw):
@@ -104,8 +157,7 @@ def _evaluate(skills,split):
             names=tuple(results)
             shift=index%len(names)
             for name in names[shift:]+names[:shift]:
-                row=_run(profile,seed,skills=skills if name=="candidate" else (),
-                         model=RandomBaseline(seed) if name=="random" else None)
+                row=_run(profile,seed,model=PhasePolicy(skills) if name=="candidate" else RandomBaseline(seed) if name=="random" else None)
                 row.pop("session")
                 results[name].append(row)
             if len({rows[-1]["initial_frame"] for rows in results.values()})!=1:
@@ -134,7 +186,8 @@ def _train(root,name,source):
             row=_run(profile,seed,model=model,steps=1 if level==1 else MAX_STEPS,learn=True)
             after=curriculum.observe(_success(level,row))
             rows.append(dict(row,level=level,next_level=after))
-    raw=[s.to_dict() for s in profile.candidates()]
+    with closing(profile.connect()) as db:
+        raw=_phase_catalog(db)
     report=_evaluate(_catalog(raw),"development")
     if {r["initial_frame"] for r in rows}&_frames(report):
         raise ValueError("Strategy train/development overlap")
@@ -147,7 +200,7 @@ def _frames(report):
 
 
 def _select(rows):
-    eligible=[r for r in rows if r["skills"] and _gate(r["development"],"development")]
+    eligible=[r for r in rows if all(r["skills"].values()) and _gate(r["development"],"development")]
     if not eligible:
         return None
     return min(eligible,key=lambda r:(-r["development"]["summary"]["candidate"]["mean_reward"],
@@ -203,10 +256,23 @@ def _verify_training(root,row):
         for seed,item in zip(seeds,training):
             level=curriculum.level
             if (item["seed"]!=seed or item["level"]!=level or item["session"] in sessions or
+                    type(item["session"]) is not str or re.fullmatch(r"[a-f0-9]{32}",item["session"]) is None or
                     type(item["steps"]) is not int or not 0<=item["steps"]<=(1 if level==1 else MAX_STEPS) or
                     item["unknown_rewards"] or item["http_requests"]):
                 raise ValueError("Strategy curriculum audit differs")
             sessions.add(item["session"])
+            env=TransferChallenge()
+            try:
+                env.reset(seed)
+                initial=env.observe().digest
+            finally:
+                env.close()
+            events=[json.loads(line) for line in _read(root/"sessions"/item["session"]/"events.jsonl",MAX_LOG_BYTES).splitlines()]
+            configurations=[e for e in events if e.get("event")=="configuration"]
+            if (initial!=item["initial_frame"] or not events or events[-1].get("event")!="session_end" or
+                    events[-1].get("terminal") is not item["terminal"] or events[-1].get("steps")!=item["steps"] or
+                    len(configurations)!=1 or configurations[0].get("mode")!="train" or configurations[0].get("learn") is not True):
+                raise ValueError("Strategy training session audit differs")
             evidence=db.execute("SELECT step,before_hash,reward,reward_source FROM evidence WHERE session=? ORDER BY step LIMIT ?",
                                 (item["session"],MAX_STEPS+1)).fetchall()
             if (len(evidence)!=item["steps"] or
@@ -218,10 +284,7 @@ def _verify_training(root,row):
         actual={r[0] for r in db.execute("SELECT DISTINCT session FROM evidence LIMIT ?",(len(sessions)+1,))}
         if not actual<=sessions:
             raise ValueError("Unexpected strategy training sessions")
-        catalog=[json.loads(r[0]) for r in db.execute("""SELECT skill FROM evidence
-            WHERE skill IS NOT NULL AND reward_source='native' GROUP BY skill
-            HAVING SUM(CASE WHEN reward>0 THEN 1 ELSE 0 END)>=1
-            AND SUM(CASE WHEN reward<=0 THEN 1 ELSE 0 END)=0 ORDER BY skill LIMIT 100""")]
+        catalog=_phase_catalog(db)
     if catalog!=row["skills"] or row["training_actions"]!=sum(r["steps"] for r in training):
         raise ValueError("Strategy candidate or action budget differs")
 

@@ -23,7 +23,7 @@ def test_strategy_selection_uses_same_target_and_no_holdout(tmp_path,monkeypatch
     evaluation=evaluate_strategy(root,report["artifact"])
     assert evaluation["selected"]==report["selected"]
     assert not evaluation["promotion"]
-    assert set(seen)<=set(SPLIT_SEEDS["development"])|set(SPLIT_SEEDS["holdout"])
+    assert set(seen)<=set(SPLIT_SEEDS["train"])|set(SPLIT_SEEDS["development"])|set(SPLIT_SEEDS["holdout"])
     if report["selected"] is None:
         assert not evaluation["holdout_evaluated"]
         assert not set(seen)&set(SPLIT_SEEDS["holdout"])
@@ -49,3 +49,23 @@ def test_candidate_only_transfer_strategy(tmp_path):
     assert all(entry["authority"]=="candidate-only" for entry in result["entries"])
     assert transfer["training"][0]["reward"]==1
     assert not result["promotion"]
+
+
+def test_frozen_phase_policy_does_not_conflict_with_later_skill():
+    from cvplay.adaptive_strategy import PhasePolicy,CAPS
+    from cvplay.relative import Anchor,RelativeSkill
+    from cvplay.actions import ExtendedAction
+    template=ExtendedAction.parse(dict(kind="click",button="left",point=[0,0]))
+    first=RelativeSkill(Anchor((7,6,1)),template)
+    second=RelativeSkill(Anchor((2,5,7)),template)
+    env=TransferChallenge()
+    env.reset(SPLIT_SEEDS["development"][0])
+    policy=PhasePolicy({"first":[first],"second":[second]})
+    obs=env.observe()
+    action=policy.decide_action(obs,CAPS,[],"test").action
+    assert action==first.resolve(obs)
+    result=env.act(action)
+    assert result.reward==1 and not result.terminal
+    action=policy.decide_action(env.observe(),CAPS,[{"reward":1,"reward_source":"native"}],"test").action
+    assert env.act(action).terminal
+    env.close()
