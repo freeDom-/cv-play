@@ -8,6 +8,7 @@ from .actions import action_dict, capabilities_for, action_authorized
 from .action_tools import ApprovedActionTool
 from .core import Action, Decision, Environment, Model, Skill, matching_skills, compact_skills
 from .storage import Profile, Recording
+from .relative import RelativeSkill, regions
 from .analysis import analyze_session
 from .objectives import VisualObjective
 
@@ -73,8 +74,14 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                   terminal_source="visual_proxy" if objective else "unknown", geometry=obs.geometry)
         for step in range(0 if terminal else max_steps):
             before = rec.frame(obs)
-            matches = matching_skills(obs, eligible)
-            actions = {s.action for s in matches}
+            fixed = [s for s in eligible if not isinstance(s, RelativeSkill)]
+            relative = [s for s in eligible if isinstance(s, RelativeSkill)]
+            actions = {s.action for s in matching_skills(obs, fixed)}
+            if relative:
+                visible = regions(obs)
+                actions.update(a for s in relative
+                               if (a := s.resolve(obs, visible=visible)) is not None
+                               and action_authorized(caps, a))
             if len(actions) == 1:
                 decision = Decision(next(iter(actions)))
                 source = "skill"
@@ -114,7 +121,12 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 obs = fresh
             if time.monotonic() - obs.captured_at > max_age:
                 raise RuntimeError("Stale observation; refusing action")
-            skill = decision.skill if isinstance(decision.skill, Skill) and decision.skill.action == decision.action and decision.skill.matches(obs) else None
+            skill = None
+            if isinstance(decision.skill, RelativeSkill):
+                if decision.skill.resolve(obs) == decision.action:
+                    skill = decision.skill
+            elif isinstance(decision.skill, Skill) and decision.skill.action == decision.action and decision.skill.matches(obs):
+                skill = decision.skill
             rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
                       hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None,
                       action=action_dict(decision.action), geometry=obs.geometry)

@@ -1,10 +1,6 @@
 """Bounded visual proposal search for resettable reference environments."""
 from collections import deque
 from itertools import combinations, islice, product
-from io import BytesIO
-
-from PIL import Image
-
 from .actions import ActionCapabilities, ExtendedAction, action_authorized
 from .core import Action, Decision, ExtendedSkill, Skill
 from .demo import PROBES
@@ -23,37 +19,8 @@ def visual_points(obs):
     Choose an actual region cell nearest its centroid, not a possibly empty
     bounding-box center. Large background and single-cell noise are excluded.
     """
-    with Image.open(BytesIO(obs.png)) as image:
-        image = image.convert("RGB")
-        image.thumbnail((32, 24), Image.Resampling.NEAREST)
-        w, h = image.size
-        colors = [tuple(v // 32 for v in image.getpixel((x, y)))
-                  for y in range(h) for x in range(w)]
-    visited = set()
-    regions = []
-    for index, color in enumerate(colors):
-        if index in visited:
-            continue
-        visited.add(index)
-        todo = [index]
-        region = []
-        while todo:
-            pos = todo.pop()
-            x, y = pos % w, pos // w
-            region.append((x, y))
-            for nx, ny in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
-                if 0 <= nx < w and 0 <= ny < h:
-                    neighbor = ny*w + nx
-                    if neighbor not in visited and colors[neighbor] == color:
-                        visited.add(neighbor)
-                        todo.append(neighbor)
-        if 3 <= len(region) <= w*h//2:
-            cx = sum(x for x, _ in region) / len(region)
-            cy = sum(y for _, y in region) / len(region)
-            x, y = min(region, key=lambda p: ((p[0]-cx)**2+(p[1]-cy)**2, p))
-            regions.append((len(region), ((x+.5)/w, (y+.5)/h)))
-    regions.sort(key=lambda r: (-r[0], r[1]))
-    return tuple(point for _, point in regions[:MAX_REGIONS])
+    from .relative import regions
+    return tuple(r.point for r in regions(obs) if r.valid)[:MAX_REGIONS]
 
 
 def _points(regions):
@@ -210,3 +177,18 @@ class AdaptiveActionModel:
             outcomes[action] = outcome.reward if reward_source == "native" else None
 
     observe_action_outcome = observe_outcome
+
+
+class RelativeActionModel(AdaptiveActionModel):
+    """Opt-in reference learner that proposes relative skills for region actions.
+
+    Only actual native outcomes qualify the proposal through the existing
+    evidence and frozen benchmark gates.
+    """
+    def decide_action(self, obs, capabilities, history, goal):
+        from .relative import RelativeSkill
+        decision = super().decide_action(obs, capabilities, history, goal)
+        skill = RelativeSkill.from_action(obs, decision.action)
+        if skill is not None:
+            return Decision(decision.action, decision.hypothesis, skill)
+        return decision

@@ -7,6 +7,7 @@ from typing import Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .actions import ExtendedAction
+    from .relative import RelativeSkill
 import hashlib
 import math
 import re
@@ -114,7 +115,10 @@ class Skill:
         return {"x": self.x, "y": self.y, "rgb": list(self.rgb), "tolerance": self.tolerance, "key": self.action.key}
 
     @classmethod
-    def parse(cls, raw: dict) -> Skill:
+    def parse(cls, raw: dict) -> Skill | RelativeSkill:
+        if isinstance(raw, dict) and raw.get("schema_version") == 4:
+            from .relative import RelativeSkill
+            return RelativeSkill.parse(raw)
         if isinstance(raw, dict) and raw.get("schema_version") == 3:
             return ExtendedSkill.parse(raw)
         if isinstance(raw, dict) and set(raw) == {"schema_version", "all", "key"}:
@@ -178,31 +182,43 @@ class ExtendedSkill(Skill):
         return cls(first.x, first.y, first.rgb, first.tolerance, action, tuple(parts[1:]))
 
 
-def matching_skills(obs: Observation, skills: list[Skill]) -> list[Skill]:
-    """Decode once per frame, even when many skills share the same predicates."""
-    points = tuple(dict.fromkeys((p.x, p.y) for s in skills for p in (s,) + s.additional))
-    if not points:
-        return []
-    pixels = dict(zip(points, obs.pixels(points)))
-    return [s for s in skills if all(
-        all(abs(a-b) <= p.tolerance for a,b in zip(pixels[p.x,p.y],p.rgb))
-        for p in (s,) + s.additional)]
+def matching_skills(obs: Observation, skills: list[Skill | RelativeSkill]) -> list[Skill | RelativeSkill]:
+    """Batch fixed predicates; localize relative anchors once per frame."""
+    from .relative import RelativeSkill, regions
+    fixed = [s for s in skills if not isinstance(s, RelativeSkill)]
+    visible = regions(obs) if len(fixed) != len(skills) else ()
+    points = tuple(dict.fromkeys((p.x, p.y) for s in fixed for p in (s,) + s.additional))
+    pixels = dict(zip(points, obs.pixels(points))) if points else {}
+    return [s for s in skills if (
+        s.resolve(obs, visible=visible) is not None if isinstance(s, RelativeSkill) else
+        all(all(abs(a-b) <= p.tolerance for a,b in zip(pixels[p.x,p.y],p.rgb))
+            for p in (s,) + s.additional))]
 
 
-def compact_skills(skills: list[Skill]) -> list[Skill]:
-    """Remove only logically redundant same-action conjunctions; no benchmark tuning."""
-    predicates = [frozenset((p.x,p.y,tuple(p.rgb),p.tolerance) for p in (s,) + s.additional) for s in skills]
-    return [s for i,s in enumerate(skills) if not any(
-        i != j and s.action == other.action and
-        (predicates[j] < predicates[i] or (predicates[j] == predicates[i] and j < i))
-        for j,other in enumerate(skills))]
+def compact_skills(skills: list[Skill | RelativeSkill]) -> list[Skill | RelativeSkill]:
+    """Remove redundant fixed conjunctions and exact relative duplicates, preserving order."""
+    from .relative import RelativeSkill
+    predicates = [None if isinstance(s, RelativeSkill) else
+                  frozenset((p.x,p.y,tuple(p.rgb),p.tolerance) for p in (s,) + s.additional)
+                  for s in skills]
+    result = []
+    for i, s in enumerate(skills):
+        if isinstance(s, RelativeSkill):
+            if s not in result:
+                result.append(s)
+        elif not any(
+                i != j and predicates[j] is not None and s.action == other.action and
+                (predicates[j] < predicates[i] or (predicates[j] == predicates[i] and j < i))
+                for j, other in enumerate(skills)):
+            result.append(s)
+    return result
 
 
 @dataclass(frozen=True)
 class Decision:
     action: Action | ExtendedAction | None
     hypothesis: str = ""
-    skill: Skill | None = None
+    skill: Skill | RelativeSkill | None = None
 
     @classmethod
     def parse(cls, raw: dict, allowed_keys: tuple[str, ...]) -> Decision:

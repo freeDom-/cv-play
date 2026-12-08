@@ -110,7 +110,7 @@ class ActionCapabilities:
         else:
             raise ValueError("Unknown action type")
 
-    def parse_decision(self, raw):
+    def parse_decision(self, raw, obs=None):
         if not isinstance(raw, dict):
             raise ValueError("Invalid decision")
         if "action" not in raw:
@@ -123,8 +123,16 @@ class ActionCapabilities:
         action = ExtendedAction.parse(raw["action"]) if raw["action"] is not None else None
         if action is not None:
             self.authorize(action)
-        skill = ExtendedSkill.parse(raw["skill"]) if raw.get("skill") is not None else None
-        if skill is not None and skill.action != action:
+        skill = None
+        if raw.get("skill") is not None:
+            from .relative import RelativeSkill
+            if isinstance(raw["skill"], dict) and raw["skill"].get("schema_version") == 4:
+                skill = RelativeSkill.parse(raw["skill"])
+                if obs is None or action is None or skill.resolve(obs) != action:
+                    raise ValueError("Relative skill must resolve to proposed action")
+            else:
+                skill = ExtendedSkill.parse(raw["skill"])
+        if skill is not None and not isinstance(skill, RelativeSkill) and skill.action != action:
             raise ValueError("Skill must use proposed action")
         return Decision(action, hypothesis, skill)
 

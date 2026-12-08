@@ -37,3 +37,6 @@ Extended declarative skills are bounded, non-executable visual conjunctions retu
 
 
 Adaptive discovery is an offline reference policy only. It samples bounded image regions and authorized actions, with explicit state/proposal limits; it does not widen scope, issue action sequences, invoke generated Python, contact a model endpoint or change live Windows defaults. Unknown and proxy outcomes do not qualify a skill. The existing broker checks every actual action and promotion still requires the frozen native-reward gate. Region detection and positive evidence are not guarantees of correctness on other screens.
+
+
+Relative v4 skills are declarative, not executable code. They resolve a single bounded pointer action through unique color/area anchors; ambiguous or missing anchors abstain. The existing authorization and freshness checks still apply to the resolved action. A coarse image locator cannot guarantee semantic identity or safety on a real desktop; supervised native validation remains required. No Python approval or sandbox changes.

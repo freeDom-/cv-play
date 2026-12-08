@@ -29,3 +29,6 @@ Integration feedback: bounded model retries, safe diagnostics, profile endpoint 
 
 
 `MarkerPuzzle` adds a fourth deterministic fixture, with off-grid click/drag targets and a narrow hold window. The adaptive explorer uses image-derived region candidates, progressive spatial/temporal samples and state-local direct-feedback memory with explicit budgets. Compare it with the original finite policy on identical seeds and fresh profiles. Next discovery priorities: independent mechanics and moving targets, relative visual action representations, semantic state abstraction, durable search memory and model-driven experiment scheduling. These are not completed by the marker fixture.
+
+
+After PR #10: v4 relative pointer skills and an anchor reference fixture introduce bounded localization at unseen reset positions. Next: randomized multi-stage layouts, distractors, richer state recognition and independent held-out mechanics; then durable exploration/training, autonomous hypotheses, independent board games, composition, policy selection, reward discovery and planning.

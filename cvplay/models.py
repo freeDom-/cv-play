@@ -241,10 +241,10 @@ class OpenAIModel:
                            "For move use {kind: move, point: [x,y]}; click adds button; scroll adds ticks (-3..-1 or 1..3); "
                            "drag adds end: [x,y], button and duration_ms. Coordinates are normalized captured client area. "
                            "Only advertised kinds, keys and buttons are authorized. Do not mix schemas or propose sequences. "
-                           "Legacy key/skill responses are still accepted for taps only. For an extended skill use {schema_version: 3, all: [{x, y, rgb, tolerance}, ...], action: same extended action}, with 1 to 16 predicates. Propose a skill only when the predicates identify the current visual state.")
+                           "Legacy key/skill responses are still accepted for taps only. For an extended skill use {schema_version: 3, all: [{x, y, rgb, tolerance}, ...], action: same extended action}, with 1 to 16 predicates. Propose a skill only when the predicates identify the current visual state. A v4 relative skill can locate a unique connected quantized-color region: {schema_version: 4, target: {color: [R//32,G//32,B//32], min_cells: 3, max_cells: 384}, action: {kind: click, button}}. Drag additionally requires end_target and duration_ms in action. The region center must resolve exactly to the proposed absolute action.")
         context = {"goal": goal, "action_capabilities": capabilities.describe(), "authorized_keys": capabilities.keys,
                    "current_frame_hash": obs.digest, "recent_evidence": history[-20:]}
-        return capabilities.parse_decision(self._chat(obs, context, system, 1000))
+        return capabilities.parse_decision(self._chat(obs, context, system, 1000), obs)
 
     def generate_tool(self, obs, allowed_keys, history, goal):
         from .sandbox import checked_keys, checked_source
