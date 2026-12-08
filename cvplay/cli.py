@@ -45,6 +45,10 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    transfer=sub.add_parser("transfer-train",help="Validate cross-game candidates against a scratch learner")
+    transfer.add_argument("--library",type=Path,required=True)
+    transfer_eval=sub.add_parser("transfer-evaluate",help="Evaluate frozen transfer candidates on holdout layouts")
+    transfer_eval.add_argument("id")
     for command in ("knowledge-export","knowledge-list","knowledge-search"):
         knowledge = sub.add_parser(command,help="Inspect or explicitly export candidate-only global declarative skills")
         knowledge.add_argument("--library",type=Path,required=True)
@@ -441,6 +445,17 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command in ("transfer-train","transfer-evaluate"):
+        from .transfer import train_transfer,evaluate_transfer
+        if default_profile:
+            parser.error("Specify a separate --profile for transfer")
+        try:
+            report=(train_transfer(args.profile,args.library) if args.command=="transfer-train"
+                    else evaluate_transfer(args.profile,args.id))
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command.startswith("knowledge-"):
         from .knowledge_library import KnowledgeLibrary,export_champion
         from .core import Observation,MAX_FRAME_BYTES
