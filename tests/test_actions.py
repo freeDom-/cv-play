@@ -1,4 +1,5 @@
 import json
+import threading
 from dataclasses import replace
 from unittest.mock import Mock
 
@@ -99,6 +100,9 @@ def fake_windows():
     env = WindowsGame.__new__(WindowsGame)
     env.action_capabilities = CAPS
     env.user = Mock()
+    env._stopped = threading.Event()
+    env._closed = threading.Event()
+    env._owner_thread = threading.get_ident()
     env.user.GetAsyncKeyState.return_value = 0
     env._check = Mock()
     env._wait = Mock()
@@ -163,6 +167,11 @@ def test_chord_partial_release_and_missing_capabilities():
     env.user.GetAsyncKeyState.side_effect = lambda vk: 0x8000 if vk == 83 else 0
     with pytest.raises(RuntimeError, match="already held"):
         env.act(ExtendedAction.parse({"kind": "chord", "keys": ["a", "s"], "duration_ms": 100}))
+    env.user.keybd_event.assert_not_called()
+    # A key may become held after preflight; release only the injected key.
+    env.user.GetAsyncKeyState.side_effect = [0, 0, 0, 0x8000]
+    with pytest.raises(RuntimeError, match="already held"):
+        env.act(ExtendedAction.parse({"kind": "chord", "keys": ["a", "s"], "duration_ms": 100}))
     assert [c.args for c in env.user.keybd_event.call_args_list] == [(65, 0, 0, 0), (65, 0, 2, 0)]
     with pytest.raises(ValueError):
         ActionCapabilities(("a",), ("drag",))
@@ -182,3 +191,88 @@ def test_legacy_tools_and_skills_cannot_propose_extended_actions(tmp_path):
     tool.propose.return_value = action
     with pytest.raises(ValueError, match="key-only"):
         run_episode(Game(), Profile(tmp_path), None, "goal", tool=tool)
+
+
+
+def test_all_pressed_keys_are_released_even_if_one_release_raises():
+    env = fake_windows()
+    env.user.keybd_event.side_effect = [None, None, OSError("release failed"), None]
+    with pytest.raises(OSError, match="release failed"):
+        env.act(ExtendedAction.parse({"kind": "chord", "keys": ["a", "s"], "duration_ms": 100}))
+    assert [c.args for c in env.user.keybd_event.call_args_list] == [(65, 0, 0, 0), (83, 0, 0, 0), (83, 0, 2, 0), (65, 0, 2, 0)]
+    assert env._stopped.is_set()
+
+
+def test_drag_preflight_rejects_obstruction_before_mouse_down():
+    env = fake_windows()
+    env.user.GetAncestor.side_effect = [env.hwnd, 99]
+    with pytest.raises(RuntimeError, match="authorized game"):
+        env.act(ExtendedAction.parse(DRAG))
+    env.user.SetCursorPos.assert_not_called()
+    env.user.mouse_event.assert_not_called()
+
+
+def test_click_detects_cursor_displacement_and_releases_button():
+    env = fake_windows()
+    env._wait.side_effect = lambda *a, **k: setattr(env, "_cursor", lambda: (900, 900))
+    with pytest.raises(RuntimeError, match="Cursor or pointer target changed"):
+        env.act(ExtendedAction.parse({"kind": "click", "point": [.5, .5], "button": "left"}))
+    assert [c.args[0] for c in env.user.mouse_event.call_args_list] == [2, 4]
+
+
+def test_window_identity_and_owner_thread_guards():
+    from concurrent.futures import ThreadPoolExecutor
+
+    env = fake_windows()
+    env._check = WindowsGame._check.__get__(env)
+    env.user.GetForegroundWindow.return_value = env.hwnd
+    env.user.IsIconic.return_value = False
+    env._window_identity = (10, 20)
+    env._identity = Mock(return_value=(10, 21))
+    with pytest.raises(RuntimeError, match="identity changed"):
+        env._check()
+    env._identity.return_value = (10, 20)
+    env._check()
+    env._watcher = None
+    env._dpi_previous = None
+    env._lease = 42
+    env.kernel = Mock()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(RuntimeError, match="owner thread"):
+            pool.submit(env.act, Action("s")).result()
+        with pytest.raises(RuntimeError, match="owner thread"):
+            pool.submit(env.close).result()
+    assert not env._closed.is_set() and env._lease == 42
+    env.kernel.CloseHandle.assert_not_called()
+    env.close()
+    env.kernel.CloseHandle.assert_called_once_with(42)
+
+
+def test_final_freshness_check_after_capability_read(tmp_path, monkeypatch):
+    import cvplay.engine as engine
+
+    clock = [100.0]
+    monkeypatch.setattr(engine.time, "monotonic", lambda: clock[0])
+
+    class Game(DemoGame):
+        reads = 0
+        @property
+        def action_capabilities(self):
+            self.reads += 1
+            if self.reads == 2:
+                clock[0] += 2
+            return CAPS
+        def act(self, action):
+            pytest.fail("must not dispatch stale action")
+
+    model = Mock()
+    model.decide_action.return_value = Decision(ExtendedAction.parse(HOLD))
+    with pytest.raises(RuntimeError, match="Stale observation"):
+        run_episode(Game(), Profile(tmp_path), model, "goal", max_age=1)
+
+
+def test_impossible_keyboard_capabilities_rejected():
+    with pytest.raises(ValueError, match="capabilities"):
+        ActionCapabilities((), ("hold",))
+    with pytest.raises(ValueError, match="capabilities"):
+        ActionCapabilities(("a",), ("chord",))

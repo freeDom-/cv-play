@@ -24,3 +24,11 @@ Baseline: PR #4 merged into `main` at `bf745b4536511b9ab22a4aeb5379b8cc80889a33`
 4. M6: validated simulation, RL, imitation/self-play, transfer learning, reactive inference and isolated workers.
 
 Both fixtures are small and deterministic. Different image hashes or seeds do not demonstrate statistically independent game behavior. The application remains an experimental CLI, not a universal game-playing system.
+
+## PR #5 review fixes
+
+- Original PR #5 CI passed all five jobs, including Docker integration. The review adds six regression tests: 91 passed locally, three Docker tests skipped without a daemon.
+- Pin the authorized window's process/thread identity, enforce owner-thread observation, action and close, and fail if thread DPI restoration fails. These checks reduce window-handle reuse and concurrent lease-release risks, not all OS-level races.
+- Preflight every chord key and sampled drag target before injecting input; recheck pointer position and target during button-down waits. Attempt all key releases even if one raises and latch stop on release errors.
+- Reject impossible hold/chord capability declarations, include result geometry in logs, and check observation age immediately before dispatch for every action source. Windows capture timestamps now begin before the capture operation.
+- Existing tool approvals and profile formats are unchanged. Actual Windows input and real LLM integration still require interactive validation; updated CI must be checked separately.

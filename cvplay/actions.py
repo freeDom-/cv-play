@@ -87,7 +87,9 @@ class ActionCapabilities:
         if (any(k not in KINDS for k in self.extended) or any(b not in BUTTONS for b in self.buttons)
                 or len(set(self.extended)) != len(self.extended) or len(set(self.buttons)) != len(self.buttons)):
             raise ValueError("Invalid action capabilities")
-        if any(k in self.extended for k in ("click", "drag")) and not self.buttons:
+        if (any(k in self.extended for k in ("click", "drag")) and not self.buttons
+                or "hold" in self.extended and not self.keys
+                or "chord" in self.extended and len(self.keys) < 2):
             raise ValueError("Invalid action capabilities")
 
     def describe(self):

@@ -95,6 +95,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                     raise RuntimeError("Stale observation; refusing action")
             if capabilities_for(env) != caps:
                 raise RuntimeError("Environment capabilities changed; start a new session")
+            if time.monotonic() - obs.captured_at > max_age:
+                raise RuntimeError("Stale observation; refusing action")
             outcome = env.act(decision.action)
             if settle:
                 time.sleep(settle)
@@ -114,7 +116,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             evidence = {"before": obs.digest, "after": after.digest, "key": decision.action.key,
                         "hypothesis": decision.hypothesis, "reward": outcome.reward, "reward_source": reward_source}
             history.append(evidence)
-            rec.event("action_result", step=step, after=after_file, reward=outcome.reward, terminal=terminal, reward_source=reward_source)
+            rec.event("action_result", step=step, after=after_file, reward=outcome.reward, terminal=terminal, reward_source=reward_source, geometry=after.geometry)
             if learn:
                 profile.record(rec.id, step, obs.digest, after.digest, decision.action.key,
                                decision.hypothesis, outcome.reward, skill, reward_source=reward_source)
