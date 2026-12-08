@@ -68,3 +68,42 @@ def test_proxy_is_remembered_but_not_qualified(tmp_path):
     assert next(iter(restored.model.attempts.values()))[action] is None
     assert restored.decide_action(obs, caps, [], "").action != action
     assert not profile.candidates()
+
+
+def test_persistent_explorer_cannot_write_into_another_profile(tmp_path):
+    model = PersistentExplorer(Profile(tmp_path / "source"), "markers", "adaptive",
+                               MarkerPuzzle.action_capabilities)
+    class Guarded(MarkerPuzzle):
+        def observe(self):
+            pytest.fail("must reject a mismatched profile before observation")
+    other = Profile(tmp_path / "other")
+    with pytest.raises(ValueError, match="different profile"):
+        run_episode(Guarded(), other, model, "goal", learn=True)
+    assert not other.history()
+
+
+def test_memory_failure_rolls_back_evidence(tmp_path):
+    from contextlib import closing
+    profile = Profile(tmp_path)
+    caps = MarkerPuzzle.action_capabilities
+    model = PersistentExplorer(profile, "markers", "adaptive", caps)
+    obs = MarkerPuzzle().observe()
+    action = model.decide_action(obs, caps, [], "").action
+    update = model.memory_update(obs, action, Outcome(-1), "native")
+    with closing(profile.connect()) as db, db:
+        db.execute("DROP TABLE explorer_trials")
+    with pytest.raises(sqlite3.OperationalError):
+        profile.record("test", 0, obs.digest, obs.digest, action.key, "", -1, None, exploration=update)
+    assert not profile.history()
+
+
+def test_oversized_memory_rejected_on_restore(tmp_path):
+    from contextlib import closing
+    profile = Profile(tmp_path)
+    caps = MarkerPuzzle.action_capabilities
+    model = PersistentExplorer(profile, "markers", "adaptive", caps)
+    with closing(profile.connect()) as db, db:
+        db.execute("INSERT INTO explorer_trials(policy,scope,domain,state,proposal,reward) VALUES(?,?,?,?,?,?)",
+                   (model.policy, model.scope, "absolute", "x"*8193, "{}", -1))
+    with pytest.raises(ValueError, match="size limits"):
+        PersistentExplorer(profile, "markers", "adaptive", caps)

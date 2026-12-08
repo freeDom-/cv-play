@@ -51,6 +51,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             raise ValueError("Freshness renewal is limited to resettable training/evaluation")
         request_start = _http_requests(model)
         caps = capabilities_for(env)
+        if isinstance(model, PersistentExplorer):
+            model.check_profile(profile, caps)
         if expected_capabilities is not None and caps != expected_capabilities:
             raise ValueError("Benchmark environment action scope differs from approved scope")
         if isinstance(tool, ApprovedActionTool):

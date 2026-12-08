@@ -93,6 +93,7 @@ class PersistentExplorer:
         if policy not in ("adaptive", "relative") or not isinstance(capabilities, ActionCapabilities):
             raise ValueError("Invalid persistent explorer configuration")
         profile.check_environment(environment)
+        self.environment = environment
         self.profile = profile
         self.policy = policy + "-v1"
         self.capabilities = capabilities
@@ -103,7 +104,8 @@ class PersistentExplorer:
                        id INTEGER PRIMARY KEY, policy TEXT NOT NULL, scope TEXT NOT NULL,
                        domain TEXT NOT NULL, state TEXT NOT NULL, proposal TEXT NOT NULL,
                        reward REAL, UNIQUE(policy,scope,domain,state,proposal))""")
-            rows = db.execute("""SELECT domain,state,proposal,reward FROM explorer_trials
+            rows = db.execute("""SELECT domain,CASE WHEN length(state)<=8192 THEN state END,
+                       CASE WHEN length(proposal)<=4096 THEN proposal END,reward FROM explorer_trials
                        WHERE policy=? AND scope=? ORDER BY id LIMIT ?""",
                        (self.policy, self.scope, 2*MAX_STATES*MAX_PROPOSALS+1)).fetchall()
         if len(rows) > 2*MAX_STATES*MAX_PROPOSALS:
@@ -113,6 +115,8 @@ class PersistentExplorer:
                 raise ValueError("Invalid exploration memory domain")
             if reward is not None and (type(reward) not in (int, float) or not math.isfinite(reward)):
                 raise ValueError("Invalid stored exploration reward")
+            if raw_state is None or raw_proposal is None:
+                raise ValueError("Stored exploration record exceeds size limits")
             state = _state(json.loads(raw_state), domain)
             proposal = _proposal(json.loads(raw_proposal), domain, capabilities)
             target = self.model.attempts if domain == "absolute" else self.model.relative_attempts
@@ -122,6 +126,14 @@ class PersistentExplorer:
             if proposal in outcomes or len(outcomes) >= MAX_PROPOSALS:
                 raise ValueError("Invalid or excessive stored proposals")
             outcomes[proposal] = reward
+        profile.bind_environment(environment)
+
+    def check_profile(self, profile, capabilities):
+        if profile.root.resolve() != self.profile.root.resolve():
+            raise ValueError("Persistent explorer belongs to a different profile")
+        profile.check_environment(self.environment)
+        if capabilities != self.capabilities:
+            raise ValueError("Persistent explorer capability scope changed")
 
     def decide(self, obs, allowed_keys, history, goal):
         return self.decide_action(obs, ActionCapabilities(tuple(allowed_keys)), history, goal)

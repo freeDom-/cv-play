@@ -112,3 +112,5 @@ Review: reuse the already-detected regions for relative signature computation, e
 ## Persistent exploration — after PR #12
 
 Baseline PR #12 merged at `ffece10`, reviewed CI 187 regular tests and all five Docker cases passed. Add opt-in persistent adaptive/relative trial memory with exact scope isolation, strict bounded JSON reconstruction and atomic evidence+trial writes. No pickle or executable state, no automatic live use; full episode/job recovery remains next. New CI required.
+
+Review: bind a successfully restored explorer to its selected environment, reject a different profile or capability scope before observation, bound stored row sizes before decoding, and verify that a failed memory write rolls back its evidence transaction. Add three regression cases.
