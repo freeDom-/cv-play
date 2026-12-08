@@ -4,11 +4,10 @@ Candidate construction and selection use train/development only. Scores are
 empirical classification metrics, not calibrated causal probabilities.
 """
 from pathlib import Path
-import math
 
 from .benchmark_games import SPLIT_SEEDS
 from .perception import LABEL
-from .reasoning_data import collect_split,dataset_digest,encode_features
+from .reasoning_data import collect_split,dataset_digest,MAX_TRANSITIONS
 from .reasoning_artifacts import ReasoningArtifacts,DIGEST
 from .reasoning_game import GAME,CAPS
 
@@ -78,6 +77,10 @@ def metrics(cues,samples,target):
         elif predicted: fp+=1
         elif expected: fn+=1
         else: tn+=1
+    return score_counts(tp,fp,tn,fn)
+
+
+def score_counts(tp,fp,tn,fn):
     precision=tp/(tp+fp) if tp+fp else 0.
     recall=tp/(tp+fn) if tp+fn else 0.
     specificity=tn/(tn+fp) if tn+fp else 0.
@@ -116,12 +119,21 @@ def select_cues(train,development,target):
                 confidence_kind="empirical_balanced_accuracy_not_probability")
 
 
+def frame_hashes(samples):
+    return sorted({h for sample in samples for h in (sample.before_hash,sample.after_hash)})
+
+
 def discover_objectives(root):
     root=Path(root)
     root.mkdir(parents=True,exist_ok=False)
     train=collect_split("train")
     development=collect_split("development")
+    train_frames,dev_frames=frame_hashes(train),frame_hashes(development)
+    if set(train_frames)&set(dev_frames):
+        raise ValueError("Reasoning training and development frames overlap")
     payload=dict(scope=scope(),train_sha256=dataset_digest(train),development_sha256=dataset_digest(development),
+                 train_frames=train_frames,development_frames=dev_frames,
+                 train_samples=len(train),development_samples=len(development),
                  candidates=len(candidates(train)),objectives=[select_cues(train,development,target) for target in TARGETS],
                  native_authority=False,causal=False,promotion=False)
     ident=ReasoningArtifacts(root).save("objective-v1",payload)
@@ -129,25 +141,40 @@ def discover_objectives(root):
 
 
 def _validated(payload):
-    if (not isinstance(payload,dict) or set(payload)!={"scope","train_sha256","development_sha256","candidates","objectives","native_authority","causal","promotion"}
+    if (not isinstance(payload,dict) or set(payload)!={"scope","train_sha256","development_sha256","train_frames","development_frames","train_samples","development_samples","candidates","objectives","native_authority","causal","promotion"}
             or payload["scope"]!=scope() or any(payload[k] is not False for k in ("native_authority","causal","promotion"))
             or any(not isinstance(payload[k],str) or not DIGEST.fullmatch(payload[k]) for k in ("train_sha256","development_sha256"))
             or type(payload["candidates"]) is not int or not 0<=payload["candidates"]<=MAX_CANDIDATES or
             not isinstance(payload["objectives"],list) or len(payload["objectives"])!=len(TARGETS)):
         raise ValueError("Invalid objective artifact scope")
+    for split in ("train","development"):
+        frames,count=payload[split+"_frames"],payload[split+"_samples"]
+        if (type(count) is not int or not 1<=count<=MAX_TRANSITIONS or not isinstance(frames,list) or
+                not 1<=len(frames)<=2*count or any(not isinstance(h,str) or not DIGEST.fullmatch(h) for h in frames) or frames!=sorted(set(frames))):
+            raise ValueError("Invalid objective dataset manifest")
+    if set(payload["train_frames"])&set(payload["development_frames"]):
+        raise ValueError("Objective dataset frame overlap")
     for row,target in zip(payload["objectives"],TARGETS):
-        if (not isinstance(row,dict) or row.get("target")!=target or type(row.get("accepted")) is not bool or
+        if (not isinstance(row,dict) or set(row)!={"target","cues","training","development","accepted","confidence_score","confidence_kind"} or row.get("target")!=target or type(row.get("accepted")) is not bool or
                 not isinstance(row.get("cues"),list) or len(row["cues"])>MAX_SELECTED):
             raise ValueError("Invalid objective candidate")
-        for cue in row["cues"]:
-            parse_cue(cue)
+        cues=[parse_cue(cue) for cue in row["cues"]]
+        if len(set(cues))!=len(cues):
+            raise ValueError("Duplicate objective cues")
         for key in ("training","development"):
             score=row.get(key)
             if not isinstance(score,dict) or set(score)!={"tp","fp","tn","fn","precision","recall","specificity","balanced_accuracy"} or any(
                     type(score[k]) is not int or not 0<=score[k]<=128 for k in ("tp","fp","tn","fn")) or any(
                     type(score[k]) not in (int,float) or not 0<=score[k]<=1 for k in ("precision","recall","specificity","balanced_accuracy")):
                 raise ValueError("Invalid objective metrics")
-        if row["accepted"]!=(qualifies(row["training"]) and qualifies(row["development"])):
+            counts=[score[k] for k in ("tp","fp","tn","fn")]
+            count=payload["train_samples" if key=="training" else "development_samples"]
+            if sum(counts)!=count or score!=score_counts(*counts):
+                raise ValueError("Objective metrics disagree with counts")
+        if (row["confidence_kind"]!="empirical_balanced_accuracy_not_probability" or
+                type(row["confidence_score"]) not in (int,float) or
+                row["confidence_score"]!=min(row["training"]["balanced_accuracy"],row["development"]["balanced_accuracy"]) or
+                row["accepted"]!=(qualifies(row["training"]) and qualifies(row["development"]))):
             raise ValueError("Objective acceptance differs")
     return payload
 
@@ -155,10 +182,11 @@ def _validated(payload):
 def evaluate_objectives(root,ident):
     payload=_validated(ReasoningArtifacts(root).load("objective-v1",ident))
     holdout=collect_split("holdout")
+    overlap=len(set(frame_hashes(holdout))&(set(payload["train_frames"])|set(payload["development_frames"])))
     results=[]
     for row in payload["objectives"]:
         if row["accepted"]:
             score=metrics(row["cues"],holdout,row["target"])
-            results.append(dict(target=row["target"],metrics=score,validated=qualifies(score)))
+            results.append(dict(target=row["target"],metrics=score,validated=qualifies(score) and overlap==0))
     return dict(artifact=ident,scope=scope(),split="holdout",holdout_sha256=dataset_digest(holdout),
-                results=results,public_holdout=True,native_authority=False,causal=False,promotion=False)
+                results=results,holdout_frame_overlap=overlap,public_holdout=True,native_authority=False,causal=False,promotion=False)
