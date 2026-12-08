@@ -32,6 +32,8 @@ def _main(argv=None):
     demo.add_argument("--game", choices=("stages", "gates", "targets", "markers"), default="stages")
     demo.add_argument("--iterations", type=int, default=2)
     demo.add_argument("--episodes", type=int, default=4)
+    demo.add_argument("--explorer", choices=("finite", "adaptive"),
+                      help="Offline extended-action policy (default: adaptive for markers, finite for targets)")
     demo.add_argument("--endpoint", help="Optional real OpenAI-compatible vision endpoint")
     demo.add_argument("--model", help="Model identifier for the endpoint")
     demo.add_argument("--max-calls", type=int, default=200)
@@ -343,10 +345,14 @@ def _main(argv=None):
             parser.error("No model configured; register one or supply endpoint and model")
         if stored and not (args.offline or args.authorize or args.endpoint):
             parser.error("Stored model: use --authorize to send screenshots or --offline")
+        use_endpoint = bool(args.endpoint or (stored and args.authorize))
+        if args.explorer and (game not in ("targets", "markers") or use_endpoint):
+            parser.error("--explorer is only supported for offline extended-action games")
+        explorer = args.explorer or ("adaptive" if game == "markers" else "finite")
         model = (configured_model(profile, args, max_calls=args.max_calls)
-                 if args.endpoint or (stored and args.authorize) else
-                 AdaptiveActionModel() if game == "markers" else
-                 ActionExplorationModel() if game == "targets" else ExplorationModel())
+                 if use_endpoint else
+                 (AdaptiveActionModel() if explorer == "adaptive" else ActionExplorationModel())
+                 if game in ("targets", "markers") else ExplorationModel())
         profile.bind_environment(game)
         for i in range(args.iterations):
             print(json.dumps(train_iteration(games[game][0], profile, model, games[game][1],
