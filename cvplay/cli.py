@@ -198,6 +198,7 @@ def _main(argv=None):
     mechanics.add_argument("--length", type=int, default=2)
     mechanics.add_argument("--limit", type=int, default=8)
     mechanics.add_argument("--trials", type=int, default=2)
+    mechanics.add_argument("--refine", help="Continue an offline experiment with untested sequences")
     mechanics.add_argument("--endpoint")
     mechanics.add_argument("--model")
     mechanics.add_argument("--authorize", action="store_true", help="Authorize sending a synthetic screenshot to the configured endpoint")
@@ -631,7 +632,7 @@ def _main(argv=None):
                 parser.error("Remote hypotheses require explicit --authorize")
             model = configured_model(profile, args, max_calls=3) if args.authorize else None
             report = MechanicsStore(profile).discover(game, games[game][0], games[game][1],
-                length=args.length, limit=args.limit, trials=args.trials, model=model)
+                length=args.length, limit=args.limit, trials=args.trials, model=model, refine=args.refine)
         elif args.command == "mechanics-list":
             report = MechanicsStore(profile).list()
         else:
