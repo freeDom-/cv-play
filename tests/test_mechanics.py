@@ -60,3 +60,49 @@ def test_excludes_profile_evaluation_seeds(tmp_path):
     profile.evaluation_seeds((100,101))
     result = MechanicsStore(profile).discover("chain",Chain,"Test",limit=4)
     assert result["seeds"] == [102,103]
+
+
+def test_refinement_excludes_prior_sequences(tmp_path):
+    store = MechanicsStore(Profile(tmp_path))
+    first = store.discover("chain",Chain,"Test",limit=2)
+    second = store.discover("chain",Chain,"Test",limit=2,refine=first["id"])
+    a = {tuple(h["sequence"]) for h in first["hypotheses"]}
+    b = {tuple(h["sequence"]) for h in second["hypotheses"]}
+    assert not a & b
+    assert len(second["tested_sequences"]) == 4 and second["parent"] == first["id"]
+    with pytest.raises(ValueError,match="All sequences"):
+        store.discover("chain",Chain,"Test",limit=2,refine=second["id"])
+    with pytest.raises(ValueError,match="scope"):
+        store.discover("chain",Chain,"Test",length=3,refine=first["id"])
+
+
+def test_unknown_reward_inconclusive(tmp_path):
+    class Unknown(Chain):
+        def act(self,action):
+            outcome = super().act(action)
+            return Outcome(None,outcome.terminal)
+    report = MechanicsStore(Profile(tmp_path)).discover("chain",Unknown,"Test",limit=4)
+    assert all(h["status"]=="inconclusive" for h in report["hypotheses"])
+
+
+def test_model_validates_budget_before_request(monkeypatch):
+    from cvplay.models import OpenAIModel
+    from cvplay.actions import ActionCapabilities
+    from cvplay.core import Action
+    model = OpenAIModel("http://127.0.0.1:1234/v1","test")
+    def fail(*args):
+        raise AssertionError("Unexpected HTTP request")
+    monkeypatch.setattr(model,"_chat",fail)
+    env = Chain()
+    env.reset(0)
+    with pytest.raises(ValueError,match="budget"):
+        model.propose_sequences(env.observe(),ActionCapabilities(("a",)),[Action("a")],"Test",length=4,limit=1)
+
+
+def test_remote_mechanics_requires_authorization(tmp_path):
+    from cvplay.cli import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--profile",str(tmp_path),"mechanics-discover","--game","stages",
+              "--endpoint","http://127.0.0.1:1234/v1","--model","test"])
+    assert exc.value.code == 2
+    assert not (tmp_path/"sessions").exists()
