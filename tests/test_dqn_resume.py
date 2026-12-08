@@ -64,3 +64,20 @@ def test_empty_optimizer_and_tampering():
     bad=canonical(payload).encode()
     with pytest.raises(ValueError,match="optimizer tensor"):
         restore(sha256(bad).hexdigest(),bad,expected_keys=trainer.policy.keys)
+
+
+def test_durable_compare_and_swap(tmp_path):
+    from cvplay.dqn_resume import ResumeStore
+    trainer,rng,rows=setup()
+    store=ResumeStore(tmp_path)
+    dataset="a"*64
+    ident=store.save(trainer,rng,dataset=dataset,cursor=0)
+    _,resumed,other=ResumeStore(tmp_path).load(dataset=dataset,expected_keys=trainer.policy.keys)
+    assert checkpoint(trainer,rng)==checkpoint(resumed,other)
+    resumed.update(other.sample(rows,2))
+    with pytest.raises(RuntimeError,match="changed"):
+        store.save(resumed,other,dataset=dataset,cursor=1)
+    next_id=store.save(resumed,other,dataset=dataset,cursor=1,expected=ident)
+    assert next_id!=ident
+    with pytest.raises(ValueError,match="dataset"):
+        store.load(dataset="b"*64,expected_keys=trainer.policy.keys)

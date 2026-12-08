@@ -3,7 +3,11 @@
 CPU-only exact continuation within a pinned runtime and identical subsequent
 native replay batches. Never loads pickle or executable optimizer objects.
 """
+from contextlib import closing
 from hashlib import sha256
+from pathlib import Path
+import re
+import sqlite3
 import json
 import math
 import random
@@ -124,3 +128,59 @@ def restore(ident,data,*,expected_keys):
     if checkpoint(trainer,rng)!=(ident,data):
         raise ValueError("Optimizer checkpoint roundtrip differs")
     return trainer,rng
+
+
+class ResumeStore:
+    """One bounded, atomic checkpoint slot in an existing dedicated profile.
+
+    Dataset identity and cursor are caller-pinned. A compare-and-swap prevents
+    a stale writer from overwriting a later completed update boundary.
+    """
+    def __init__(self,root):
+        self.root=Path(root)
+        self.path=self.root/"optimizer.sqlite3"
+        if not self.root.is_dir() or self.root.is_symlink() or self.path.is_symlink():
+            raise ValueError("Invalid optimizer profile")
+
+    def _connect(self,write=False):
+        if self.path.is_symlink():
+            raise ValueError("Invalid optimizer database")
+        if write:
+            return sqlite3.connect(self.path,timeout=10)
+        if not self.path.is_file():
+            raise ValueError("No optimizer checkpoint")
+        return sqlite3.connect(self.path.resolve().as_uri()+"?mode=ro",uri=True,timeout=10)
+
+    @staticmethod
+    def _scope(dataset,cursor):
+        if (type(dataset) is not str or re.fullmatch(r"[a-f0-9]{64}",dataset) is None or
+                type(cursor) is not int or not 0<=cursor<=MAX_UPDATES):
+            raise ValueError("Invalid replay cursor or dataset identity")
+
+    def save(self,trainer,rng,*,dataset,cursor,expected=None):
+        self._scope(dataset,cursor)
+        if cursor!=trainer.updates:
+            raise ValueError("Replay cursor differs from optimizer updates")
+        ident,data=checkpoint(trainer,rng)
+        with closing(self._connect(True)) as db,db:
+            db.execute("CREATE TABLE IF NOT EXISTS slot (id INTEGER PRIMARY KEY CHECK(id=1), digest TEXT NOT NULL, dataset TEXT NOT NULL, cursor INTEGER NOT NULL, data BLOB NOT NULL)")
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT digest,dataset,cursor FROM slot WHERE id=1").fetchone()
+            if (row[0] if row else None)!=expected:
+                raise RuntimeError("Optimizer checkpoint changed")
+            if row and (row[1]!=dataset or cursor<=row[2]):
+                raise ValueError("Optimizer dataset changed or cursor did not advance")
+            db.execute("INSERT OR REPLACE INTO slot VALUES (1,?,?,?,?)",(ident,dataset,cursor,data))
+        return ident
+
+    def load(self,*,dataset,expected_keys):
+        self._scope(dataset,0)
+        with closing(self._connect()) as db:
+            row=db.execute("SELECT digest,dataset,cursor,CASE WHEN length(data)<=? THEN data END FROM slot WHERE id=1",(MAX_BYTES,)).fetchone()
+        if row is None or row[1]!=dataset:
+            raise ValueError("Optimizer dataset differs")
+        self._scope(row[1],row[2])
+        trainer,rng=restore(row[0],row[3],expected_keys=expected_keys)
+        if trainer.updates!=row[2]:
+            raise ValueError("Optimizer replay cursor differs")
+        return row[0],trainer,rng
