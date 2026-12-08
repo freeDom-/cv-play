@@ -1,0 +1,168 @@
+"""Bounded visual proposal search for resettable reference environments."""
+from collections import deque
+from itertools import combinations, islice, permutations, product
+from io import BytesIO
+
+from PIL import Image
+
+from .actions import ExtendedAction, action_authorized
+from .core import Action, Decision, ExtendedSkill, Skill
+from .demo import PROBES
+
+MAX_STATES = 128
+MAX_PROPOSALS = 256
+MAX_REGIONS = 6
+# Broad durations first, then intermediate values; no unbounded input-down state.
+DURATIONS = (250, 500, 750, 125, 375, 625, 875, 1000, 25)
+
+
+def visual_points(obs):
+    """Find representative points of small, connected, quantized color regions.
+
+    Work on at most 32 x 24 cells. This is a heuristic, not object recognition.
+    Choose an actual region cell nearest its centroid, not a possibly empty
+    bounding-box center. Large background and single-cell noise are excluded.
+    """
+    with Image.open(BytesIO(obs.png)) as image:
+        image = image.convert("RGB")
+        image.thumbnail((32, 24), Image.Resampling.NEAREST)
+        w, h = image.size
+        colors = [tuple(v // 32 for v in pixel) for pixel in image.getdata()]
+    visited = set()
+    regions = []
+    for index, color in enumerate(colors):
+        if index in visited:
+            continue
+        visited.add(index)
+        todo = [index]
+        region = []
+        while todo:
+            pos = todo.pop()
+            x, y = pos % w, pos // w
+            region.append((x, y))
+            for nx, ny in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
+                if 0 <= nx < w and 0 <= ny < h:
+                    neighbor = ny*w + nx
+                    if neighbor not in visited and colors[neighbor] == color:
+                        visited.add(neighbor)
+                        todo.append(neighbor)
+        if 3 <= len(region) <= w*h//2:
+            cx = sum(x for x, _ in region) / len(region)
+            cy = sum(y for _, y in region) / len(region)
+            x, y = min(region, key=lambda p: ((p[0]-cx)**2+(p[1]-cy)**2, p))
+            regions.append((len(region), ((x+.5)/w, (y+.5)/h)))
+    regions.sort(key=lambda r: (-r[0], r[1]))
+    return tuple(point for _, point in regions[:MAX_REGIONS])
+
+
+def _points(regions):
+    # Visual proposals first; progressively finer uniform cell centers as fallback.
+    yield from regions
+    for size in (2, 4, 8):
+        yield from product(((i+.5)/size for i in range(size)), repeat=2)
+
+
+def _round_robin(streams):
+    active = deque(iter(stream) for stream in streams)
+    while active:
+        stream = active.popleft()
+        try:
+            yield next(stream)
+        except StopIteration:
+            continue
+        active.append(stream)
+
+
+def proposals(obs, caps):
+    """Interleave action families; failures unlock later spatial/time samples.
+
+    Caps and action schemas are checked before a proposal is exposed. Enumeration
+    is lazy, deterministic and bounded; no game-specific coordinates are supplied.
+    """
+    regions = visual_points(obs)
+    points = tuple(dict.fromkeys(_points(regions)))
+
+    def make(kind, **fields):
+        return ExtendedAction.parse(dict(kind=kind, **fields))
+
+    def drag_pairs():
+        yield from permutations(regions, 2)
+        # Pair visual regions with coarse fallback points; avoid quadratic
+        # fine-grid enumeration and cover both directions.
+        coarse = tuple(dict.fromkeys(regions + tuple(_points(()) )[:20]))
+        yield from permutations(coarse, 2)
+
+    streams = [(Action(key) for key in caps.keys)]
+    if "hold" in caps.extended:
+        streams.append(make("hold", keys=[key], duration_ms=d)
+                       for d in DURATIONS for key in caps.keys)
+    if "chord" in caps.extended:
+        key_sets = tuple(islice(combinations(caps.keys, 2), 16)) + tuple(islice(combinations(caps.keys, 3), 8))
+        streams.append(make("chord", keys=keys, duration_ms=d)
+                       for d in DURATIONS for keys in key_sets)
+    if "click" in caps.extended:
+        streams.append(make("click", point=p, button=b) for p in points for b in caps.buttons)
+    if "move" in caps.extended:
+        streams.append(make("move", point=p) for p in points)
+    if "scroll" in caps.extended:
+        streams.append(make("scroll", point=p, ticks=t)
+                       for p in points for t in (1, -1, 2, -2, 3, -3))
+    if "drag" in caps.extended:
+        streams.append(make("drag", point=p, end=q, button=b, duration_ms=d)
+                       for p, q in drag_pairs() for d in DURATIONS for b in caps.buttons if p != q)
+    seen = set()
+    for action in _round_robin(streams):
+        if action in seen or not action_authorized(caps, action):
+            continue
+        seen.add(action)
+        yield action
+        if len(seen) >= MAX_PROPOSALS:
+            return
+
+
+class AdaptiveActionModel:
+    """Reference exploration with bounded state-local direct-feedback memory.
+
+    Stable probe colors identify states; visual regions determine pointer
+    candidates. Neither region tracking nor learned relative coordinates are
+    part of the current declarative skill schema.
+    """
+    def __init__(self):
+        self.attempts = {}
+
+    def decide_action(self, obs, capabilities, history, goal):
+        signature = obs.pixels(PROBES)
+        if signature not in self.attempts and len(self.attempts) >= MAX_STATES:
+            return Decision(None, "Visual state budget exhausted")
+        outcomes = self.attempts.setdefault(signature, {})
+        positive = next((a for a, r in outcomes.items()
+                         if r is not None and r > 0 and action_authorized(capabilities, a)), None)
+        if positive is not None:
+            skill = self._skill(signature, positive)
+            return Decision(positive, "Replay action with positive native evidence", skill)
+        if len(outcomes) >= MAX_PROPOSALS:
+            return Decision(None, "Action budget exhausted")
+        for action in proposals(obs, capabilities):
+            if action not in outcomes:
+                return Decision(action, "Test next bounded visual or temporal proposal")
+        return Decision(None, "No untested authorized proposal")
+
+    def _skill(self, signature, action):
+        if len(self.attempts) < 2:
+            return None
+        cls = Skill if isinstance(action, Action) else ExtendedSkill
+        for i, (x, y) in enumerate(PROBES):
+            if all(other == signature or other[i] != signature[i] for other in self.attempts):
+                return cls(x, y, signature[i], 0, action)
+        parts = tuple(cls(x, y, rgb, 0, action) for (x, y), rgb in zip(PROBES, signature))
+        first = parts[0]
+        return cls(first.x, first.y, first.rgb, first.tolerance, action, parts[1:])
+
+    def observe_outcome(self, obs, action, outcome, reward_source):
+        signature = obs.pixels(PROBES)
+        outcomes = self.attempts.get(signature)
+        if outcomes is not None and (action in outcomes or len(outcomes) < MAX_PROPOSALS):
+            # Unknown/proxy outcomes exhaust a trial but never qualify a skill.
+            outcomes[action] = outcome.reward if reward_source == "native" else None
+
+    observe_action_outcome = observe_outcome
