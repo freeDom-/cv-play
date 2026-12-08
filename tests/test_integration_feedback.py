@@ -241,3 +241,70 @@ def test_json_rejects_overflow_and_nested_duplicates():
     for text in ('{"x":1e999}', '{"skill":{"x":1,"x":2}}'):
         with pytest.raises(ValueError):
             parse_object(text)
+
+
+def test_composite_discovery_train_promote_and_replay(tmp_path):
+    from PIL import ImageDraw
+    from cvplay.core import Outcome
+    from cvplay.engine import run_episode
+
+    class SharedCueGame:
+        allowed_keys=("a","s")
+
+        def __init__(self):
+            self.reset(0)
+
+        def reset(self, seed):
+            self.stage=seed%4
+            self.completed=0
+
+        def observe(self):
+            colors=((220,40,40),(40,80,220))
+            image=Image.new("RGB",(32,32),colors[self.stage//2])
+            ImageDraw.Draw(image).rectangle((16,0,31,31),fill=colors[self.stage%2])
+            return Observation.from_image(image)
+
+        def act(self,action):
+            correct="a" if self.stage in (0,3) else "s"
+            if action.key != correct:
+                return Outcome(-1,False)
+            self.stage=(self.stage+1)%4
+            self.completed+=1
+            return Outcome(1,self.completed==4)
+
+        def close(self):
+            pass
+
+    profile=Profile(tmp_path)
+    report=train_iteration(SharedCueGame,profile,ExplorationModel(),"discover",episodes=4)
+    assert report["promoted"] == 1 and report["candidate_score"] == 4
+    assert report["coverage"] == dict(training_initial_frames=4,evaluation_initial_frames=4,
+                                      shared_initial_frames=4,evaluation_episodes=4)
+    version,skills=Profile(tmp_path).champion()
+    assert len(skills) == 4 and all(s.additional for s in skills)
+    for seed in range(4):
+        env=SharedCueGame()
+        env.reset(seed)
+        result=run_episode(env,profile,None,"play",skills=skills,version=version)
+        assert result.terminal and result.reward == 4 and result.model_calls == 0
+
+
+def test_paired_evaluation_checks_initial_state(tmp_path):
+    from cvplay.core import Decision
+    class DriftingGame(DemoGame):
+        resets=0
+        def reset(self,seed):
+            super().reset(seed)
+            if seed in EVALUATION_SEEDS:
+                type(self).resets+=1
+                if type(self).resets > len(EVALUATION_SEEDS):
+                    self.stage=(self.stage+1)%3
+
+    class Stop:
+        def decide(self,*args):
+            return Decision(None)
+
+    profile=Profile(tmp_path)
+    with pytest.raises(ValueError,match="initial frames differ"):
+        train_iteration(DriftingGame,profile,Stop(),"test",episodes=1)
+    assert profile.champion() == (None,[])

@@ -146,7 +146,7 @@ def matching_skills(obs: Observation, skills: list[Skill]) -> list[Skill]:
 
 def compact_skills(skills: list[Skill]) -> list[Skill]:
     """Remove only logically redundant same-action conjunctions; no benchmark tuning."""
-    predicates = [frozenset((p.x,p.y,p.rgb,p.tolerance) for p in (s,) + s.additional) for s in skills]
+    predicates = [frozenset((p.x,p.y,tuple(p.rgb),p.tolerance) for p in (s,) + s.additional) for s in skills]
     return [s for i,s in enumerate(skills) if not any(
         i != j and s.action == other.action and
         (predicates[j] < predicates[i] or (predicates[j] == predicates[i] and j < i))

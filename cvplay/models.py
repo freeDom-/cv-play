@@ -136,6 +136,9 @@ class OpenAIModel:
                             raise ModelRequestError("Model request deadline exceeded")
                         chunk = read(min(65536, 1024*1024+1-len(data)))
                         if not chunk:
+                            unread = getattr(response, "length", None)
+                            if type(unread) is int and unread > 0:
+                                raise http.client.IncompleteRead(b"", unread)
                             break
                         data.extend(chunk)
                         if len(data) > 1024*1024:

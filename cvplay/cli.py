@@ -141,7 +141,7 @@ def _main(argv=None):
         model_parser.add_argument("--timeout", type=float, default=None)
         model_parser.add_argument("--deadline", type=float, default=None)
         model_parser.add_argument("--retries", type=int, default=None)
-        model_parser.add_argument("--structured-json", action="store_true", default=None)
+        model_parser.add_argument("--structured-json", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args(argv)
     games = {"stages": (DemoGame, "Complete three stages"), "gates": (GatePuzzle, "Open four gates")}
     game = getattr(args, "game", None)

@@ -33,6 +33,7 @@ class Result:
     unknown_rewards: int = 0
     tool_calls: int = 0
     http_requests: int = 0
+    initial_frame: str | None = None
 
 
 def run_episode(env: Environment, profile: Profile, model: Model | None, goal: str, *,
@@ -48,6 +49,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         request_start = _http_requests(model)
         caps = capabilities_for(env)
         skills = list(skills or [])
+        calls = 0
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
                   max_steps=max_steps, max_age=max_age, refresh_unchanged=refresh_unchanged,
@@ -57,6 +59,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         tool_calls = 0
         history = profile.history() if learn else []
         obs = env.observe()
+        initial_frame = obs.digest
         terminal = objective.initial_terminal(obs) if objective else False
         rec.event("initial_observation", frame=rec.frame(obs), terminal=terminal,
                   terminal_source="visual_proxy" if objective else "unknown", geometry=obs.geometry)
@@ -145,7 +148,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             if terminal:
                 break
         requests = max(0, _http_requests(model) - request_start)
-        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls, requests)
+        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls, requests, initial_frame)
         rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls, http_requests=requests)
         return result
     except BaseException as exc:
@@ -202,6 +205,15 @@ def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episo
     score, new = evaluate(candidate)
     promoted = None
     efficient = (sum(r.steps for r in old), sum(r.steps for r in new), len(champion), len(candidate))
+    # A resettable benchmark must present the same initial state to both arms.
+    # This is visual evidence of pairing, not proof of hidden-state identity.
+    if any(o.initial_frame != n.initial_frame for o,n in zip(old,new)):
+        raise ValueError("Paired evaluation initial frames differ")
+    train_frames = {r.initial_frame for r in training}
+    evaluation_frames = {r.initial_frame for r in new}
+    coverage = dict(training_initial_frames=len(train_frames), evaluation_initial_frames=len(evaluation_frames),
+                    shared_initial_frames=len(train_frames & evaluation_frames),
+                    evaluation_episodes=len(evaluation_seeds))
     no_regression = all((n.reward or 0) >= (o.reward or 0) for o,n in zip(old,new))
     tie = (allow_efficient_ties and version is not None and score == baseline and
            all(o.terminal for o in old) and all(n.steps <= o.steps for o,n in zip(old,new)) and
@@ -210,10 +222,10 @@ def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episo
     if (score > baseline or tie) and no_regression and candidate and all(r.terminal for r in new):
         promoted = profile.promote(candidate, score, baseline, expected_version=version,
                                    efficiency=efficient if tie else None,
-                                   benchmark=dict(seeds=evaluation_seeds,
+                                   benchmark=dict(seeds=evaluation_seeds, coverage=coverage,
                                                   baseline_sessions=[r.session for r in old],
                                                   candidate_sessions=[r.session for r in new]))
-    return {"promotion_gate": dict(all_terminal=all(r.terminal for r in new), no_regression=no_regression,
+    return {"coverage": coverage, "promotion_gate": dict(all_terminal=all(r.terminal for r in new), no_regression=no_regression,
                                    efficiency_improvement=tie, baseline_steps=efficient[0], candidate_steps=efficient[1],
                                    baseline_skills=efficient[2]),
             "training_seeds": list(range(seed,seed+episodes)), "evaluation_seeds": list(evaluation_seeds),
