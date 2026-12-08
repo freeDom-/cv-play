@@ -216,3 +216,7 @@ Reserved offline reasoning relay explores bounded key sequences through the norm
 ## PR #43 — Empirical visual world model
 
 Learn action-conditioned categorical transition, reward and terminal distributions over bounded descriptor-count state features from verified native training observations. Abstain on unknown, low-support or ambiguous consequences. Immutable scoped model artifacts and paired independent development/holdout metrics report coverage, joint/component accuracy, empirical confidence and reward error. Predictions are not native game rewards or action authority; finite state abstraction can alias hidden game state.
+
+## PR #44 — Generated declarative simulator
+
+Compile a frozen learned world model into a reachable, bounded finite transition graph with explicit support/confidence, simulated reward provenance and abstention on unknown edges. Validate individual predictions and multi-step simulated trajectories against actual reserved native observations. A separate public holdout run measures independent layout transfer; development is reused for world and simulator gates. No executable imports, live game inputs, native Outcome objects or automatic policy promotion.
