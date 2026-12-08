@@ -105,6 +105,7 @@ def _main(argv=None):
     job_create.add_argument("--episodes", type=int, default=4)
     job_create.add_argument("--steps", type=int, default=20)
     job_create.add_argument("--explorer", choices=("adaptive", "relative"))
+    job_create.add_argument("--autonomous", action="store_true", help="Run bounded experiments and weakness analysis each iteration")
     job_create.add_argument("--allow-efficient-ties", action="store_true")
     job_run = sub.add_parser("training-run", help="Run or resume bounded training iterations")
     job_run.add_argument("id")
@@ -625,7 +626,7 @@ def _main(argv=None):
         if args.command == "training-create":
             explorer = args.explorer or ("relative" if game in ("anchors", "moving") else "adaptive")
             spec = TrainingSpec(game, games[game][1], explorer, args.iterations, args.episodes,
-                                args.steps, args.allow_efficient_ties)
+                                args.steps, args.allow_efficient_ties, args.autonomous)
             print(store.create(spec, games[game][0]))
         elif args.command == "training-run":
             if not 1 <= args.limit <= 100:

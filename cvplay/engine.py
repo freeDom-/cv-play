@@ -242,7 +242,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
 
 
 def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episodes=3, max_steps=20, seed=None,
-                    max_age=30, evaluation_seeds=None, allow_efficient_ties=False) -> dict:
+                    max_age=30, evaluation_seeds=None, allow_efficient_ties=False,
+                    before_evaluation=None) -> dict:
     if type(episodes) is not int or not 1 <= episodes <= 100:
         raise ValueError("Invalid episode count")
     if type(max_steps) is not int or not 1 <= max_steps <= 1000 or not 0 < max_age <= 120:
@@ -269,6 +270,9 @@ def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episo
     candidate = profile.candidates()
     if allow_efficient_ties:
         candidate = compact_skills(candidate)
+    # Freeze the candidate before diagnostics; diagnostic evidence cannot
+    # expand this iteration's evaluated policy.
+    experiments = before_evaluation() if before_evaluation is not None else None
     # Fixed disjoint evaluation seeds; policies frozen, no LLM and no knowledge writes.
     def evaluate(skills):
         results = []
@@ -310,4 +314,5 @@ def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episo
             "http_requests": sum(r.http_requests for r in training), "training_sessions": [r.session for r in training], "baseline": baseline,
             "candidate_score": score, "candidate_skills": len(candidate), "promoted": promoted,
             "baseline_sessions": [r.session for r in old], "candidate_sessions": [r.session for r in new],
-            "improvements": [analyze_session(profile.root, r.session) for r in training]}
+            "improvements": [analyze_session(profile.root, r.session) for r in training],
+            **({"experiments": experiments} if before_evaluation is not None else {})}
