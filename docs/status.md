@@ -88,3 +88,10 @@ Baseline: PR #9 merged at `3b01bbe2254010c4792d3bc2e5b2f50e9cb90f79`; merged pus
 - Original PR CI passed all five jobs: 155 regular tests passed, five Docker cases skipped in the regular test job; the separate real Docker job passed all five cases.
 - Balance drag enumeration across paths, durations and buttons; alternate visual and fallback paths. Include detected region positions/colors in trial signatures, cache the last screenshot signature, and decline new fixed-probe skill proposals when observed layouts alias all probes. This does not add relative-coordinate skills or retroactively invalidate persisted skills.
 - Three regression tests cover early drag diversity, equal-probe layouts with different target positions/colors, and exhaustion of all 256 trial proposals. Updated CI must verify the combined source. Local Git checkout remains unavailable (DNS), and native Windows/real endpoint integration remains unverified.
+
+
+### PR #10 second review
+
+- The first review CI reported 157 passing tests, one failure (early drag path diversity), and five skips; the real Docker job passed. Remaining platform jobs were cancelled after the failure.
+- Preserve the original early-diversity assertion. Give up to three distinct paths a baseline trial before diagonal parameter enumeration; retain the bounded interleaving and exclude duplicate baseline trials. Use supported Pillow pixel access instead of deprecated `getdata()`.
+- Add twelve parameterized schedule cases covering empty and small path/button sets, full Cartesian coverage and uniqueness. An isolated local check of the scheduling functions passed 18 combinations, including larger path sets; the reproduced early interleaving yielded nine drag proposals spanning three paths, three durations and three buttons. Full repository tests and native/real endpoint verification remain unavailable locally; updated CI is required.
