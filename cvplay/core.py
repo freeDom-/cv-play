@@ -36,9 +36,12 @@ class Observation:
         return hashlib.sha256(self.png).hexdigest()
 
     def pixel(self, x: float, y: float) -> tuple[int, int, int]:
+        return self.pixels(((x, y),))[0]
+
+    def pixels(self, points):
         with Image.open(BytesIO(self.png)) as im:
             im = im.convert("RGB")
-            return im.getpixel((round(x * (im.width - 1)), round(y * (im.height - 1))))
+            return tuple(im.getpixel((round(x * (im.width - 1)), round(y * (im.height - 1)))) for x, y in points)
 
 
 @dataclass(frozen=True)

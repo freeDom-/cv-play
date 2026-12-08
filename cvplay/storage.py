@@ -26,6 +26,7 @@ class Profile:
         with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS evidence (
                     session TEXT NOT NULL, step INTEGER NOT NULL, before_hash TEXT NOT NULL,
                     after_hash TEXT NOT NULL, key TEXT NOT NULL, hypothesis TEXT NOT NULL,
@@ -41,6 +42,15 @@ class Profile:
 
     def connect(self):
         return sqlite3.connect(self.root / "knowledge.sqlite3", timeout=10)
+
+    def bind_environment(self, environment):
+        """Prevent mixing knowledge across explicitly selected environments."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
+            if row and row[0] != environment:
+                raise ValueError("Profile belongs to a different environment")
+            db.execute("INSERT OR IGNORE INTO metadata VALUES ('environment',?)", (environment,))
 
     def record(self, session, step, before, after, key, hypothesis, reward, skill, *, reward_source="native"):
         if reward_source not in ("native", "visual_proxy"):

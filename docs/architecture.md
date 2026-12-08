@@ -14,7 +14,9 @@ A game-independent framework for learning rules, controls and strategies from ob
 | `engine` | Observation-action loop, evaluation, candidate promotion |
 | `objectives` | User-configured visual progress and terminal proxy; never native promotion evidence |
 | `analysis` | Deterministic session analysis and improvement suggestions |
-| `demo` | Isolated visual reference environment and offline exploration policy |
+| `demo` | Isolated visual reference environment and generic grid-based offline exploration policy |
+| `puzzle` | Independent four-gate reference fixture with off-center visual cues |
+| `experiments` | Declarative trials, atomic claims, checkpoints and recorded verdicts |
 | `windows` | Experimental foreground window capture and keyboard adapter |
 | `cli` | User-facing local commands |
 
@@ -31,6 +33,10 @@ Environment -> Observation -> skill matcher / model -> validated Decision -> all
 - `Recording`: per-session JSONL events and content-addressed PNG files; action requests and results correlated by step.
 
 A successful visual rule is eligible for evaluation when its proposed predicate actually matches the observation and the independently supplied reward is positive. Contradictory non-positive observations exclude the exact candidate. The rule is not assumed to be a universally valid game mechanic. Candidate policies are evaluated without LLM assistance or training writes on fixed benchmark seeds; improvement, terminal success and complete reward observations are required for promotion. Promotion checks that the evaluated champion has not changed. Proxy rewards are recorded separately and excluded from candidate qualification; grouped hypothesis outcomes are descriptive, not calibrated truth. The benchmark is small and must be replaced with robust held-out evaluation before production.
+
+## Controlled experiment contract
+
+An experiment binds an environment identifier, hypothesis, visual precondition/action (`Skill`), predicted native reward sign or frame change, initial seed and bounded trial count. The canonical specification hash is its identifier. `ExperimentStore` persists claims and trial outcomes in a separate SQLite database and uses the existing frozen-policy episode loop for one action per fresh reset. Nonmatching conditions and unknown reward predictions are inconclusive. The outcome is descriptive, not calibrated causal proof. Experiment sessions do not write learning evidence; a completed experiment is not an authorization to promote tools. A crashed claim needs explicit recovery after the worker stops; only committed trials are checkpoints. New CLI profiles bind to an environment identifier; legacy profiles are bound on first explicit selection.
 
 ## ADRs
 
