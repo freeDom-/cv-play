@@ -33,3 +33,15 @@ def test_parallel_limits_and_timeout(tmp_path):
     with pytest.raises((TimeoutError,RuntimeError)):
         collect_parallel(root,workers=2,episodes=4,timeout=.001)
     assert not (root/"manifest.json").exists()
+
+
+def test_parent_verification_rejects_mismatched_metadata(tmp_path):
+    from cvplay.parallel import _collect,_verify
+    root=tmp_path/"verify"
+    root.mkdir()
+    row=_collect(root,0,100,2)
+    assert _verify(root,row,(0,100,2))["terminal"]
+    with pytest.raises(ValueError,match="identity"):
+        _verify(root,dict(row,index=True),(0,100,2))
+    with pytest.raises(ValueError,match="initial frame|action or frame|native outcome"):
+        _verify(root,dict(row,policy_seed=0),(0,100,0))
