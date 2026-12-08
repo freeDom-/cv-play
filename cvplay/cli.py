@@ -51,6 +51,15 @@ def _main(argv=None):
     replay_sample = sub.add_parser("replay-sample", help="Inspect seeded native-reward replay samples")
     replay_sample.add_argument("--count", type=int, default=8)
     replay_sample.add_argument("--seed", type=int, default=0)
+    for command in ("dqn-train","dqn-evaluate"):
+        dqn = sub.add_parser(command,help="Reserved native delayed-reward DQN benchmark")
+        dqn.add_argument("--device",choices=("cpu","cuda"),default="cpu")
+        if command=="dqn-train":
+            dqn.add_argument("--episodes",type=int,default=80)
+            dqn.add_argument("--seed",type=int,default=0)
+        else:
+            dqn.add_argument("id")
+            dqn.add_argument("--split",choices=("development","holdout"),default="holdout")
     for command in ("neural-fit","neural-evaluate"):
         neural = sub.add_parser(command, help="Optional offline neural key policy")
         neural.add_argument("--game",choices=("stages","gates","platformer","workshop"),required=True)
@@ -539,6 +548,23 @@ def _main(argv=None):
             print(json.dumps(train_reserved(game, args.profile, max_steps=args.steps), indent=2))
         except (ValueError, FileExistsError) as exc:
             parser.error(str(exc))
+        return
+    if args.command.startswith("dqn-"):
+        if default_profile:
+            parser.error("Specify a separate fresh --profile for DQN")
+        try:
+            from .dqn import train_dqn,evaluate_dqn
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] to enable DQN")
+            raise
+        try:
+            report = (train_dqn(args.profile,episodes=args.episodes,seed=args.seed,device=args.device)
+                      if args.command=="dqn-train" else
+                      evaluate_dqn(args.profile,args.id,split=args.split,device=args.device))
+        except (ValueError,FileExistsError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("neural-"):
         try:
