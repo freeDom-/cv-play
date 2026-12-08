@@ -7,7 +7,6 @@ from contextlib import closing
 from hashlib import sha256
 import json
 import math
-import re
 import sqlite3
 
 from .credit import CreditStore, MAX_EPISODES, MAX_VALUES, DIGEST, GAMMA, _settings
@@ -68,6 +67,8 @@ class CheckpointStore:
             if (state,action) in values:
                 raise ValueError("Duplicate checkpoint estimate")
             values[state,action]=(total,count)
+        if list(values) != sorted(values):
+            raise ValueError("Noncanonical checkpoint row ordering")
         return revision, values
 
     def save(self):
@@ -83,7 +84,7 @@ class CheckpointStore:
             if existing:
                 self._load(db,ident)
                 return ident
-            count,used = db.execute("SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM checkpoints").fetchone()
+            count,used = db.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM checkpoints").fetchone()
             if count>=MAX_CHECKPOINTS or used+len(encoded)>MAX_TOTAL:
                 raise ValueError("Checkpoint storage budget exhausted")
             db.execute("INSERT INTO checkpoints VALUES (?,?,?)", (ident,payload,len(encoded)))
@@ -104,6 +105,15 @@ class CheckpointStore:
     def load(self, ident):
         with closing(self.connect()) as db:
             return self._load(db,ident)
+
+    def load_selected(self):
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            row = db.execute("SELECT ordinal,checkpoint FROM selections ORDER BY ordinal DESC LIMIT 1").fetchone()
+            if row is None or not 1 <= row[0] <= MAX_SELECTIONS:
+                raise ValueError("No valid selected checkpoint")
+            revision, values = self._load(db,row[1])
+            return row[1], revision, values
 
     def active(self):
         with closing(self.connect()) as db:
@@ -130,6 +140,8 @@ class CheckpointStore:
             ids = db.execute("SELECT id FROM checkpoints ORDER BY rowid LIMIT ?",(MAX_CHECKPOINTS+1,)).fetchall()
             if len(ids)>MAX_CHECKPOINTS:
                 raise ValueError("Checkpoint count exceeds budget")
+            if db.execute("SELECT COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM checkpoints").fetchone()[0] > MAX_TOTAL:
+                raise ValueError("Checkpoint byte budget exceeded")
             result = []
             for (ident,) in ids:
                 revision,values = self._load(db,ident)
