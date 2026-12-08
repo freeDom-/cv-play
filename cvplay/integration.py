@@ -62,7 +62,14 @@ def _database_health(path):
                 return remaining <= 0
             db.set_progress_handler(progress, 1000)
             rows = db.execute("PRAGMA quick_check(1)").fetchmany(2)
-            return rows == [("ok",)]
+            if rows != [("ok",)]:
+                return False
+            if path.name == "knowledge.sqlite3":
+                tables = {row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if not {"metadata", "evidence", "versions"} <= tables:
+                    return False
+            return True
     except sqlite3.Error:
         return False
 
