@@ -16,7 +16,10 @@ from .perception import Scene, VisualObject, LocalPerception, relationships
 from .temporal import _events, _time, MAX_DATA_BYTES
 
 MAX_TRACKS = 64
-MAX_SAMPLES = 512
+MAX_SAMPLES = 256
+MAX_RELATIONS = 128
+MAX_GAP_SECONDS = 5.
+MIN_VELOCITY_DT = .01
 MAX_MISSED = 2
 MIN_CONFIDENCE = .5
 MAX_DISTANCE = .20
@@ -47,7 +50,10 @@ def _distance(track,obj,elapsed):
     if (track.obj.label!=obj.label or track.obj.color!=obj.color or
             abs(track.obj.area-obj.area)>MAX_AREA_CHANGE):
         return None
-    dt=min(elapsed-track.last_seen,1.)
+    gap=elapsed-track.last_seen
+    if gap>MAX_GAP_SECONDS:
+        return None
+    dt=min(gap,1.)
     predicted=tuple(max(0.,min(1.,p+v*dt)) for p,v in zip(track.obj.point,track.velocity))
     d=math.dist(predicted,obj.point)
     return d if d<=MAX_DISTANCE else None
@@ -97,21 +103,24 @@ class ObjectTracker:
         for ident,track in self.tracks.items():
             if ident in matched.values():
                 continue
-            if track.missed>=MAX_MISSED:
+            if track.missed>=MAX_MISSED or elapsed-track.last_seen>MAX_GAP_SECONDS:
                 lost.append(ident)
             else:
                 new_tracks[ident]=replace(track,missed=track.missed+1)
         bindings={}
         uncertain=[]
+        reserved=len(matched)
         for i,obj in confident:
             if i in matched:
                 ident=matched[i]
                 old=self.tracks[ident]
                 dt=elapsed-old.last_seen
-                velocity=tuple(max(-1.,min(1.,(p-q)/dt)) for p,q in zip(obj.point,old.obj.point))
+                velocity=(tuple(max(-1.,min(1.,(p-q)/dt)) for p,q in zip(obj.point,old.obj.point))
+                          if dt>=MIN_VELOCITY_DT else old.velocity)
+                reserved-=1
                 new_tracks[ident]=Track(ident,obj,elapsed,velocity,0,old.hits+1)
                 bindings[i]=ident
-            elif by_object[i] or len(new_tracks)>=MAX_TRACKS:
+            elif by_object[i] or len(new_tracks)+reserved>=MAX_TRACKS:
                 uncertain.append(i)
             else:
                 ident=self.next_identity
@@ -129,7 +138,8 @@ class ObjectTracker:
                     tracks=[t.describe() for _,t in sorted(new_tracks.items())],
                     bindings=[dict(object=i,id=ident) for i,ident in sorted(bindings.items())],
                     uncertain_objects=sorted(uncertain),expired_ids=sorted(lost),
-                    relationships=relations,identity_verified=False)
+                    relationships=relations[:MAX_RELATIONS],relationships_truncated=len(relations)>MAX_RELATIONS,
+                    identity_verified=False)
 
 
 def state_features(scene):
@@ -192,6 +202,7 @@ def analyze_tracking(root,session):
             raise ValueError("Distinct tracking frames have identical timestamps")
         rows.append(tracker.update(cache[name],elapsed))
     steps=0
+    passive=0
     for event in _events(directory/"events.jsonl"):
         kind=event["event"]
         elapsed=_time(event.get("elapsed"))
@@ -210,6 +221,7 @@ def analyze_tracking(root,session):
             if not initialized or pending is not None or terminal or type(event.get("step")) is not int or event["step"]!=steps:
                 raise ValueError("Invalid tracking action sequence")
             pending=steps
+            passive=0
             add(event.get("before"),elapsed)
         elif kind=="action_result":
             if pending is None or type(event.get("step")) is not int or event["step"]!=pending:
@@ -221,11 +233,16 @@ def analyze_tracking(root,session):
             pending=None
             steps+=1
         elif kind=="temporal_sample":
-            if not initialized or pending is not None or terminal or not steps or event.get("step")!=steps-1:
+            if (not initialized or pending is not None or terminal or not steps or passive>=4 or
+                    type(event.get("step")) is not int or event["step"]!=steps-1):
                 raise ValueError("Unpaired tracking passive sample")
+            passive+=1
             add(event.get("frame"),elapsed)
         elif kind in ("session_end","session_error"):
             ended=True
+            if kind=="session_end" and pending is None and (type(event.get("steps")) is not int or
+                    event["steps"]!=steps or event.get("terminal") is not terminal):
+                raise ValueError("Tracking session totals differ")
         last_kind=kind
     if not initialized or pending is not None or last_kind!="session_end":
         raise ValueError("Tracking requires a completed recording")
