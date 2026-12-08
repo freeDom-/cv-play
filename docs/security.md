@@ -8,4 +8,6 @@ The environment's independent reward signal is the only current promotion eviden
 
 Per-session byte and step limits, bounded frame sizes and response size limits reduce resource use; total profile quotas, hard request deadlines, concurrency, recovery, privilege-separated input services and process-external watchdogs remain unimplemented. Protect local profiles with operating-system access controls. Treat the profile directory as trusted local storage; untrusted profile import is not supported.
 
+Controlled experiments are limited to resettable reference environments in the CLI. They execute one allowlisted action through the ordinary episode loop and cannot promote skills. Recover abandoned claims only after the previous worker is stopped; uncommitted trials may be rerun and interrupted recordings may remain. Profile binding reduces accidental knowledge mixing, but legacy profile binding and separate real-game profiles depend on the user selecting the correct environment.
+
 Before arbitrary generated code execution, implement an OS-enforced sandbox or dedicated VM with no credentials, default-deny network, restricted filesystem, controlled dependencies, CPU/memory/time limits, narrow IPC and independently tested escape resistance. Fail closed when unavailable. Python subprocesses, venvs and static analysis alone are insufficient.

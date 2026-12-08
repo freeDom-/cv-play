@@ -33,6 +33,9 @@ class DemoGame:
         pass
 
 
+PROBES = ((.5, .5),) + tuple((x, y) for y in (.25, .5, .75) for x in (.25, .5, .75) if (x, y) != (.5, .5))
+
+
 class ExplorationModel:
     """Offline reference policy; sees only pixels, allowed keys and reward evidence.
 
@@ -40,20 +43,23 @@ class ExplorationModel:
     """
     def __init__(self):
         self.attempts = {}
-        self.previous = None
 
     def decide(self, obs, allowed_keys, history, goal):
-        color = obs.pixel(.5, .5)
-        if self.previous and history:
-            old_color, old_key, old_digest = self.previous
-            last = history[-1]
-            if last["before"] == old_digest and last["key"] == old_key and last["reward"] is not None:
-                self.attempts.setdefault(old_color, {})[old_key] = last["reward"]
-        outcomes = self.attempts.setdefault(color, {})
+        signature = obs.pixels(PROBES)
+        outcomes = self.attempts.setdefault(signature, {})
         positive = [key for key in allowed_keys if outcomes.get(key, 0) > 0]
         unseen = [key for key in allowed_keys if key not in outcomes]
         key = (positive or unseen or list(allowed_keys))[0]
-        self.previous = (color, key, obs.digest)
         # Propose reusable tools only after observing success for this visual cue.
-        skill = Skill(.5, .5, color, 0, Action(key)) if key in positive else None
+        skill = None
+        if key in positive and len(self.attempts) > 1:
+            for i, (x, y) in enumerate(PROBES):
+                if all(other == signature or other[i] != signature[i] for other in self.attempts):
+                    skill = Skill(x, y, signature[i], 0, Action(key))
+                    break
         return Decision(Action(key), f"Key {key} may advance the current visual state", skill)
+
+    def observe_outcome(self, obs, action, outcome, reward_source):
+        """Consume only directly observed native feedback, including final actions."""
+        if reward_source == "native" and outcome.reward is not None:
+            self.attempts.setdefault(obs.pixels(PROBES), {})[action.key] = outcome.reward

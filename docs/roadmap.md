@@ -5,10 +5,10 @@
 | P0 architecture | Initial specification and ADRs | Expand versioned schemas, threat model and platform contracts |
 | P1 environment | Partial: CLI, demo, experimental Windows window/key capture, session recording, latched F12 polling and Windows session-local input lease | Interactive native validation, mouse/controller, process-external watchdog, capability negotiation |
 | P2 model gateway | Partial: vision chat completions, strict JSON, model budget, basic loop | Actual endpoint integration tests, deadline/retry policy, provider capability detection, UI, stream capture |
-| P3 discovery | Partial: evidence, hypotheses, basic outcome-driven exploration, grouped hypothesis outcomes and optional visual proxy objectives | Explicit hypothesis lifecycle, controlled experiment scheduler, curriculum, knowledge retrieval, reward discovery |
+| P3 discovery | Partial: evidence, hypotheses, basic outcome-driven exploration, grouped hypothesis outcomes, optional visual proxy objectives, persistent controlled reference experiments | Model-driven hypothesis lifecycle, safe live experiments, curriculum, knowledge retrieval, reward discovery |
 | P4 tool generation | Partial: declarative pixel tools | Independent tool regression suites, tool registry and versioning, OS-enforced Python sandbox, composable skills |
 | P5 gameplay | Partial: frozen skill-only or model-assisted loop | Hierarchical plans, action arbitration, recovery and human takeover |
-| P6 training/evaluation | Partial: episode iterations, champion comparison, persisted versions, provenance-aware rewards, promotion compare-and-swap, logs and analysis | Resumable jobs, checkpoints, robust held-out evaluation, rollback, replay UI, improvement proposals integrated into training |
+| P6 training/evaluation | Partial: episode iterations, champion comparison, persisted versions, provenance-aware rewards, promotion compare-and-swap, trial-level checkpoints, logs and analysis | Full resumable training jobs, checkpoints, robust held-out evaluation, rollback, replay UI, improvement proposals integrated into training |
 | P7 advanced learning | Planned | Validated simulator generation, algorithm registry, RL/imitation/self-play |
 | P8 real-time | Planned | Timestamped streaming, reactive policies, latency benchmarks |
 | P9 transfer | Planned | Global skill library, held-out games and applicability checks |
@@ -21,4 +21,4 @@ The deterministic visual reference game must be solvable through exploration wit
 
 ## Subsequent reference environments
 
-Unknown puzzle environment, turn-based board game, platformer, management simulation, RTS and RPG. Keep game-specific implementations outside the framework. Reserve independent game instances and held-out mechanics for evaluation. Document failures and avoid claiming universal game mastery.
+A second synthetic puzzle fixture (GatePuzzle) now tests off-center visual cues and four controls. Next: independent turn-based board game, platformer, management simulation, RTS and RPG. Keep game-specific implementations outside the framework. Reserve independent game instances and held-out mechanics for evaluation. Document failures and avoid claiming universal game mastery.

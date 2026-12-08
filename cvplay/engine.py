@@ -10,6 +10,10 @@ from .analysis import analyze_session
 from .objectives import VisualObjective
 
 
+# Four seeds cover every starting state of both current reference fixtures.
+EVALUATION_SEEDS = (10001, 10002, 10003, 10004)
+
+
 @dataclass(frozen=True)
 class Result:
     session: str
@@ -94,6 +98,12 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             if learn:
                 profile.record(rec.id, step, obs.digest, after.digest, decision.action.key,
                                decision.hypothesis, outcome.reward, skill, reward_source=reward_source)
+            # Optional feedback hook: only the outcome of this model decision,
+            # after it was recorded, never a guess based on historical frame hashes.
+            if learn and source == "model":
+                feedback = getattr(model, "observe_outcome", None)
+                if feedback is not None:
+                    feedback(obs, decision.action, outcome, reward_source)
             obs = after
             if terminal:
                 break
@@ -114,7 +124,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
 def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episodes=3, max_steps=20, seed=0) -> dict:
     if not 1 <= episodes <= 100:
         raise ValueError("Invalid episode count")
-    evaluation_seeds = (10001, 10002, 10003)
+    evaluation_seeds = EVALUATION_SEEDS
     if set(range(seed, seed + episodes)).intersection(evaluation_seeds):
         raise ValueError("Training seeds overlap evaluation seeds")
     version, champion = profile.champion()

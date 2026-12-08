@@ -17,7 +17,7 @@ cv-play play-demo
 cv-play knowledge
 ```
 
-The offline reference policy receives screenshots and action outcomes only; it is not an LLM. It explores a small visual game, proposes pixel-based tools, gathers evidence and promotes an improved agent on separate evaluation episodes. Gameplay then uses the stored champion without a model. The reference environment is intentionally small, and benchmark seeds cover only three initial states; results are not evidence of cross-game generalization.
+The offline reference policy receives screenshots and action outcomes only; it is not an LLM. It explores a small visual game, proposes pixel-based tools, gathers evidence and promotes an improved agent on separate evaluation episodes. Gameplay then uses the stored champion without a model. Both reference environments are intentionally small. Four fixed benchmark seeds cover all starting states of the current fixtures; results do not establish generalization to real games.
 
 Use a real multimodal model for the same experiment:
 
@@ -26,6 +26,28 @@ cv-play --profile .cv-play/llm-demo train-demo --endpoint http://127.0.0.1:8080/
 ```
 
 Set `CV_PLAY_API_KEY` in your environment if authentication is required. The endpoint must support OpenAI-compatible chat completions and image data URLs. Results depend on the model; promotion is not guaranteed. The application does not send game screenshots anywhere except the explicitly selected endpoint; the local demo does not need network access.
+
+## Controlled experiments and second reference game
+
+Use a separate profile for the four-gate puzzle. The offline policy discovers cues on a generic 3×3 grid rather than assuming the center is informative.
+
+```sh
+cv-play --profile .cv-play/gates train-demo --game gates
+cv-play --profile .cv-play/gates play-demo --game gates
+cv-play --profile .cv-play/gates experiment-propose --game gates
+cv-play --profile .cv-play/gates experiments
+cv-play --profile .cv-play/gates experiment-run EXPERIMENT_ID --game gates --limit 3
+```
+
+Run the last command again to resume at the next uncommitted trial. An interrupted claim can be recovered with `experiment-recover EXPERIMENT_ID --confirm-worker-stopped` only after verifying that the original worker has stopped. Profiles are bound to their selected environment; older unbound profiles are assigned when a valid game operation is accepted, so select their original environment. Rejected CLI commands do not assign an unused profile. Use a distinct profile for each real game.
+
+To queue an explicit hypothesis, save a JSON specification and run `cv-play --profile PROFILE experiment-queue FILE.json`:
+
+```json
+{"environment":"stages","hypothesis":"Red cue responds to s","skill":{"x":0.5,"y":0.5,"rgb":[220,40,40],"tolerance":0,"key":"s"},"expected":"positive_reward","seed":20001,"trials":6}
+```
+
+Seeds 10001–10004 are reserved for promotion benchmarks. If an experiment queued before this change uses seed 10004, queue a replacement with non-overlapping seeds; existing results remain inspectable. Predictions are `positive_reward`, `nonpositive_reward`, `screen_changed` or `screen_unchanged`. Each trial resets the environment and executes at most one matching, authorized action. A missing precondition or unknown reward is inconclusive; screen changes alone do not verify game progress. Experiment results live in `experiments.sqlite3` and link to normal session recordings. They do not automatically modify skills or promotion evidence. Only resettable reference games are exposed through this CLI; live Windows experiments are not supported.
 
 ## Experimental Windows gameplay
 
@@ -63,4 +85,4 @@ Use the same `--profile` as the original session. Logs may contain sensitive scr
 
 ## Architecture and status
 
-See [architecture](docs/architecture.md), [security](docs/security.md), and [roadmap](docs/roadmap.md). The CLI is the first interface. The full web UI, arbitrary generated Python sandbox, reward discovery, real-time play, neural training and cross-game transfer remain planned. See the roadmap for precise limitations.
+See [architecture](docs/architecture.md), [security](docs/security.md), [roadmap](docs/roadmap.md), and [development status](docs/status.md). The CLI is the first interface. The full web UI, arbitrary generated Python sandbox, reward discovery, real-time play, neural training and cross-game transfer remain planned. See the roadmap for precise limitations.

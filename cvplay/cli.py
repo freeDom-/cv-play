@@ -8,6 +8,8 @@ from pathlib import Path
 import time
 
 from .demo import DemoGame, ExplorationModel
+from .puzzle import GatePuzzle
+from .experiments import Experiment, ExperimentStore
 from .engine import run_episode, train_iteration
 from .models import OpenAIModel
 from .storage import Profile
@@ -18,12 +20,14 @@ def main(argv=None):
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
     demo = sub.add_parser("train-demo", help="Train and benchmark using an offline visual test game")
+    demo.add_argument("--game", choices=("stages", "gates"), default="stages")
     demo.add_argument("--iterations", type=int, default=2)
     demo.add_argument("--episodes", type=int, default=4)
     demo.add_argument("--endpoint", help="Optional real OpenAI-compatible vision endpoint")
     demo.add_argument("--model", help="Model identifier for the endpoint")
     demo.add_argument("--max-calls", type=int, default=200)
     play = sub.add_parser("play-demo", help="Play using the persisted champion without a model")
+    play.add_argument("--game", choices=("stages", "gates"), default="stages")
     play.add_argument("--seed", type=int, default=0)
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
@@ -39,7 +43,24 @@ def main(argv=None):
     live.add_argument("--learn", action="store_true", help="Record hypotheses and evidence")
     live.add_argument("--objective", type=Path, help="Optional user-configured visual objective JSON (experimental proxy)")
     live.add_argument("--authorize", action="store_true", help="Authorize keyboard control and sending game screenshots to the selected endpoint")
+    queue = sub.add_parser("experiment-queue", help="Queue a controlled experiment JSON")
+    queue.add_argument("spec", type=Path)
+    propose = sub.add_parser("experiment-propose", help="Queue trials for existing native candidate skills")
+    propose.add_argument("--game", choices=("stages", "gates"), required=True)
+    sub.add_parser("experiments", help="List experiment status and trial results")
+    run = sub.add_parser("experiment-run", help="Run or resume a resettable reference experiment")
+    run.add_argument("id")
+    run.add_argument("--game", choices=("stages", "gates"), required=True)
+    run.add_argument("--limit", type=int, default=1)
+    recover = sub.add_parser("experiment-recover", help="Recover an abandoned trial claim")
+    recover.add_argument("id")
+    recover.add_argument("--confirm-worker-stopped", action="store_true", required=True)
     args = parser.parse_args(argv)
+    games = {"stages": (DemoGame, "Complete three stages"), "gates": (GatePuzzle, "Open four gates")}
+    game = getattr(args, "game", None)
+    default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
+    if game == "gates" and default_profile:
+        parser.error("Specify a separate --profile before using gates")
     if args.command == "windows":
         from .windows import list_windows
         for hwnd, title in list_windows():
@@ -48,10 +69,40 @@ def main(argv=None):
     if args.command == "live":
         if not args.authorize:
             parser.error("--authorize is required for capture, external model requests and input")
-        if args.profile == Path(".cv-play/demo"):
+        if default_profile:
             parser.error("Specify a separate --profile before the live subcommand")
     profile = Profile(args.profile)
-    if args.command == "analyze":
+    if game:
+        profile.check_environment(game)
+    if args.command.startswith("experiment"):
+        store = ExperimentStore(profile)
+        if args.command == "experiment-queue":
+            with args.spec.open("rb") as fp:
+                payload = fp.read(65537)
+            if len(payload) > 65536:
+                parser.error("Experiment specification too large")
+            spec = Experiment.parse(json.loads(payload.decode("utf-8")))
+            if spec.environment not in games:
+                parser.error("Only resettable reference environments are supported by this CLI")
+            if spec.environment == "gates" and default_profile:
+                parser.error("Specify a separate --profile for gates")
+            if spec.skill.action.key not in games[spec.environment][0].allowed_keys:
+                parser.error("Experiment key not authorized for this environment")
+            print(store.enqueue(spec))
+        elif args.command == "experiment-propose":
+            print(json.dumps(store.propose(game)))
+        elif args.command == "experiment-run":
+            if not 1 <= args.limit <= 100:
+                parser.error("Invalid trial limit")
+            for _ in range(args.limit):
+                if not store.run_one(args.id, game, games[game][0]):
+                    break
+            print(json.dumps(store.get(args.id), indent=2))
+        elif args.command == "experiment-recover":
+            store.recover(args.id)
+        else:
+            print(json.dumps(store.list(), indent=2))
+    elif args.command == "analyze":
         from .analysis import analyze_session
         print(json.dumps(analyze_session(profile.root, args.session), indent=2))
     elif args.command == "train-demo":
@@ -61,19 +112,26 @@ def main(argv=None):
             parser.error("--endpoint and --model must be supplied together")
         model = (OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=args.max_calls)
                  if args.endpoint else ExplorationModel())
+        profile.bind_environment(game)
         for i in range(args.iterations):
-            print(json.dumps(train_iteration(DemoGame, profile, model, "Complete three stages", episodes=args.episodes, seed=i*args.episodes)))
+            print(json.dumps(train_iteration(games[game][0], profile, model, games[game][1], episodes=args.episodes, seed=i*args.episodes)))
     elif args.command == "play-demo":
         version, skills = profile.champion()
         if not skills:
             parser.error("No champion; run train-demo first")
-        env = DemoGame()
-        env.reset(args.seed)
-        print(json.dumps(asdict(run_episode(env, profile, None, "Complete three stages", skills=skills, version=version))))
+        profile.bind_environment(game)
+        env = games[game][0]()
+        try:
+            env.reset(args.seed)
+        except BaseException:
+            env.close()
+            raise
+        print(json.dumps(asdict(run_episode(env, profile, None, games[game][1], skills=skills, version=version))))
     elif args.command == "knowledge":
         version, skills = profile.champion()
         print(json.dumps({"version": version, "skills": [s.to_dict() for s in skills], "evidence": profile.history(), "hypotheses": profile.hypotheses(), "candidate_skills": [s.to_dict() for s in profile.candidates()]}, indent=2))
     elif args.command == "live":
+        profile.check_environment("windows")
         from .windows import WindowsGame
         from .objectives import VisualObjective
         objective = VisualObjective.load(args.objective) if args.objective else None
@@ -82,6 +140,11 @@ def main(argv=None):
         time.sleep(5)
         version, skills = profile.champion()
         env = WindowsGame(args.hwnd, tuple(k.strip().lower() for k in args.keys.split(",")))
+        try:
+            profile.bind_environment("windows")
+        except BaseException:
+            env.close()
+            raise
         print(json.dumps(asdict(run_episode(env, profile, model, args.goal, skills=skills, learn=args.learn,
                                               max_steps=args.steps, max_age=35, settle=.25, version=version, objective=objective))))
 
