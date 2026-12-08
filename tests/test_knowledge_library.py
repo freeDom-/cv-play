@@ -66,3 +66,26 @@ def test_cli_export_and_read_only_list(tmp_path,capsys):
     main(["knowledge-list","--library",str(root)])
     rows=json.loads(capsys.readouterr().out)
     assert [r["id"] for r in rows]==report["entries"]
+
+
+def test_positive_search_and_profile_boundary(tmp_path):
+    profile=Profile(tmp_path/"anchors")
+    profile.bind_environment("anchors")
+    from cvplay.actions import ExtendedAction
+    from cvplay.relative import RelativeSkill,Anchor
+    skill=RelativeSkill(Anchor((6,1,1)),ExtendedAction.parse(dict(kind="click",button="left",point=[0,0])))
+    ident=profile.promote([skill],1,0)
+    libroot=tmp_path/"library"
+    export_champion(profile.root,libroot,"anchors",ident)
+    from PIL import ImageDraw
+    im=Image.new("RGB",(320,240),"black")
+    ImageDraw.Draw(im).rectangle((80,80,139,139),fill=(208,48,48))
+    obs=Observation.from_image(im)
+    found=KnowledgeLibrary(libroot).search(obs,"moving")
+    assert len(found)==1 and found[0]["game"]=="anchors"
+    with pytest.raises(ValueError):
+        export_champion(profile.root,profile.root/"nested","anchors",ident)
+    with pytest.raises(ValueError):
+        KnowledgeLibrary(profile.root).add([{k:v for k,v in found[0].items() if k!="id"}])
+    with pytest.raises((ValueError,OSError)):
+        KnowledgeLibrary(libroot).search(Observation(b"not an image",0),"moving")
