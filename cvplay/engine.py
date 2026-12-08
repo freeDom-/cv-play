@@ -5,13 +5,14 @@ from dataclasses import dataclass
 import time
 
 from .actions import action_dict, capabilities_for
+from .action_tools import ApprovedActionTool
 from .core import Action, Decision, Environment, Model, Skill
 from .storage import Profile, Recording
 from .analysis import analyze_session
 from .objectives import VisualObjective
 
 
-# Four seeds cover every starting state of both current reference fixtures.
+# Four seeds cover every starting state of the current reference fixtures.
 EVALUATION_SEEDS = (10001, 10002, 10003, 10004)
 
 
@@ -29,12 +30,18 @@ class Result:
 def run_episode(env: Environment, profile: Profile, model: Model | None, goal: str, *,
                 skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
                 max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
-                objective: VisualObjective | None = None, tool=None) -> Result:
+                objective: VisualObjective | None = None, tool=None, expected_capabilities=None) -> Result:
     rec = None
     try:
         if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
             raise ValueError("Invalid execution limits")
         caps = capabilities_for(env)
+        if expected_capabilities is not None and caps != expected_capabilities:
+            raise ValueError("Benchmark environment action scope differs from approved scope")
+        if isinstance(tool, ApprovedActionTool):
+            if caps != tool.capabilities:
+                raise ValueError("Environment action scope differs from approved scope")
+            tool.check_approval()
         skills = list(skills or [])
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
@@ -56,9 +63,12 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 source = "skill"
             elif tool is not None:
                 tool_calls += 1
-                proposal = tool.propose(obs, env.allowed_keys)
-                if proposal is not None and not isinstance(proposal, Action):
-                    raise ValueError("Python tools use the legacy key-only contract")
+                if isinstance(tool, ApprovedActionTool):
+                    proposal = tool.propose_action(obs, caps)
+                else:
+                    proposal = tool.propose(obs, env.allowed_keys)
+                    if proposal is not None and not isinstance(proposal, Action):
+                        raise ValueError("Python tools use the legacy key-only contract")
                 decision = Decision(proposal)
                 source = "tool"
             elif model is not None:
@@ -89,12 +99,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
                       hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None,
                       action=action_dict(decision.action), geometry=obs.geometry)
-            if source == "tool":
-                tool.check_approval()
-                if time.monotonic() - obs.captured_at > max_age:
-                    raise RuntimeError("Stale observation; refusing action")
             if capabilities_for(env) != caps:
                 raise RuntimeError("Environment capabilities changed; start a new session")
+            if source == "tool":
+                tool.check_approval()
             if time.monotonic() - obs.captured_at > max_age:
                 raise RuntimeError("Stale observation; refusing action")
             outcome = env.act(decision.action)
