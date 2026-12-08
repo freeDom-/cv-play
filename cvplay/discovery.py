@@ -1,6 +1,6 @@
 """Bounded visual proposal search for resettable reference environments."""
 from collections import deque
-from itertools import combinations, islice, permutations, product
+from itertools import combinations, islice, product
 from io import BytesIO
 
 from PIL import Image
@@ -73,24 +73,36 @@ def _round_robin(streams):
         active.append(stream)
 
 
-def proposals(obs, caps):
+def _directed_pairs(points):
+    # Cover different start positions before increasing the index separation.
+    return tuple((p, points[(i+offset) % len(points)])
+                 for offset in range(1, len(points))
+                 for i, p in enumerate(points))
+
+
+def _drag_samples(pairs, buttons):
+    # Diagonal enumeration balances path, duration and button diversity
+    # rather than exhausting every duration on one path first.
+    for rank in range(len(pairs) + len(DURATIONS) + len(buttons) - 2):
+        for i in range(min(rank+1, len(pairs))):
+            for d in range(min(rank-i+1, len(DURATIONS))):
+                b = rank-i-d
+                if b < len(buttons):
+                    p, q = pairs[i]
+                    yield p, q, DURATIONS[d], buttons[b]
+
+
+def proposals(obs, caps, *, regions=None):
     """Interleave action families; failures unlock later spatial/time samples.
 
     Caps and action schemas are checked before a proposal is exposed. Enumeration
     is lazy, deterministic and bounded; no game-specific coordinates are supplied.
     """
-    regions = visual_points(obs)
+    regions = visual_points(obs) if regions is None else regions
     points = tuple(dict.fromkeys(_points(regions)))
 
     def make(kind, **fields):
         return ExtendedAction.parse(dict(kind=kind, **fields))
-
-    def drag_pairs():
-        yield from permutations(regions, 2)
-        # Pair visual regions with coarse fallback points; avoid quadratic
-        # fine-grid enumeration and cover both directions.
-        coarse = tuple(dict.fromkeys(regions + tuple(islice(_points(()), 20))))
-        yield from permutations(coarse, 2)
 
     streams = [(Action(key) for key in caps.keys)]
     if "hold" in caps.extended:
@@ -108,8 +120,14 @@ def proposals(obs, caps):
         streams.append(make("scroll", point=p, ticks=t)
                        for p in points for t in (1, -1, 2, -2, 3, -3))
     if "drag" in caps.extended:
+        visual_pairs = _directed_pairs(regions)
+        coarse = tuple(dict.fromkeys(regions + tuple(islice(_points(()), 20))))
+        visual_set = set(visual_pairs)
+        fallback_pairs = tuple(pair for pair in _directed_pairs(coarse) if pair not in visual_set)
+        samples = _round_robin((_drag_samples(visual_pairs, caps.buttons),
+                               _drag_samples(fallback_pairs, caps.buttons)))
         streams.append(make("drag", point=p, end=q, button=b, duration_ms=d)
-                       for p, q in drag_pairs() for d in DURATIONS for b in caps.buttons if p != q)
+                       for p, q, d, b in samples)
     seen = set()
     for action in _round_robin(streams):
         if action in seen or not action_authorized(caps, action):
@@ -123,18 +141,29 @@ def proposals(obs, caps):
 class AdaptiveActionModel:
     """Reference exploration with bounded state-local direct-feedback memory.
 
-    Stable probe colors identify states; visual regions determine pointer
-    candidates. Neither region tracking nor learned relative coordinates are
+    Probe colors and detected region layouts identify trial states; visual
+    regions determine pointer candidates. Neither region tracking nor learned relative coordinates are
     part of the current declarative skill schema.
     """
     def __init__(self):
         self.attempts = {}
+        self._last_frame = None
+        self._last_signature = None
+
+    def _signature(self, obs):
+        digest = obs.digest
+        if digest != self._last_frame:
+            regions = visual_points(obs)
+            pixels = obs.pixels(PROBES + regions)
+            self._last_signature = (pixels[:len(PROBES)], tuple(zip(regions, pixels[len(PROBES):])))
+            self._last_frame = digest
+        return self._last_signature
 
     def decide(self, obs, allowed_keys, history, goal):
         return self.decide_action(obs, ActionCapabilities(tuple(allowed_keys)), history, goal)
 
     def decide_action(self, obs, capabilities, history, goal):
-        signature = obs.pixels(PROBES)
+        signature = self._signature(obs)
         if signature not in self.attempts and len(self.attempts) >= MAX_STATES:
             return Decision(None, "Visual state budget exhausted")
         outcomes = self.attempts.setdefault(signature, {})
@@ -145,7 +174,7 @@ class AdaptiveActionModel:
             return Decision(positive, "Replay action with positive native evidence", skill)
         if len(outcomes) >= MAX_PROPOSALS:
             return Decision(None, "Action budget exhausted")
-        for action in proposals(obs, capabilities):
+        for action in proposals(obs, capabilities, regions=tuple(p for p, _ in signature[1])):
             if action not in outcomes:
                 return Decision(action, "Test next bounded visual or temporal proposal")
         return Decision(None, "No untested authorized proposal")
@@ -153,16 +182,22 @@ class AdaptiveActionModel:
     def _skill(self, signature, action):
         if len(self.attempts) < 2:
             return None
+        probes, _ = signature
+        # Current skills use fixed probe coordinates. If observed layouts
+        # alias those probes, abstain instead of emitting an ambiguous rule.
+        others = [other[0] for other in self.attempts if other != signature]
+        if probes in others:
+            return None
         cls = Skill if isinstance(action, Action) else ExtendedSkill
         for i, (x, y) in enumerate(PROBES):
-            if all(other == signature or other[i] != signature[i] for other in self.attempts):
-                return cls(x, y, signature[i], 0, action)
-        parts = tuple(cls(x, y, rgb, 0, action) for (x, y), rgb in zip(PROBES, signature))
+            if all(other[i] != probes[i] for other in others):
+                return cls(x, y, probes[i], 0, action)
+        parts = tuple(cls(x, y, rgb, 0, action) for (x, y), rgb in zip(PROBES, probes))
         first = parts[0]
         return cls(first.x, first.y, first.rgb, first.tolerance, action, parts[1:])
 
     def observe_outcome(self, obs, action, outcome, reward_source):
-        signature = obs.pixels(PROBES)
+        signature = self._signature(obs)
         outcomes = self.attempts.get(signature)
         if outcomes is not None and (action in outcomes or len(outcomes) < MAX_PROPOSALS):
             # Unknown/proxy outcomes exhaust a trial but never qualify a skill.
