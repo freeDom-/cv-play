@@ -44,3 +44,15 @@ def test_registry_fails_closed():
         exploration_algorithm("adaptive", extended=False)
     assert exploration_algorithm("finite", extended=False) == "key-v1"
     assert exploration_algorithm("relative", extended=True) == "relative-v1"
+
+
+@pytest.mark.parametrize("name", ["finite", "adaptive", "relative"])
+def test_extended_legacy_names(name):
+    policy = create_algorithm(exploration_algorithm(name, extended=True))
+    assert callable(policy.decide_action)
+    assert callable(policy.observe_action_outcome)
+
+
+def test_invalid_credit_values():
+    with pytest.raises(ValueError):
+        create_algorithm("credit-v1", values=[], seed=1)
