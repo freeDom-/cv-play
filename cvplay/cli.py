@@ -45,6 +45,17 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("knowledge-export","knowledge-list","knowledge-search"):
+        knowledge = sub.add_parser(command,help="Inspect or explicitly export candidate-only global declarative skills")
+        knowledge.add_argument("--library",type=Path,required=True)
+        if command=="knowledge-export":
+            knowledge.add_argument("--game",choices=game_choices,required=True)
+            knowledge.add_argument("--version",type=int,required=True)
+        elif command=="knowledge-list":
+            knowledge.add_argument("--source-game",choices=game_choices)
+        else:
+            knowledge.add_argument("--target-game",choices=game_choices,required=True)
+            knowledge.add_argument("screenshot",type=Path)
     replay_import = sub.add_parser("replay-import", help="Import a completed local training recording")
     replay_import.add_argument("session")
     sub.add_parser("replay-status", help="Inspect the persistent training replay buffer")
@@ -430,6 +441,30 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command.startswith("knowledge-"):
+        from .knowledge_library import KnowledgeLibrary,export_champion
+        from .core import Observation,MAX_FRAME_BYTES
+        from PIL import Image
+        from io import BytesIO
+        try:
+            if args.command=="knowledge-export":
+                report=export_champion(args.profile,args.library,game,args.version)
+            elif args.command=="knowledge-list":
+                report=KnowledgeLibrary(args.library).entries(game=args.source_game)
+            else:
+                with args.screenshot.open("rb") as f:
+                    data=f.read(MAX_FRAME_BYTES+1)
+                if len(data)>MAX_FRAME_BYTES:
+                    raise ValueError("Knowledge screenshot exceeds byte limit")
+                with Image.open(BytesIO(data)) as im:
+                    if im.format!="PNG" or im.mode!="RGB" or not 1<=im.width<=1280 or not 1<=im.height<=960:
+                        raise ValueError("Expected bounded RGB PNG")
+                    im.load()
+                report=KnowledgeLibrary(args.library).search(Observation(data,0),args.target_game)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command in ("reactive-demo", "reactive-live"):
         import sys
         from .actions import ActionCapabilities
