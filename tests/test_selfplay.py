@@ -93,6 +93,9 @@ def test_frozen_generations_and_role_balanced_promotion(tmp_path,monkeypatch):
     assert evaluated["champion"]==result["champion"] and not evaluated["promotion"]
     assert state_digest(checkpoints.load(result["initial"])[0])==initial_digest
     assert store.generations()==result["generations"]
+    # The promotion API derives the benchmark itself; stale parents fail before evaluation.
+    with pytest.raises(RuntimeError,match="changed"):
+        store.commit(1,result["generations"][1]["checkpoint"],result["initial"])
     with pytest.raises(FileExistsError):
         train_selfplay(root,generations=1,matches=16)
     with closing(store.connect(write=True)) as db,db:
