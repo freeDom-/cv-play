@@ -5,7 +5,7 @@ import time
 
 from .actions import capabilities_for
 from .capture_stream import LatestFrame
-from .reactive import freeze, propose
+from .reactive import freeze, propose, MAX_TICKS
 
 
 @dataclass(frozen=True)
@@ -80,6 +80,8 @@ class Reasoner:
         self.thread.join(timeout)
         if self.thread.is_alive():
             raise TimeoutError("Reasoning callback still running; no input authority")
+        if self.failure is not None:
+            raise RuntimeError("Reasoning worker failed") from self.failure
 
 
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
@@ -121,13 +123,13 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             age = time.monotonic()-frame.observation.captured_at
             return 0 <= age <= max_age_ms/1000
 
-        while not stopping() and generation < max_actions:
+        while ticks < MAX_TICKS and not stopping() and generation < max_actions:
             tick_start = time.monotonic()
             ticks += 1
             frame = mailbox.publish(env.observe())
             result = worker.poll()
             candidate = None
-            local = propose(frame.observation,skills,caps) if skills else None
+            local = propose(frame.observation,skills,caps) if skills and fresh(frame) else None
             if result is not None:
                 if (result.generation != generation or not fresh(result.frame) or
                         result.frame.digest != frame.digest or
@@ -177,6 +179,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             remaining = min(interval_ms/1000-(time.monotonic()-tick_start),deadline-time.monotonic())
             if remaining > 0:
                 time.sleep(remaining)
+        if ticks >= MAX_TICKS and stop == "deadline" and time.monotonic() < deadline:
+            stop = "tick budget"
         if latched:
             stop = "cancelled"
         return dict(actions=generation,local_actions=local_actions,

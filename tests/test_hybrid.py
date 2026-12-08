@@ -80,3 +80,12 @@ def test_cancel_before_any_capture():
     result = run_hybrid(env,[],lambda obs:Action("a"),cancelled=lambda:True)
     assert result["stop"] == "cancelled"
     assert env.count == 0 and not env.actions and env.closed
+
+
+def test_worker_failure_is_reported_and_environment_closed():
+    env = Game()
+    def fail(obs):
+        raise OSError("reasoning failed")
+    with pytest.raises(RuntimeError, match="Reasoning worker failed"):
+        run_hybrid(env,[],fail,seconds=.5,interval_ms=10)
+    assert env.closed and not env.actions
