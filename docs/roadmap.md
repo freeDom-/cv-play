@@ -65,3 +65,15 @@ See the linked [status](status.md) and [external integration guide](external-gam
 | #35 | Integration validation | Operator-run Windows and real endpoint checks, capture/inference/dispatch latency reports |
 
 Neural learning, arbitrary plugin loading and real desktop validation are not established by #31. Release version remains unchanged pending explicit release decision.
+
+## Advanced learning increments #36–40
+
+| PR | Target | Acceptance |
+|---|---|---|
+| #36 | Optional neural visual encoder/policy | Trainable pixel encoder, scoped discrete actions, safe weights and paired CPU benchmark |
+| #37 | DQN | Native replay targets, target network, bounded exploration, reserved evaluation |
+| #38 | Actor-critic and extended action learning | Scoped action kinds, coordinates and timing, bounded native-return optimization |
+| #39 | Imitation | Provenance-aware demonstrations, train/validation isolation and frozen evaluation |
+| #40 | Self-play | Frozen opponents, role-balanced paired matches and benchmark-gated policy improvement |
+
+Keep PyTorch optional and legacy learning methods unchanged. GPU support requires operator validation; synthetic tests do not establish arbitrary-game mastery. Releases remain explicit decisions.
