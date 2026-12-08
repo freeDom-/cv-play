@@ -123,7 +123,7 @@ def collect_split(split):
                     env.close()
                     raise
                 result=run_episode(env,profile,SequencePolicy(sequence),GOAL,learn=True,mode="reasoning-"+split,
-                                   max_steps=MAX_STEPS,refresh_unchanged=True,expected_capabilities=CAPS)
+                                   max_steps=MAX_STEPS,expected_capabilities=CAPS)
                 for sample in _samples(profile,result,seed,sequence,split):
                     identity=(sample.seed,sample.sequence)
                     if identity in samples and samples[identity]!=sample:
