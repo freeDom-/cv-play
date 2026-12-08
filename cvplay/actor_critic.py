@@ -15,6 +15,9 @@ MAX_ACTIONS=128
 POINTS=tuple((x,y) for y in (.25,.5,.75) for x in (.25,.5,.75))
 DURATIONS=(250,500,750)
 GAMMA=.95
+GAE_LAMBDA=.8
+EXPLORATION=.4
+ENTROPY_WEIGHT=.03
 MAX_TRAJECTORIES=8
 MAX_STEPS=64
 MAX_ROLLOUT_BYTES=32*1024*1024
@@ -130,7 +133,8 @@ class SamplingActor:
         if (capabilities!=self.policy.capabilities or self.pending is not None or len(self.trials)>=MAX_STEPS or
                 self.generation!=self.policy.generation or self.trials and self.trials[-1].terminal):
             raise ValueError("Invalid actor sampling scope or state")
-        probs=self.policy._scores(obs).softmax(0).tolist()
+        scores=self.policy._scores(obs)
+        probs=((1-EXPLORATION)*scores.softmax(0)+EXPLORATION/len(self.policy.actions)).tolist()
         index=self.rng.choices(range(len(probs)),weights=probs,k=1)[0]
         self.pending=(obs.digest,index)
         return Decision(self.policy.actions[index],"Sampled parameterized action")
@@ -166,20 +170,45 @@ def trajectory_returns(trials):
     return list(reversed(values))
 
 
+def generalized_advantages(rewards,values,lengths):
+    if (rewards.ndim!=1 or values.shape!=rewards.shape or not isinstance(lengths,(list,tuple)) or
+            not lengths or any(type(n) is not int or n<1 for n in lengths) or sum(lengths)!=len(rewards) or
+            not torch.isfinite(rewards).all().item() or not torch.isfinite(values).all().item()):
+        raise ValueError("Invalid actor advantage batch")
+    result=[]
+    start=0
+    for length in lengths:
+        r=rewards[start:start+length]
+        v=values[start:start+length]
+        future=v.new_zeros(())
+        seq=[]
+        for i in reversed(range(length)):
+            delta=r[i]+GAMMA*(v[i+1] if i+1<length else v.new_zeros(()))-v[i]
+            future=delta+GAMMA*GAE_LAMBDA*future
+            seq.append(future)
+        result.extend(reversed(seq))
+        start+=length
+    return torch.stack(result)
+
+
 class ActorCriticTrainer:
-    def __init__(self,policy):
+    def __init__(self,policy,*,positive_aux=0.):
+        if type(positive_aux) not in (int,float) or not 0<=positive_aux<=2:
+            raise ValueError("Invalid native-positive auxiliary weight")
         self.policy=policy
+        self.positive_aux=positive_aux
         self.optimizer=torch.optim.Adam(policy.network.parameters(),lr=.003)
         self.updates=0
 
     def update(self,trajectories):
         if not isinstance(trajectories,(list,tuple)) or not 1<=len(trajectories)<=MAX_TRAJECTORIES:
             raise ValueError("Invalid actor batch")
-        frames,actions,returns=[],[],[]
+        frames,actions,rewards,lengths=[],[],[],[]
         total_bytes=0
         for trajectory in trajectories:
-            values=trajectory_returns(trajectory)
-            for trial,value in zip(trajectory,values):
+            trajectory_returns(trajectory)  # Validate complete native trajectory.
+            lengths.append(len(trajectory))
+            for trial in trajectory:
                 if (type(trial.action) is not int or not 0<=trial.action<len(self.policy.actions) or
                         trial.generation!=self.policy.generation or not isinstance(trial.png,bytes)):
                     raise ValueError("Invalid or stale on-policy trial")
@@ -188,24 +217,32 @@ class ActorCriticTrainer:
                     raise ValueError("Actor batch byte budget exceeded")
                 frames.append(encode_png(trial.png))
                 actions.append(trial.action)
-                returns.append(value)
+                rewards.append(trial.reward)
         device=self.policy.device
         x=torch.stack(frames).to(device)
         a=torch.tensor(actions,dtype=torch.long,device=device)
-        targets=torch.tensor(returns,dtype=torch.float32,device=device)
+        rewards=torch.tensor(rewards,dtype=torch.float32,device=device)
         net=self.policy.network
         net.train()
         try:
             self.optimizer.zero_grad(set_to_none=True)
             logits,values=net(x)
-            logp=logits.log_softmax(1)
-            probs=logp.exp()
+            # Match the collection distribution exactly; keep exploration even
+            # when the categorical actor becomes overconfident.
+            probs=(1-EXPLORATION)*logits.softmax(1)+EXPLORATION/len(self.policy.actions)
+            logp=probs.log()
             chosen=logp.gather(1,a.unsqueeze(1)).squeeze(1)
-            advantage=targets-values
-            actor=-(chosen*advantage.detach()).mean()
+            with torch.no_grad():
+                advantage=generalized_advantages(rewards,values.detach(),lengths)
+                targets=advantage+values.detach()
+                normalized=(advantage-advantage.mean())/(advantage.std(unbiased=False)+1e-6)
+            actor=-(chosen*normalized).mean()
             critic=nn.functional.smooth_l1_loss(values,targets)
             entropy=-(probs*logp).sum(1).mean()
-            loss=actor+.5*critic-.02*entropy
+            positive=rewards>0
+            auxiliary=(nn.functional.cross_entropy(logits[positive],a[positive])
+                       if self.positive_aux and positive.any().item() else logits.new_zeros(()))
+            loss=actor+.5*critic-ENTROPY_WEIGHT*entropy+self.positive_aux*auxiliary
             if not torch.isfinite(loss).item():
                 raise ValueError("Nonfinite actor-critic loss")
             loss.backward()
@@ -214,6 +251,6 @@ class ActorCriticTrainer:
             self.updates+=1
             self.policy.generation+=1
             return dict(actor_loss=actor.detach().item(),critic_loss=critic.detach().item(),
-                        entropy=entropy.detach().item(),samples=len(frames))
+                        entropy=entropy.detach().item(),native_positive_auxiliary_loss=auxiliary.detach().item(),samples=len(frames))
         finally:
             net.eval()
