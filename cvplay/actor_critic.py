@@ -1,0 +1,202 @@
+"""Bounded parameterized-action actor-critic; no direct input or game state."""
+from dataclasses import dataclass
+from itertools import combinations
+import math
+import random
+
+import torch
+from torch import nn
+
+from .actions import ActionCapabilities, ExtendedAction, action_dict
+from .core import Action, Decision
+from .neural import VisualEncoder, encode_png, validate_seed, resolve_device, export_parameters, restore_parameters
+
+MAX_ACTIONS=128
+POINTS=tuple((x,y) for y in (.25,.5,.75) for x in (.25,.5,.75))
+DURATIONS=(250,500,750)
+GAMMA=.95
+MAX_TRAJECTORIES=8
+MAX_STEPS=64
+
+
+def action_catalog(caps):
+    """Finite versioned parameter bins. Unsupported or excessive scopes fail closed."""
+    if not isinstance(caps,ActionCapabilities) or len(caps.keys)>8:
+        raise ValueError("Invalid actor action capabilities")
+    actions=[Action(key) for key in caps.keys]
+    def add(kind,**params):
+        if kind in caps.extended:
+            actions.append(ExtendedAction.parse(dict(kind=kind,**params)))
+    for key in caps.keys:
+        for duration in DURATIONS:
+            add("hold",keys=[key],duration_ms=duration)
+    for keys in combinations(caps.keys,2):
+        for duration in (250,750):
+            add("chord",keys=keys,duration_ms=duration)
+    for point in POINTS:
+        add("move",point=point)
+        for ticks in (-1,1):
+            add("scroll",point=point,ticks=ticks)
+        for button in caps.buttons:
+            add("click",point=point,button=button)
+    for button in caps.buttons:
+        for start,end in (((.25,.5),(.75,.5)),((.75,.5),(.25,.5)),
+                          ((.5,.25),(.5,.75)),((.5,.75),(.5,.25))):
+            add("drag",point=start,end=end,button=button,duration_ms=250)
+    if not 1<=len(actions)<=MAX_ACTIONS or len(set(actions))!=len(actions):
+        raise ValueError("Actor action catalog exceeds budget")
+    for action in actions:
+        caps.authorize(action)
+    return tuple(actions)
+
+
+class ActorCriticNetwork(nn.Module):
+    def __init__(self,count):
+        super().__init__()
+        self.encoder=VisualEncoder()
+        self.actor=nn.Linear(32,count,device="cpu",dtype=torch.float32)
+        self.critic=nn.Linear(32,1,device="cpu",dtype=torch.float32)
+
+    def forward(self,frames):
+        features=self.encoder(frames)
+        return self.actor(features),self.critic(features).squeeze(1)
+
+
+class ActorCriticPolicy:
+    def __init__(self,capabilities,seed,*,device="cpu"):
+        self.capabilities=capabilities
+        self.actions=action_catalog(capabilities)
+        self.seed=validate_seed(seed)
+        self.device=resolve_device(device)
+        with torch.random.fork_rng(devices=[]):
+            torch.random.default_generator.manual_seed(self.seed)
+            self.network=ActorCriticNetwork(len(self.actions))
+        self.network.to(self.device).eval()
+
+    def catalog(self):
+        return [action_dict(a) for a in self.actions]
+
+    def _scores(self,obs):
+        with torch.inference_mode():
+            logits,value=self.network(encode_png(obs.png).unsqueeze(0).to(self.device))
+            if not torch.isfinite(logits).all().item() or not torch.isfinite(value).all().item():
+                raise ValueError("Nonfinite actor output")
+            return logits.squeeze(0).cpu()
+
+    def decide_action(self,obs,capabilities,history,goal):
+        if capabilities!=self.capabilities:
+            raise ValueError("Actor action scope differs")
+        return Decision(self.actions[self._scores(obs).argmax().item()],"Frozen actor-critic policy")
+
+    def decide(self,obs,allowed_keys,history,goal):
+        return self.decide_action(obs,ActionCapabilities(tuple(allowed_keys)),history,goal)
+
+    def observe_outcome(self,obs,action,outcome,reward_source):
+        return None
+
+    observe_action_outcome=observe_outcome
+
+    def export_state(self):
+        return export_parameters(self.network)
+
+    def restore_state(self,state):
+        restore_parameters(self.network,state,self.device)
+
+
+@dataclass(frozen=True)
+class ActorTrial:
+    png: bytes
+    action: int
+    reward: float
+    terminal: bool
+
+
+class SamplingActor:
+    """One complete on-policy episode, retaining only actual native feedback."""
+    def __init__(self,policy,rng):
+        self.policy=policy
+        self.rng=rng
+        self.trials=[]
+        self.pending=None
+
+    def decide_action(self,obs,capabilities,history,goal):
+        if capabilities!=self.policy.capabilities or self.pending is not None or len(self.trials)>=MAX_STEPS:
+            raise ValueError("Invalid actor sampling scope or state")
+        probs=self.policy._scores(obs).softmax(0).tolist()
+        index=self.rng.choices(range(len(probs)),weights=probs,k=1)[0]
+        self.pending=(obs.digest,index)
+        return Decision(self.policy.actions[index],"Sampled parameterized action")
+
+    def decide(self,obs,allowed_keys,history,goal):
+        return self.decide_action(obs,ActionCapabilities(tuple(allowed_keys)),history,goal)
+
+    def observe_outcome(self,obs,action,outcome,reward_source):
+        if (self.pending is None or self.pending[0]!=obs.digest or
+                self.policy.actions[self.pending[1]]!=action or reward_source!="native" or
+                type(outcome.reward) not in (int,float) or not -1e6<=outcome.reward<=1e6 or type(outcome.terminal) is not bool):
+            raise ValueError("Invalid actor native feedback")
+        self.trials.append(ActorTrial(obs.png,self.pending[1],outcome.reward,outcome.terminal))
+        self.pending=None
+
+    observe_action_outcome=observe_outcome
+
+
+def trajectory_returns(trials):
+    if (not isinstance(trials,(list,tuple)) or not 1<=len(trials)<=MAX_STEPS or
+            any(not isinstance(t,ActorTrial) or type(t.reward) not in (int,float) or not -1e6<=t.reward<=1e6 or
+                type(t.terminal) is not bool for t in trials) or
+            not trials[-1].terminal or any(t.terminal for t in trials[:-1])):
+        raise ValueError("Actor update requires a complete native trajectory")
+    future=0.
+    values=[]
+    for trial in reversed(trials):
+        future=trial.reward+GAMMA*future
+        values.append(future)
+    return list(reversed(values))
+
+
+class ActorCriticTrainer:
+    def __init__(self,policy):
+        self.policy=policy
+        self.optimizer=torch.optim.Adam(policy.network.parameters(),lr=.003)
+        self.updates=0
+
+    def update(self,trajectories):
+        if not isinstance(trajectories,(list,tuple)) or not 1<=len(trajectories)<=MAX_TRAJECTORIES:
+            raise ValueError("Invalid actor batch")
+        frames,actions,returns=[],[],[]
+        for trajectory in trajectories:
+            values=trajectory_returns(trajectory)
+            for trial,value in zip(trajectory,values):
+                if type(trial.action) is not int or not 0<=trial.action<len(self.policy.actions):
+                    raise ValueError("Invalid sampled action")
+                frames.append(encode_png(trial.png))
+                actions.append(trial.action)
+                returns.append(value)
+        device=self.policy.device
+        x=torch.stack(frames).to(device)
+        a=torch.tensor(actions,dtype=torch.long,device=device)
+        targets=torch.tensor(returns,dtype=torch.float32,device=device)
+        net=self.policy.network
+        net.train()
+        try:
+            self.optimizer.zero_grad(set_to_none=True)
+            logits,values=net(x)
+            logp=logits.log_softmax(1)
+            probs=logp.exp()
+            chosen=logp.gather(1,a.unsqueeze(1)).squeeze(1)
+            advantage=targets-values
+            actor=-(chosen*advantage.detach()).mean()
+            critic=nn.functional.smooth_l1_loss(values,targets)
+            entropy=-(probs*logp).sum(1).mean()
+            loss=actor+.5*critic-.02*entropy
+            if not torch.isfinite(loss).item():
+                raise ValueError("Nonfinite actor-critic loss")
+            loss.backward()
+            nn.utils.clip_grad_norm_(net.parameters(),1.,error_if_nonfinite=True)
+            self.optimizer.step()
+            self.updates+=1
+            return dict(actor_loss=actor.detach().item(),critic_loss=critic.detach().item(),
+                        entropy=entropy.detach().item(),samples=len(frames))
+        finally:
+            net.eval()
