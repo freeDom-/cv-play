@@ -263,6 +263,9 @@ def _main(argv=None):
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
+    sub.add_parser("objective-discover",help="Discover candidate native-associated visual objectives on reserved offline data")
+    obj_eval = sub.add_parser("objective-evaluate",help="Evaluate frozen objective cues on reserved holdout data")
+    obj_eval.add_argument("id")
     tracking = sub.add_parser("track-session", help="Track uncertain local visual object identities in a completed recording")
     tracking.add_argument("session")
     temporal = sub.add_parser("temporal-analyze", help="Analyze observation history and visual effects")
@@ -495,6 +498,17 @@ def _main(argv=None):
             result.update(comparison=scenes[1].describe(),
                           similarity=similarity(*scenes, ignore_color=args.ignore_color))
         print(json.dumps(result, indent=2))
+        return
+    if args.command in ("objective-discover","objective-evaluate"):
+        from .objective_discovery import discover_objectives,evaluate_objectives
+        if default_profile:
+            parser.error("Specify a separate --profile for objective discovery")
+        try:
+            result = (discover_objectives(args.profile) if args.command=="objective-discover"
+                      else evaluate_objectives(args.profile,args.id))
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result,indent=2))
         return
     if args.command == "track-session":
         from .tracking import analyze_tracking
