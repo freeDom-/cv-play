@@ -228,3 +228,7 @@ Bounded positive-terminal search over validated simulator edges; recompute plans
 ## PR #46 — Shared candidate-only knowledge library
 
 Explicitly export exact historical declarative champion snapshots from supported offline profiles into a separate bounded content-addressed SQLite library. Entries retain source environment, capability scope, source version and snapshot digest. Search checks the target action scope and current visual predicates, and never modifies a game profile or dispatches input. Export does not certify target applicability or retain native reward authority. Raw recordings, secrets, generated code and neural checkpoints are not copied.
+
+## PR #47 — Controlled cross-game skill transfer
+
+Validate capability-compatible source candidates in the moving reference game's initial click objective, comparing with the existing relative learner trained from scratch under the same eight-action budget. Frozen development and public holdout runs measure native reward and abstention. This is one subtask, not full-game transfer; no transferred reward or champion promotion.
