@@ -1,5 +1,4 @@
 """Bounded spawned offline rollout workers with separate persistent profiles."""
-from contextlib import closing
 from multiprocessing import get_context
 from multiprocessing.connection import wait
 from pathlib import Path
@@ -12,7 +11,7 @@ from .benchmark_games import SPLIT_SEEDS
 from .core import Action,Decision
 from .engine import run_episode
 from .neural_benchmark import NeuralChain
-from .replay import _episode
+from .replay import _episode,SESSION
 from .storage import Profile,canonical
 
 MAX_WORKERS=4
@@ -86,7 +85,7 @@ class _ReadOnlyProfile:
 
 def _verify(root,row,expected):
     index,seed,policy_seed=expected
-    if not isinstance(row,dict) or set(row)!={"index","seed","policy_seed","session"} or (row["index"],row["seed"],row["policy_seed"])!=expected:
+    if not isinstance(row,dict) or set(row)!={"index","seed","policy_seed","session"} or any(type(row[k]) is not int for k in ("index","seed","policy_seed")) or (row["index"],row["seed"],row["policy_seed"])!=expected or not isinstance(row["session"],str) or not SESSION.fullmatch(row["session"]):
         raise ValueError("Worker identity differs")
     profile=_ReadOnlyProfile(_episode_path(root,index))
     scope,transitions,_=_episode(profile,row["session"])
@@ -100,8 +99,11 @@ def _verify(root,row,expected):
             raise ValueError("Worker initial frame differs from assigned seed")
         rng=random.Random(policy_seed)
         for t in transitions:
-            if t.action!=rng.choice(CAPS.keys):
-                raise ValueError("Worker action differs from seeded policy")
+            if t.action!=rng.choice(CAPS.keys) or env.observe().png!=t.before:
+                raise ValueError("Worker action or frame differs from seeded policy")
+            outcome=env.act(Action(t.action))
+            if outcome.reward!=t.reward or outcome.terminal is not t.terminal or env.observe().png!=t.after:
+                raise ValueError("Worker native outcome differs from deterministic reference")
     finally:
         env.close()
     return dict(row,transitions=[t.describe() for t in transitions],reward=sum(t.reward for t in transitions),
@@ -113,7 +115,7 @@ def collect_parallel(root,*,workers=2,episodes=8,seed=0,timeout=MAX_SECONDS):
             not 1<=episodes<=MAX_EPISODES or workers>episodes or type(seed) is not int or not 0<=seed<=10**9 or
             type(timeout) not in (int,float) or not 0<timeout<=MAX_SECONDS):
         raise ValueError("Invalid parallel rollout limits")
-    root=Path(root)
+    root=Path(root).absolute()
     root.mkdir(parents=True,exist_ok=False)
     rng=random.Random(seed)
     tasks=[(i,SPLIT_SEEDS["train"][i%len(SPLIT_SEEDS["train"])],rng.randrange(10**9)) for i in range(episodes)]
@@ -153,7 +155,7 @@ def collect_parallel(root,*,workers=2,episodes=8,seed=0,timeout=MAX_SECONDS):
                 if kind=="error":
                     raise RuntimeError("Parallel worker failed: "+str(value)[:80])
                 if kind=="done":
-                    if expected or value!=count:
+                    if expected or type(value) is not int or value!=count:
                         raise ValueError("Incomplete parallel worker results")
                     conn.close()
                     del pending[conn]
@@ -162,6 +164,8 @@ def collect_parallel(root,*,workers=2,episodes=8,seed=0,timeout=MAX_SECONDS):
                     if type(index) is not int or index not in expected or index in rows:
                         raise ValueError("Unexpected parallel worker result")
                     rows[index]=_verify(root,value,expected.pop(index))
+                    if time.monotonic()>deadline:
+                        raise TimeoutError("Parallel verification deadline exceeded")
                 else:
                     raise ValueError("Unexpected worker message")
         for proc in processes:
@@ -184,6 +188,8 @@ def collect_parallel(root,*,workers=2,episodes=8,seed=0,timeout=MAX_SECONDS):
             if not proc.is_alive():
                 proc.close()
     elapsed=time.monotonic()-start
+    if elapsed>timeout:
+        raise TimeoutError("Parallel rollout deadline exceeded")
     report=dict(schema_version=1,game=GAME,split="train",workers=workers,seed=seed,
                 episodes=[rows[i] for i in range(episodes)],seconds=elapsed,episodes_per_second=episodes/max(elapsed,1e-9),
                 promotion=False,shared_profile=False)
