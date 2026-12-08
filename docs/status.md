@@ -136,3 +136,5 @@ Review: align cell mapping with screenshot pixel coordinates, reject clicks on r
 ## Composable declarative plans — after PR #16
 
 Baseline PR #16 merged at `ea65b69`, reviewed CI 210 regular tests and all five Docker cases passed. Add bounded ordered plans with v1–v4 skills, whole-plan scope validation, fresh observations per step, native reward/visual postconditions, fail-closed execution and paired frozen reference benchmarking. No learning or promotion from plans, no live CLI activation. New CI required.
+
+Review: require a pending step with matching observation geometry/hash and exact executed action before advancing; reject duplicate JSON fields in plan files and alternate paired benchmark arm order with explicit version/scope/seed reporting. Added cursor and parser regression tests.

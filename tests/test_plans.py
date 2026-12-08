@@ -7,7 +7,7 @@ from cvplay.core import Action, Skill, Outcome
 from cvplay.demo import DemoGame
 from cvplay.engine import run_episode
 from cvplay.moving import MovingPuzzle
-from cvplay.plans import Plan, PlanStep, benchmark_plan
+from cvplay.plans import Plan, PlanRunner, PlanStep, benchmark_plan
 from cvplay.relative import Anchor, RelativeSkill
 from cvplay.storage import Profile
 
@@ -77,3 +77,27 @@ def test_plan_cli(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["plan_completed"]
     main(prefix + ["plan-benchmark", str(path), "--game", "moving"])
     assert json.loads(capsys.readouterr().out)["meets_reference_gate"]
+
+
+def test_plan_cursor_requires_exact_pending_action_and_observation():
+    from dataclasses import replace
+    env = MovingPuzzle()
+    obs = env.observe()
+    runner = PlanRunner(moving_plan(), env.action_capabilities)
+    with pytest.raises(RuntimeError, match="awaiting"):
+        runner.advance(obs, None, obs, Outcome(1), "native")
+    action = runner.propose(obs, env.action_capabilities)
+    with pytest.raises(RuntimeError, match="awaiting"):
+        runner.propose(obs, env.action_capabilities)
+    with pytest.raises(RuntimeError, match="does not match"):
+        runner.advance(replace(obs, geometry=(1, 2, 3, 4)), action, obs, Outcome(1), "native")
+    outcome = env.act(action)
+    runner.advance(obs, action, env.observe(), outcome, "native")
+    assert runner.index == 1
+
+
+def test_plan_file_rejects_duplicate_fields(tmp_path):
+    path = tmp_path / "duplicate.json"
+    path.write_text('{"schema_version":1,"schema_version":1,"name":"x","steps":[]}')
+    with pytest.raises(ValueError, match="Duplicate"):
+        Plan.load(path)

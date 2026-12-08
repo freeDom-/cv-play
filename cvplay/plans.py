@@ -56,7 +56,14 @@ class Plan:
             raw = fp.read(65537)
         if len(raw) > 65536:
             raise ValueError("Plan exceeds size limit")
-        return cls.parse(json.loads(raw.decode("utf-8")))
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("Duplicate plan JSON field")
+                result[key] = value
+            return result
+        return cls.parse(json.loads(raw.decode("utf-8"), object_pairs_hook=unique))
 
     def validate_scope(self, caps):
         for step in self.steps:
@@ -70,6 +77,7 @@ class PlanRunner:
         self.plan.validate_scope(caps)
         self.index = 0
         self.reason = None
+        self.pending = None
 
     @property
     def complete(self):
@@ -78,6 +86,8 @@ class PlanRunner:
     def propose(self, obs, caps):
         if self.reason or self.complete:
             return None
+        if self.pending is not None:
+            raise RuntimeError("Plan step is awaiting an outcome")
         skill = self.plan.steps[self.index].skill
         action = (skill.resolve(obs) if isinstance(skill, RelativeSkill)
                   else skill.action if skill.matches(obs) else None)
@@ -85,11 +95,15 @@ class PlanRunner:
             self.reason = "plan precondition not met"
             return None
         caps.authorize(action)
+        self.pending = (obs.digest, obs.geometry, action)
         return action
 
-    def advance(self, before, after, outcome, reward_source):
-        if self.reason or self.complete:
+    def advance(self, before, action, after, outcome, reward_source):
+        if self.reason or self.complete or self.pending is None:
             raise RuntimeError("Plan is not awaiting an outcome")
+        if self.pending != (before.digest, before.geometry, action):
+            raise RuntimeError("Plan outcome does not match pending action and observation")
+        self.pending = None
         expected = self.plan.steps[self.index].expect
         if outcome.reward is not None and outcome.reward < 0:
             satisfied = False
@@ -116,9 +130,10 @@ def benchmark_plan(profile, environment, factory, goal, plan, *, max_steps=30):
     profile.bind_environment(environment)
     version, champion = profile.champion()
     pairs = []
-    for seed in seeds:
+    for index, seed in enumerate(seeds):
         arms = {}
-        for arm in ("baseline", "candidate"):
+        order = ("baseline", "candidate") if index % 2 == 0 else ("candidate", "baseline")
+        for arm in order:
             env = factory()
             try:
                 env.reset(seed)
@@ -141,4 +156,5 @@ def benchmark_plan(profile, environment, factory, goal, plan, *, max_steps=30):
     no_regression = all(p["candidate"] >= p["baseline"] for p in pairs)
     complete = all(p["terminal"] and p["complete"] for p in pairs)
     return dict(baseline=baseline, candidate_score=candidate, pairs=pairs, no_regression=no_regression,
+                baseline_version=version, capabilities=caps.describe(), seeds=list(seeds),
                 all_complete=complete, meets_reference_gate=candidate > baseline and no_regression and complete)

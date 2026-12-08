@@ -188,7 +188,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 if feedback is not None:
                     feedback(obs, decision.action, outcome, reward_source)
             if runner is not None:
-                runner.advance(obs, after, outcome, reward_source)
+                runner.advance(obs, decision.action, after, outcome, reward_source)
                 rec.event("plan_progress", completed_steps=runner.index, complete=runner.complete, reason=runner.reason)
             obs = after
             if terminal or (runner is not None and (runner.complete or runner.reason)):
