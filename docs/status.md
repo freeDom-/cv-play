@@ -100,3 +100,5 @@ Baseline: PR #9 merged at `3b01bbe2254010c4792d3bc2e5b2f50e9cb90f79`; merged pus
 ## Relative visual skills — after PR #10
 
 Baseline: PR #10 merged at `04c1c89a581d3f6437e36b354830aeb54f0c7d46`; reviewed CI passed 170 regular tests and all five Docker cases. Add bounded v4 click/drag anchors, shared locator, resolved-action arbitration and evidence qualification, plus a seeded anchor fixture and an opt-in relative explorer. Tests cover schema, ambiguous/missing anchors, scope, persistence, CLI experiments and frozen replay on unseen positions. No database or sandbox migration. New CI must verify the combined source; real endpoint and native Windows behavior remain unverified.
+
+Review: preserve mixed skill ordering during matching and compaction; confirm a thumbnail representative still has the expected quantized color at the original sampled pixel, and count unresolvable matching regions as ambiguity rather than silently ignoring them. Add regression tests. Reviewed CI required before merge.
