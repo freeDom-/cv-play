@@ -98,6 +98,21 @@ def _main(argv=None):
         plan_parser.add_argument("--steps", type=int, default=30)
         if command == "plan-play-demo":
             plan_parser.add_argument("--seed", type=int, default=0)
+    select = sub.add_parser("policy-select", help="Benchmark and select frozen approved policies")
+    select.add_argument("--game", choices=game_choices, required=True)
+    select.add_argument("--image")
+    select.add_argument("--tool", action="append", default=[])
+    select.add_argument("--plan", type=Path, action="append", default=[])
+    select.add_argument("--steps", type=int, default=30)
+    policy_play = sub.add_parser("policy-play-demo", help="Play the selected frozen policy")
+    policy_play.add_argument("--game", choices=game_choices, required=True)
+    policy_play.add_argument("--image")
+    policy_play.add_argument("--seed", type=int, default=0)
+    policy_play.add_argument("--steps", type=int, default=30)
+    policy_reset = sub.add_parser("policy-reset", help="Explicitly reset to the declarative champion")
+    policy_reset.add_argument("--game", choices=game_choices, required=True)
+    policy_reset.add_argument("--confirm", action="store_true", required=True)
+    sub.add_parser("policy-list", help="Inspect selected policy versions and benchmarks")
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
@@ -339,6 +354,31 @@ def _main(argv=None):
                 tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
                 action = tool.propose(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
                 print(json.dumps(dict(key=action.key if action else None)))
+    elif args.command.startswith("policy-"):
+        from .policies import PolicyStore
+        from .plans import Plan
+        from .actions import capabilities_for
+        from .sandbox import DockerSandbox
+        from .action_tools import ActionSandbox
+        store = PolicyStore(profile)
+        if args.command == "policy-list":
+            print(json.dumps(store.list(), indent=2))
+        elif args.command == "policy-reset":
+            print(json.dumps(store.reset(game, games[game][0]), indent=2))
+        else:
+            caps = capabilities_for(games[game][0])
+            runtime = ((ActionSandbox(args.image) if caps.extended else DockerSandbox(args.image))
+                       if args.image else None)
+            if args.command == "policy-select":
+                from .policies import MAX_CANDIDATES
+                if len(args.tool) + len(args.plan) >= MAX_CANDIDATES:
+                    raise ValueError("Too many policy candidates")
+                print(json.dumps(store.select(game, games[game][0], games[game][1], runtime=runtime,
+                                              tool_ids=args.tool, plans=[Plan.load(p) for p in args.plan],
+                                              max_steps=args.steps), indent=2))
+            else:
+                print(json.dumps(asdict(store.play(game, games[game][0], games[game][1], runtime=runtime,
+                                                    seed=args.seed, max_steps=args.steps))))
     elif args.command.startswith("plan-"):
         from .plans import Plan, benchmark_plan
         from .actions import capabilities_for
