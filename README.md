@@ -17,7 +17,7 @@ cv-play play-demo
 cv-play knowledge
 ```
 
-The offline reference policy receives screenshots and action outcomes only; it is not an LLM. It explores a small visual game, proposes pixel-based tools, gathers evidence and promotes an improved agent on separate evaluation episodes. Gameplay then uses the stored champion without a model. Both reference environments are intentionally small. Four fixed benchmark seeds cover all starting states of the current fixtures; results do not establish generalization to real games.
+The offline reference policy receives screenshots and action outcomes only; it is not an LLM. It explores a small visual game, proposes pixel-based tools, gathers evidence and promotes an improved agent on separate evaluation episodes. Gameplay then uses the stored champion without a model. All reference environments are intentionally small. Four fixed benchmark seeds cover all starting states of the current fixtures; results do not establish generalization to real games.
 
 Use a real multimodal model for the same experiment:
 
@@ -143,7 +143,7 @@ The vision model receives the actual session's action capabilities. Existing `{"
 
 Pointer coordinates are normalized to the captured **client area**, not the whole desktop. Pointer opt-in uses client-area screen capture with per-monitor thread DPI awareness instead of the legacy window capture. Other visible content overlapping that area may appear in captures; keep the game unobscured and do not expose private content. Changed geometry, focus loss, an unexpected hit-test window, physically held input or stop requests cause refusal/interruption as applicable. Holds, chords and drags attempt to release their injected keys/buttons even when interrupted. F12 remains reserved. Timings are nominal, not hard real-time guarantees. OS-level global-input races and abrupt termination risks remain; use supervised, reversible gameplay only.
 
-Each action is bounded; there are no persistent key-down commands, modifier chords, controller inputs or blind action sequences. The next decision requires a fresh observation. Session logs include action capabilities, structured actions and capture geometry. The legacy `key` field is unchanged for taps and uses a canonical `action-v2:` JSON label for extended actions; extended outcomes are recorded as evidence but do not produce legacy declarative skills. Existing screenshot-to-key tool approvals, fixtures, experiments and trained skills remain key-tap-only. The separate action-v2 tool contract below requires its own validation and approval. Actual interactive Windows validation is still required; mock tests are not a substitute.
+Each action is bounded; there are no persistent key-down commands, modifier chords, controller inputs or blind action sequences. The next decision requires a fresh observation. Session logs include action capabilities, structured actions and capture geometry. The legacy `key` field is unchanged for taps and uses a canonical `action-v2:` JSON label for extended actions; extended outcomes are recorded as evidence and can qualify v3 (not legacy) declarative skills. Existing screenshot-to-key tool approvals, fixtures and legacy trained skills remain key-tap-only; v3 declarative skills and controlled reference experiments support bounded extended actions. The separate action-v2 tool contract below requires its own validation and approval. Actual interactive Windows validation is still required; mock tests are not a substitute.
 
 ## Logs and analysis
 
@@ -232,3 +232,19 @@ cv-play --profile .cv-play/target-skills experiment-run EXPERIMENT_ID --game tar
 ```
 
 The offline reference learner uses a finite generic sample of allowed actions and native outcome feedback, not the game's hidden mapping. It does not optimize continuous coordinates, discover arbitrary controls, or guarantee mastery. Experiments on targets remain one-action resettable trials and do not promote skills. Real-game input still requires explicit authorization and interactive supervision; visual proxy rewards alone cannot qualify candidates. Back up profiles before downgrading: older readers cannot interpret v3 skills.
+
+
+## Adaptive visual action discovery
+
+The fourth synthetic reference fixture, `markers`, requires off-grid click and drag coordinates plus a hold duration outside the original finite explorer's samples. The adaptive offline policy detects small connected color regions in a bounded thumbnail, proposes actual region cells, then progressively samples a finer spatial grid and intermediate durations when previous actions fail. Action families are interleaved; drag samples balance different paths, durations and buttons. All proposals use the ordinary capability and freshness checks. Trial states include both probe colors and detected region positions/colors to reduce state aliasing. If observed layouts share all fixed probes, the explorer abstains from proposing a fixed-probe skill for those states. Positive native feedback can produce declarative skills; proxy/unknown feedback cannot. A state-local trial budget and a visual state budget limit exploration. The policy does not access the fixture's control mapping.
+
+Compare the two offline policies using separate fresh profiles and identical training/evaluation settings:
+
+```bash
+cv-play --profile .cv-play/markers-finite train-demo --game markers --offline --explorer finite --episodes 6 --iterations 1
+cv-play --profile .cv-play/markers-adaptive train-demo --game markers --offline --explorer adaptive --episodes 6 --iterations 1
+cv-play --profile .cv-play/markers-adaptive play-demo --game markers --seed 2
+cv-play --profile .cv-play/markers-adaptive experiment-propose --game markers
+```
+
+The acceptance test expects the finite explorer to fail to promote and the adaptive explorer to promote three skills, score 3/3 and replay without model calls. The default offline policy is adaptive for markers and finite for targets; `--explorer` explicitly selects either on these two fixtures. External model selection is unchanged. The policy's trial memory is process-local; recorded evidence and champion skills are persisted. Region sampling is heuristic, coordinates in skills are absolute and the fixture is deterministic: moving objects, unseen mechanics, continuous-action optimization and real-game generalization are not demonstrated.
