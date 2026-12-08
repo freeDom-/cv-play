@@ -10,6 +10,7 @@ from .engine import EVALUATION_SEEDS, run_episode
 from .sandbox import IMAGE_ID, RUNTIME_POLICY, checked_source
 from .storage import canonical
 from .tools import ApprovedTool, evaluate_fixtures, fixture_descriptions
+from .action_tools import KEY_CONTRACT, ApprovedActionTool
 
 
 class WorkflowStore:
@@ -81,6 +82,8 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
         raise ValueError("Invalid runtime image")
     if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 1000:
         raise ValueError("Invalid repair goal")
+    if registry.contract(initial_id) != KEY_CONTRACT:
+        raise ValueError("Refinement currently supports only key-v1 tools")
     development, holdout = tuple(development), tuple(holdout)
     dev, held = fixture_descriptions(development), fixture_descriptions(holdout)
     if {d["pixels"] for d in dev} & {d["pixels"] for d in held}:
@@ -132,13 +135,14 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
         raise
 
 
-def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_steps=10):
+def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_steps=10, capabilities=None):
     """Compare a pinned approved tool with the frozen declarative champion."""
     if type(max_steps) is not int or not 1 <= max_steps <= 30:
         raise ValueError("Invalid benchmark step limit")
     profile = registry.profile
     profile.check_environment(environment)
-    tool = ApprovedTool(registry, ident, sandbox)
+    tool = (ApprovedActionTool(registry, ident, sandbox, capabilities) if capabilities is not None
+            else ApprovedTool(registry, ident, sandbox))
     version, champion = profile.champion()
     profile.bind_environment(environment)
     evaluation_seeds = profile.evaluation_seeds(EVALUATION_SEEDS)
@@ -159,12 +163,15 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
                     raise
                 result = run_episode(env, profile, None, goal, mode="tool-benchmark-"+arm,
                                      skills=champion if arm == "baseline" else [], version=version if arm == "baseline" else None,
-                                     tool=tool if arm == "candidate" else None, max_steps=max_steps, max_age=120)
+                                     tool=tool if arm == "candidate" else None, max_steps=max_steps, max_age=120,
+                                     expected_capabilities=capabilities)
                 store.event(run, dict(arm=arm, seed=seed, **asdict(result)))
                 if result.unknown_rewards:
                     raise ValueError("Benchmark requires complete native rewards")
                 arms[arm].append(result)
         tool.check_approval()
+        if any(o.initial_frame != n.initial_frame for o,n in zip(arms["baseline"], arms["candidate"])):
+            raise ValueError("Paired evaluation initial frames differ")
         summary = {arm: dict(score=sum(r.reward or 0 for r in results)/len(results),
                              terminal=sum(r.terminal for r in results), episodes=len(results),
                              steps=sum(r.steps for r in results), tool_calls=sum(r.tool_calls for r in results))

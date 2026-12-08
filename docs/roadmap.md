@@ -4,11 +4,11 @@
 |---|---|---|
 | P0 architecture | Initial specification and ADRs | Expand versioned schemas, threat model and platform contracts |
 | P1 environment | Partial: CLI, demo, experimental Windows window/key capture, session recording, latched F12 polling and Windows session-local input lease, opt-in action v2 holds/chords and client-area mouse actions | Interactive native validation, controller, supervised action sequences, process-external watchdog |
-| P2 model gateway | Partial: vision chat completions, strict JSON, model budget, capability-scoped extended action proposals | Actual endpoint integration tests, deadline/retry policy, provider capability detection, UI, stream capture |
+| P2 model gateway | Partial: vision chat completions, validated JSON, request budgets, bounded retries/deadlines, profile model configuration, capability-scoped extended action proposals | Actual endpoint integration tests, provider capability detection, UI, stream capture |
 | P3 discovery | Partial: evidence, hypotheses, basic outcome-driven exploration, grouped hypothesis outcomes, optional visual proxy objectives, persistent controlled reference experiments | Model-driven hypothesis lifecycle, safe live experiments, curriculum, knowledge retrieval, reward discovery |
-| P4 tool generation | Partial: declarative pixel tools, staged model-generated Python, immutable registry, independent fixtures and explicit approval, experimental Docker isolation, bounded behavioral repair, separate holdout validation and reference playback | Verify updated Docker integration, stronger isolation, live integration, action-v2 tool/skill contracts, composable skills |
-| P5 gameplay | Partial: frozen skill-only or model-assisted loop, bounded extended model actions | Hierarchical plans, action arbitration, recovery and human takeover |
-| P6 training/evaluation | Partial: episode iterations, champion comparison, persisted versions, provenance-aware rewards, promotion compare-and-swap, trial-level checkpoints, paired Python tool benchmarks and workflow audit, logs and analysis | Full resumable training jobs, checkpoints, robust held-out evaluation, rollback, replay UI, improvement proposals integrated into training |
+| P4 tool generation | Partial: declarative single-pixel/composite tools, staged model-generated Python, immutable registry, independent fixtures and explicit approval, experimental Docker isolation, bounded behavioral repair, separate holdout validation and reference playback, action-v2 Python proposals with exact capability-scoped validation/approval | Real Docker verification, stronger isolation, action-v2 refinement, extended skills, live integration, composable tools |
+| P5 gameplay | Partial: frozen skill-only or model-assisted loop, bounded extended model actions, approved action-v2 reference playback | Hierarchical plans, action arbitration, recovery and human takeover |
+| P6 training/evaluation | Partial: episode iterations, champion comparison, persisted versions, provenance-aware rewards, promotion compare-and-swap, opt-in efficiency tie-breaks, rollback, configurable seed benchmarks, trial-level checkpoints, paired Python tool benchmarks and workflow audit, logs and analysis | Full resumable training jobs, checkpoints, robust held-out evaluation, replay UI, improvement proposals integrated into training |
 | P7 advanced learning | Planned | Validated simulator generation, algorithm registry, RL/imitation/self-play |
 | P8 real-time | Planned | Timestamped streaming, reactive policies, latency benchmarks |
 | P9 transfer | Planned | Global skill library, held-out games and applicability checks |
@@ -22,5 +22,7 @@ The deterministic visual reference game must be solvable through exploration wit
 ## Subsequent reference environments
 
 A second synthetic puzzle fixture (GatePuzzle) now tests off-center visual cues and four controls. Next: independent turn-based board game, platformer, management simulation, RTS and RPG. Keep game-specific implementations outside the framework. Reserve independent game instances and held-out mechanics for evaluation. Document failures and avoid claiming universal game mastery.
+
+`TargetPuzzle` is a third synthetic fixture requiring click, timed hold and drag proposals. It tests the action-v2 tool contract, not autonomous discovery of real-game controls.
 
 Integration feedback: bounded model retries, safe diagnostics, profile endpoint settings, composite conjunction skills, pinned evaluation seeds and explicit champion rollback are implemented in the integration follow-up. Real gateway validation, semantic state recognition, independent held-out mechanics and fully resumable training remain open. See [integration feedback](integration-feedback.md).

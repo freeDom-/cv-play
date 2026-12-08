@@ -143,7 +143,7 @@ The vision model receives the actual session's action capabilities. Existing `{"
 
 Pointer coordinates are normalized to the captured **client area**, not the whole desktop. Pointer opt-in uses client-area screen capture with per-monitor thread DPI awareness instead of the legacy window capture. Other visible content overlapping that area may appear in captures; keep the game unobscured and do not expose private content. Changed geometry, focus loss, an unexpected hit-test window, physically held input or stop requests cause refusal/interruption as applicable. Holds, chords and drags attempt to release their injected keys/buttons even when interrupted. F12 remains reserved. Timings are nominal, not hard real-time guarantees. OS-level global-input races and abrupt termination risks remain; use supervised, reversible gameplay only.
 
-Each action is bounded; there are no persistent key-down commands, modifier chords, controller inputs or blind action sequences. The next decision requires a fresh observation. Session logs include action capabilities, structured actions and capture geometry. The legacy `key` field is unchanged for taps and uses a canonical `action-v2:` JSON label for extended actions; extended outcomes are recorded as evidence but do not produce legacy declarative skills. Existing Python tool approvals, fixtures, experiments and trained skills remain key-tap-only; this increment does not expand their privileges or change their runtime policy. Actual interactive Windows validation is still required; mock tests are not a substitute.
+Each action is bounded; there are no persistent key-down commands, modifier chords, controller inputs or blind action sequences. The next decision requires a fresh observation. Session logs include action capabilities, structured actions and capture geometry. The legacy `key` field is unchanged for taps and uses a canonical `action-v2:` JSON label for extended actions; extended outcomes are recorded as evidence but do not produce legacy declarative skills. Existing screenshot-to-key tool approvals, fixtures, experiments and trained skills remain key-tap-only. The separate action-v2 tool contract below requires its own validation and approval. Actual interactive Windows validation is still required; mock tests are not a substitute.
 
 ## Logs and analysis
 
@@ -160,5 +160,44 @@ Use the same `--profile` as the original session. Logs may contain sensitive scr
 See [architecture](docs/architecture.md), [security](docs/security.md), [roadmap](docs/roadmap.md), and [development status](docs/status.md). The CLI is the first interface. The full web UI, fully autonomous tool deployment, reward discovery, real-time play, neural training and cross-game transfer remain planned. See the roadmap for precise limitations.
 
 Windows input review: keep each adapter on its creating thread, including cleanup. The adapter verifies the selected window's process/thread identity, preflights chord keys and sampled drag targets, and rechecks pointer position while a button is held. These are conservative safety checks, not guarantees against global input races. Actual Windows desktop behavior still requires supervised testing.
+
+## Screenshot-to-action Python tools (v2, experimental)
+
+The second contract, `screenshot-action-v2`, defines `decide(frame, capabilities)` returning an action dictionary or `None`. It uses the same restricted Linux/WSL Docker isolation, with a separate runtime policy. The tool can propose taps, holds, chords, moves, clicks, scrolls and drags allowed by its exact approved scope; it cannot access OS input itself. Durations, coordinates and action fields are validated by the host. Existing key-v1 identifiers, v3 runtime approvals and fixture manifests remain valid.
+
+For the `targets` reference game, save this as `scope.json`:
+
+```json
+{"keys":["space"],"extended":["hold","click","drag"],"buttons":["left"]}
+```
+
+Stage a local candidate or generate one from a screenshot using an explicitly authorized model request:
+
+```sh
+cv-play --profile .cv-play/targets tool-stage target-policy policy.py --contract screenshot-action-v2
+cv-play --profile .cv-play/targets tool-generate target-policy frame.png --capabilities scope.json --goal "Complete the targets" --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL --authorize
+```
+
+These are alternative ways to stage a candidate. Supply 2–16 independently labeled screenshot fixtures in a manifest, with distinct decoded frames and diverse expected actions. For example (the PNGs must be supplied by the user):
+
+```json
+[
+  {"frame":"red.png","expected":{"kind":"click","point":[0.2,0.2],"button":"left"}},
+  {"frame":"green.png","expected":{"kind":"hold","keys":["space"],"duration_ms":250}},
+  {"frame":"blue.png","expected":{"kind":"drag","point":[0.2,0.5],"end":[0.8,0.5],"button":"left","duration_ms":300}}
+]
+```
+
+For `targets` screenshots, use `cvplay.targets.TargetPuzzle`, call `reset(seed)` with seeds 0, 1 and 2, and save `observe().png` for each corresponding color. These are synthetic test cases, not independent unseen-game validation. Prepare a trusted local image ID as described above.
+
+```sh
+cv-play --profile .cv-play/targets tool-validate TOOL_ID fixtures.json --capabilities scope.json --image "$IMAGE"
+cv-play --profile .cv-play/targets tool-approve TOOL_ID VALIDATION_ID --confirm
+cv-play --profile .cv-play/targets tool-run TOOL_ID red.png --capabilities scope.json --image "$IMAGE"
+cv-play --profile .cv-play/targets tool-play-demo TOOL_ID --game targets --image "$IMAGE"
+cv-play --profile .cv-play/targets tool-benchmark TOOL_ID --game targets --image "$IMAGE"
+```
+
+The exact scope (including list order), image, contract, validation and approval generation must match for invocation. Validation must demonstrate every enabled extended action kind and every authorized mouse-button/kind pair for clicks and drags. This is representative coverage, not exhaustive validation of all keys, coordinates, durations or game states. Previously approved action-v2 tools lacking this coverage must be revalidated and explicitly approved; covered action-v2 and current key-v1 approvals are preserved. Paired action-v2 benchmarks require the approved scope in both arms. A changed scope requires revalidation and explicit approval. The `tools` and `tool-inspect` commands expose contract information. The registry migrates existing rows to key-v1 without invalidating current key-v1 approvals; stop older application processes before migration and back up the profile before downgrading. `tool-refine` remains key-v1 only. Action-v2 tools are limited to standalone proposals and the synthetic `targets` reference game through the CLI; no Windows tool execution or automatic promotion is enabled.
 
 See [integration feedback and model setup](docs/integration-feedback.md) for endpoint diagnostics, retry settings, composite skills, evaluation seeds and champion rollback.

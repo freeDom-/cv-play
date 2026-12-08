@@ -200,9 +200,15 @@ class DockerSandbox:
                 "--entrypoint=python", self.image, "-I", "-S", "-B", "-u", "-c", RUNNER]
 
     def propose(self, source, observation, keys):
+        output = self._execute(payload(source, observation, keys))
+        try:
+            return parse_proposal(output, keys)
+        except (ValueError, RecursionError):
+            raise CandidateError("invalid_proposal") from None
+
+    def _execute(self, data):
         if self._poisoned:
             raise RuntimeError("Sandbox cleanup uncertain; inspect abandoned containers before retrying")
-        data = payload(source, observation, keys)
         name = "cvplay-tool-" + uuid.uuid4().hex
         # Creation can time out after the daemon has created the container.
         # Attempt cleanup even then; a failed create is never followed by start.
@@ -217,7 +223,7 @@ class DockerSandbox:
                 if isinstance(response, dict) and set(response) == {"candidate_error"}:
                     if response["candidate_error"] in ("syntax", "exception"):
                         raise CandidateError(response["candidate_error"])
-                return parse_proposal(output, keys)
+                return output
             except (ValueError, RecursionError):
                 raise CandidateError("invalid_proposal") from None
         finally:
