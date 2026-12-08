@@ -45,6 +45,12 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    replay_import = sub.add_parser("replay-import", help="Import a completed local training recording")
+    replay_import.add_argument("session")
+    sub.add_parser("replay-status", help="Inspect the persistent training replay buffer")
+    replay_sample = sub.add_parser("replay-sample", help="Inspect seeded native-reward replay samples")
+    replay_sample.add_argument("--count", type=int, default=8)
+    replay_sample.add_argument("--seed", type=int, default=0)
     from .external_games import EXTERNAL_GAMES
     for command in ("external-train", "external-evaluate"):
         external = sub.add_parser(command, help="Run an explicitly authorized offline third-party environment")
@@ -460,7 +466,17 @@ def _main(argv=None):
     profile = Profile(args.profile)
     if game:
         profile.check_environment(game)
-    if args.command == "model-register":
+    if args.command.startswith("replay-"):
+        from .replay import ReplayStore
+        store = ReplayStore(profile)
+        if args.command == "replay-import":
+            report = dict(imported=store.ingest(args.session), **store.status())
+        elif args.command == "replay-sample":
+            report = [row.describe() for row in store.sample(args.count, args.seed)]
+        else:
+            report = store.status()
+        print(json.dumps(report, indent=2))
+    elif args.command == "model-register":
         print(json.dumps(register_model(profile, args), indent=2))
     elif args.command == "model-show":
         print(json.dumps(profile.setting("model_config"), indent=2))

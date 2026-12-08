@@ -88,8 +88,15 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                       HierarchyRunner(plan, caps) if isinstance(plan, Hierarchy) else PlanRunner(plan, caps))
         eligible = [s for s in skills if action_authorized(caps, s.action)]
         calls = 0
+        replay_scope = None
+        if mode == "train" and learn and objective is None and not temporal_samples:
+            from .replay import _scope
+            try:
+                replay_scope = _scope(profile, caps)
+            except ValueError:
+                pass  # Unbound, live and external profiles are not replay-v1 inputs.
         rec = Recording(profile.root)
-        rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
+        rec.event("configuration", mode=mode, learn=learn, replay_scope=replay_scope, version=version, skills=[s.to_dict() for s in skills],
                   max_steps=max_steps, max_age=max_age, refresh_unchanged=refresh_unchanged,
                   temporal_samples=temporal_samples, recovery_budget=recovery_budget,
                   objective=objective.describe() if objective else None,
