@@ -95,3 +95,66 @@ def test_catalog_validation(tmp_path):
     path.write_text('{"schema_version":1,"schema_version":1,"skills":[]}')
     with pytest.raises(ValueError):
         load_catalog(path)
+
+
+def test_catalog_rejects_prose_and_arrays(tmp_path):
+    path=tmp_path/"skills.json"
+    skill=Skill(.5,.5,(255,0,0),0,Action("a"))
+    valid=json.dumps({"schema_version":1,"skills":[skill.to_dict()]})
+    for content in ("Here is JSON: "+valid, "["+valid+"]"):
+        path.write_text(content)
+        with pytest.raises(ValueError):
+            load_catalog(path)
+
+
+class Static(Changing):
+    def observe(self):
+        self.captures+=1
+        return replace(Observation.from_image(Image.new("RGB",(32,32),"red")),
+                       captured_at=self.clock())
+
+
+def test_stop_latched_during_decision(tmp_path):
+    clock=Clock()
+    env=Static(clock)
+    checks=iter([False,True,False])
+    result=run_reactive(env,Profile(tmp_path),[Skill(.5,.5,(255,0,0),0,Action("a"))],
+                        cancelled=lambda:next(checks,False),_clock=clock,_sleep=clock.sleep)
+    assert result["stop"]=="cancelled" and env.actions==0
+
+
+def test_geometry_change_blocks_action(tmp_path):
+    clock=Clock()
+    class Geometry(Static):
+        def observe(self):
+            obs=super().observe()
+            return replace(obs,geometry=(self.captures,0,self.captures+32,32))
+    env=Geometry(clock)
+    result=run_reactive(env,Profile(tmp_path),[Skill(.5,.5,(255,0,0),0,Action("a"))],
+                        seconds=.2,_clock=clock,_sleep=clock.sleep)
+    assert result["changed_skips"]>0 and env.actions==0
+
+
+def test_recording_delay_cannot_dispatch_stale_action(tmp_path,monkeypatch):
+    from cvplay.storage import Recording
+    clock=Clock()
+    env=Static(clock)
+    original=Recording.event
+    def delayed(self,kind,**kwargs):
+        original(self,kind,**kwargs)
+        if kind=="action_request":
+            clock.sleep(.2)
+    monkeypatch.setattr(Recording,"event",delayed)
+    result=run_reactive(env,Profile(tmp_path),[Skill(.5,.5,(255,0,0),0,Action("a"))],
+                        _clock=clock,_sleep=clock.sleep)
+    assert result["stop"]=="stale before dispatch" and env.actions==0
+
+
+def test_temporal_compatibility(tmp_path):
+    from cvplay.temporal import analyze_temporal
+    clock=Clock()
+    env=Static(clock)
+    result=run_reactive(env,Profile(tmp_path),[Skill(.5,.5,(255,0,0),0,Action("a"))],
+                        _clock=clock,_sleep=clock.sleep)
+    report=analyze_temporal(tmp_path,result["session"])
+    assert report["complete"] and len(report["transitions"])==1
