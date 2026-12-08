@@ -42,3 +42,20 @@ def test_randomized_dynamic_reference_learning_and_frozen_holdout(tmp_path):
         replay = run_episode(env, profile, None, "goal", skills=skills, version=version)
         assert replay.terminal and replay.reward == 2 and replay.steps == 2
         assert replay.model_calls == replay.http_requests == replay.tool_calls == 0
+
+
+def test_relative_proxy_and_scope_cannot_authorize_replay():
+    env = MovingPuzzle()
+    model = RelativeActionModel()
+    obs = env.observe()
+    first = model.decide_action(obs, env.action_capabilities, [], "")
+    model.observe_action_outcome(obs, first.action, Outcome(10), "visual_proxy")
+    env.reset(27)
+    next_obs = env.observe()
+    second = model.decide_action(next_obs, env.action_capabilities, [], "")
+    assert second.skill != first.skill
+    model.observe_action_outcome(next_obs, second.action, Outcome(1), "native")
+    env.reset(28)
+    restricted = ActionCapabilities((), ("click",), ("right",))
+    decision = model.decide_action(env.observe(), restricted, [], "")
+    assert decision.action is None or decision.action.button == "right"

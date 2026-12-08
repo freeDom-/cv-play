@@ -106,3 +106,5 @@ Review: preserve mixed skill ordering during matching and compaction; confirm a 
 ## Dynamic visual reference — after PR #11
 
 Baseline: PR #11 merged at `1d9bde3`, reviewed CI 184 regular tests and all five Docker cases passed. Add a seeded multi-stage reference with distractors and relocation after attempts; extend the relative explorer with bounded native-outcome memory keyed by a heuristic color multiset. The frozen benchmark tests unseen layouts and two objectives with no model calls. Context aliases remain possible; this does not establish semantic recognition, continuous tracking or real-game generalization. New CI required.
+
+Review: reuse the already-detected regions for relative signature computation, enforce the absolute-state action budget before further proposals, and cover proxy outcomes plus narrowed capability scopes. No changes to the execution broker or promotion gate.

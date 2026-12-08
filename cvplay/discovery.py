@@ -123,10 +123,10 @@ class AdaptiveActionModel:
         self._last_frame = None
         self._last_signature = None
 
-    def _signature(self, obs):
+    def _signature(self, obs, *, points=None):
         digest = obs.digest
         if digest != self._last_frame:
-            regions = visual_points(obs)
+            regions = visual_points(obs) if points is None else points
             pixels = obs.pixels(PROBES + regions)
             self._last_signature = (pixels[:len(PROBES)], tuple(zip(regions, pixels[len(PROBES):])))
             self._last_frame = digest
@@ -217,7 +217,8 @@ class RelativeActionModel(AdaptiveActionModel):
                 action = skill.resolve(obs, visible=visible)
                 if action is not None and action_authorized(capabilities, action):
                     return Decision(action, "Replay successful relative action", skill)
-        signature = self._signature(obs)
+        points = tuple(r.point for r in visible if r.valid)[:MAX_REGIONS]
+        signature = self._signature(obs, points=points)
         if signature not in self.attempts and len(self.attempts) >= MAX_STATES:
             return Decision(None, "Visual state budget exhausted")
         absolute = self.attempts.setdefault(signature, {})
@@ -226,6 +227,8 @@ class RelativeActionModel(AdaptiveActionModel):
                 skill = RelativeSkill.from_action(obs, action, visible=visible)
                 if skill is None:
                     return Decision(action, "Replay successful fixed action", self._skill(signature, action))
+        if len(absolute) >= MAX_PROPOSALS:
+            return Decision(None, "Action budget exhausted")
         fallback = None
         for action in proposals(obs, capabilities, regions=tuple(p for p, _ in signature[1])):
             if action in absolute:
