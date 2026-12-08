@@ -4,6 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import random
+import re
 
 import torch
 from PIL import __version__ as pillow_version
@@ -17,6 +18,7 @@ from .engine import run_episode
 from .neural import validate_seed,resolve_device
 from .neural_training import NeuralCheckpoints,ReadOnlyNeuralProfile,evaluate_neural,state_digest
 from .storage import Profile
+from .replay import _recorded_terminals
 
 GOAL="Complete the visible objective"
 MAX_EPISODES=512
@@ -95,6 +97,22 @@ def evaluate_actor(root,ident,*,split="holdout",device="cpu"):
             manifest!=dict(schema_version=1,checkpoint=ident,training_seeds=list(seeds),episodes=len(audit),max_steps=MAX_STEPS)
             or any(not isinstance(item,dict) or item.get("seed")!=seeds[i%len(seeds)] for i,item in enumerate(audit))):
         raise ValueError("Actor training manifest differs")
+    sessions=set()
+    for item in audit:
+        session,frame=item.get("session"),item.get("initial_frame")
+        if (not isinstance(session,str) or not re.fullmatch(r"[a-f0-9]{32}",session) or session in sessions or
+                not isinstance(frame,str) or not re.fullmatch(r"[a-f0-9]{64}",frame) or
+                type(item.get("steps")) is not int or not 1<=item["steps"]<=MAX_STEPS or
+                type(item.get("reward")) not in (int,float) or not -MAX_STEPS<=item["reward"]<=2):
+            raise ValueError("Invalid actor session audit")
+        sessions.add(session)
+        with closing(profile.connect()) as db:
+            rows=db.execute("SELECT step,before_hash,reward,reward_source FROM evidence WHERE session=? ORDER BY step LIMIT ?",(session,MAX_STEPS+1)).fetchall()
+        terminal=_recorded_terminals(profile,session)
+        if (len(rows)!=item["steps"] or len(terminal)!=len(rows) or not terminal[-1] or rows[0][1]!=frame or
+                any(step!=i or source!="native" or reward is None for i,(step,_,reward,source) in enumerate(rows)) or
+                sum(row[2] for row in rows)!=item["reward"]):
+            raise ValueError("Actor audit differs from recorded native experience")
     report=evaluate_neural(profile,GAME,ident,split=split,max_steps=MAX_STEPS,device=device)
     frames={item["initial_frame"] for item in audit}
     evaluated={row["initial_frame"] for row in report["results"]["candidate"]}
