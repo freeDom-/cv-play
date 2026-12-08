@@ -6,9 +6,9 @@ import math
 
 from .benchmark_games import SPLIT_SEEDS
 from .perception import LABEL,MAX_OBJECTS
-from .reasoning_data import collect_split,dataset_digest,encode_features,MAX_TRANSITIONS
+from .reasoning_data import Sample,collect_split,dataset_digest,encode_features,MAX_TRANSITIONS
 from .reasoning_artifacts import ReasoningArtifacts,DIGEST
-from .reasoning_game import GAME,CAPS
+from .reasoning_game import GAME,CAPS,MAX_STEPS
 from .objective_discovery import frame_hashes
 from .replay import _action
 from .storage import canonical
@@ -114,8 +114,18 @@ class WorldModel:
         if not isinstance(samples,(tuple,list)) or not 1<=len(samples)<=MAX_TRANSITIONS:
             raise ValueError("Invalid world training batch")
         counts=defaultdict(Counter)
+        identities=set()
         for sample in samples:
-            counts[sample.before,sample.action][Consequence(sample.after,sample.reward,sample.terminal)]+=1
+            if (not isinstance(sample,Sample) or type(sample.seed) is not int or sample.seed not in SPLIT_SEEDS["train"] or
+                    type(sample.step) is not int or not 0<=sample.step<MAX_STEPS or type(sample.sequence) is not tuple or
+                    len(sample.sequence)!=sample.step+1 or sample.sequence[-1]!=sample.action or
+                    any(key not in CAPS.keys for key in sample.sequence) or (sample.seed,sample.sequence) in identities or
+                    any(not isinstance(h,str) or not DIGEST.fullmatch(h) for h in (sample.before_hash,sample.after_hash))):
+                raise ValueError("Invalid or repeated world training sample")
+            identities.add((sample.seed,sample.sequence))
+            before=decode_features(encode_features(sample.before))
+            after=_parse_consequence(dict(state=encode_features(sample.after),reward=sample.reward,terminal=sample.terminal))
+            counts[before,sample.action][after]+=1
         rows=[]
         for (state,action),counter in counts.items():
             ordered=sorted(counter.items(),key=lambda row:(-row[1],canonical(row[0].describe())))
@@ -140,6 +150,14 @@ class WorldModel:
         return Estimate(chosen,support,confidence,outcomes)
 
 
+def _summarize(n,p,correct,state_correct,reward_correct,terminal_correct,confidence_sum,reward_error):
+    return dict(samples=n,predicted=p,abstained=n-p,correct=correct,state_correct=state_correct,
+                reward_correct=reward_correct,terminal_correct=terminal_correct,coverage=p/n,
+                joint_accuracy=correct/p if p else None,state_accuracy=state_correct/p if p else None,
+                reward_accuracy=reward_correct/p if p else None,terminal_accuracy=terminal_correct/p if p else None,
+                mean_confidence=confidence_sum/p if p else None,reward_mae=reward_error/p if p else None)
+
+
 def score_model(model,samples):
     if not samples or len(samples)>MAX_TRANSITIONS:
         raise ValueError("Invalid world evaluation batch")
@@ -160,14 +178,29 @@ def score_model(model,samples):
         terminal_correct+=actual.terminal==expected.terminal
         reward_error+=abs(actual.reward-expected.reward)
     n=len(samples)
-    return dict(samples=n,predicted=predictions,abstained=n-predictions,correct=correct,state_correct=state_correct,
-                reward_correct=reward_correct,terminal_correct=terminal_correct,coverage=predictions/n,
-                joint_accuracy=correct/predictions if predictions else None,
-                state_accuracy=state_correct/predictions if predictions else None,
-                reward_accuracy=reward_correct/predictions if predictions else None,
-                terminal_accuracy=terminal_correct/predictions if predictions else None,
-                mean_confidence=confidence_sum/predictions if predictions else None,
-                reward_mae=reward_error/predictions if predictions else None)
+    return _summarize(n,predictions,correct,state_correct,reward_correct,terminal_correct,confidence_sum,reward_error)
+
+
+def score_training_counts(model):
+    """Derive training scores from the canonical frozen empirical table."""
+    n=p=correct=state_correct=reward_correct=terminal_correct=0
+    confidence_sum=reward_error=0.
+    for (state,key),outcomes in model._table.items():
+        estimate=model.predict(state,key)
+        n+=estimate.support
+        if estimate.consequence is None:
+            continue
+        actual=estimate.consequence
+        for expected,count in outcomes:
+            p+=count
+            correct+=count*(actual==expected)
+            state_correct+=count*(actual.state==expected.state)
+            reward_correct+=count*(actual.reward==expected.reward)
+            terminal_correct+=count*(actual.terminal==expected.terminal)
+            confidence_sum+=count*estimate.confidence
+            reward_error+=count*abs(actual.reward-expected.reward)
+    return _summarize(n,p,correct,state_correct,reward_correct,terminal_correct,confidence_sum,reward_error)
+
 
 
 def qualifies(metrics):
@@ -183,7 +216,7 @@ def train_world(root):
     if set(train_frames)&set(dev_frames):
         raise ValueError("World model training and development frames overlap")
     model=WorldModel.fit(train)
-    training=score_model(model,train)
+    training=score_training_counts(model)
     validation=score_model(model,development)
     payload=dict(scope=scope(),rows=model.describe(),train_sha256=dataset_digest(train),development_sha256=dataset_digest(development),
                  train_frames=train_frames,development_frames=dev_frames,
@@ -231,6 +264,8 @@ def load_world(root,ident):
         if (not isinstance(frames,list) or not 1<=len(frames)<=2*payload[metric]["samples"] or
                 any(not isinstance(h,str) or not DIGEST.fullmatch(h) for h in frames) or frames!=sorted(set(frames))):
             raise ValueError("Invalid world frame manifest")
+    if payload["training"]!=score_training_counts(model):
+        raise ValueError("World training metrics differ from frozen counts")
     if (set(payload["train_frames"])&set(payload["development_frames"]) or
             sum(o["count"] for row in payload["rows"] for o in row["outcomes"])!=payload["training"]["samples"] or
             payload["accepted"]!=(qualifies(payload["training"]) and qualifies(payload["development"]))):
@@ -239,7 +274,7 @@ def load_world(root,ident):
     if not isinstance(starts,list) or not 1<=len(starts)<=MAX_ENTRIES:
         raise ValueError("Invalid world start states")
     states=[decode_features(s) for s in starts]
-    if len(set(states))!=len(states) or any(not any((s,key) in model._table for key in CAPS.keys) for s in states):
+    if states!=sorted(set(states),key=lambda state:canonical(encode_features(state))) or any(not any((s,key) in model._table for key in CAPS.keys) for s in states):
         raise ValueError("Unknown or duplicate world start state")
     return model,payload
 
@@ -250,5 +285,7 @@ def evaluate_world(root,ident):
     overlap=len(set(frame_hashes(holdout))&(set(payload["train_frames"])|set(payload["development_frames"])))
     score=score_model(model,holdout)
     return dict(artifact=ident,scope=scope(),split="holdout",holdout_sha256=dataset_digest(holdout),metrics=score,
-                holdout_frame_overlap=overlap,validated=payload["accepted"] and qualifies(score) and overlap==0,
+                holdout_frame_overlap=overlap,
+                confidence_accuracy_gap=(abs(score["mean_confidence"]-score["joint_accuracy"]) if score["predicted"] else None),
+                validated=payload["accepted"] and qualifies(score) and overlap==0,
                 public_holdout=True,native_authority=False,promotion=False)
