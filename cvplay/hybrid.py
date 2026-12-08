@@ -199,7 +199,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                                 after=recording.frame(after),reward=outcome.reward,
                                                 reward_source="native",terminal=terminal,
                                                 geometry=after.geometry)
-                                if objective is not None:
+                                if objective is not None and outcome.reward is None and not outcome.terminal:
                                     proxy = objective.assess(check.observation,after,outcome)
                                     recording.event("objective_diagnostic",step=generation-1,
                                                     reward=proxy.reward,terminal=proxy.terminal,
@@ -208,6 +208,11 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             if terminal:
                                 stop = "terminal"
                                 break
+                        elif recording is not None:
+                            # Do not let an unpaired request masquerade as a
+                            # complete action trajectory in later analysis.
+                            recording.event("action_skipped",step=generation,reason="cancelled or stale before dispatch")
+                            raise InterruptedError("Recorded proposal cancelled or stale before dispatch")
             if generation >= max_actions:
                 stop = "action budget"
                 break

@@ -91,3 +91,37 @@ def test_reject_unauthorized_window_and_unsupported(tmp_path,monkeypatch):
     monkeypatch.setattr(native_hybrid,"supported",lambda:False)
     with pytest.raises(RuntimeError,match="Native Windows"):
         native_hybrid.run_native_hybrid(profile,1,caps,[skill],goal="test",authorize=True)
+
+
+def test_recording_delay_cannot_dispatch(tmp_path,mocked_native,monkeypatch):
+    import time
+    from cvplay.storage import Recording
+    original=Recording.event
+    def delayed(self,kind,**kwargs):
+        original(self,kind,**kwargs)
+        if kind=="action_request":
+            time.sleep(.15)
+    monkeypatch.setattr(Recording,"event",delayed)
+    profile=Profile(tmp_path)
+    skill=Skill(.5,.5,(255,0,0),0,Action("a"))
+    with pytest.raises(InterruptedError,match="stale before dispatch"):
+        native_hybrid.run_native_hybrid(profile,1,ActionCapabilities(("a",)),[skill],
+            goal="test",authorize=True,max_age_ms=100,max_actions=1,seconds=2)
+    assert not Game.instances[-1].actions and Game.instances[-1].closed
+    session=next((tmp_path/"sessions").iterdir())
+    events=[json.loads(line) for line in (session/"events.jsonl").read_text().splitlines()]
+    assert events[-1]["event"]=="session_error"
+    assert not any(e["event"]=="action_result" for e in events)
+
+
+def test_visual_objective_remains_diagnostic(tmp_path,mocked_native):
+    from cvplay.objectives import VisualObjective
+    profile=Profile(tmp_path)
+    skill=Skill(.5,.5,(255,0,0),0,Action("a"))
+    result=native_hybrid.run_native_hybrid(profile,1,ActionCapabilities(("a",)),[skill],
+        goal="test",authorize=True,max_actions=1,max_age_ms=1000,
+        objective=VisualObjective((skill,),skill))
+    events=[json.loads(line) for line in (tmp_path/"sessions"/result["session"]/"events.jsonl").read_text().splitlines()]
+    proxy=next(e for e in events if e["event"]=="objective_diagnostic")
+    assert proxy["terminal"] and not proxy["native_evidence"]
+    assert result["reward"] is None and not result["terminal"]
