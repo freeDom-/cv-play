@@ -47,7 +47,7 @@ def test_ambiguous_merge_and_short_occlusion():
 
 def test_invalid_scope_time_and_low_confidence():
     tracker=ObjectTracker()
-    low=tracker.update(scene([(.1,.2)],confidence=.2),0)
+    low=tracker.update(scene([(.1,.2)],confidence=.2),1)
     assert low["uncertain_objects"]==[0] and not low["tracks"]
     with pytest.raises(ValueError):
         tracker.update(scene([],1),0)
@@ -131,3 +131,13 @@ def test_tracking_rejects_bad_totals_and_passive_budget(tmp_path):
     rec.event("session_end",terminal=False,steps=1)
     with pytest.raises(ValueError,match="passive"):
         analyze_tracking(tmp_path,rec.id)
+
+
+def test_coarse_clock_preserves_order_without_inventing_velocity():
+    tracker=ObjectTracker()
+    tracker.update(scene([(.1,.2)]),0)
+    row=tracker.update(scene([(.18,.2)],1),0)
+    assert bindings(row)=={0:1}
+    assert row["tracks"][0]["velocity"] is None
+    later=tracker.update(scene([(.26,.2)],2),1)
+    assert later["tracks"][0]["velocity"]==pytest.approx([.08,0])
