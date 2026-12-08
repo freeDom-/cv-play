@@ -209,16 +209,16 @@ def _main(argv=None):
     temporal.add_argument("session")
     health = sub.add_parser("profile-health", help="Check an idle profile without creating it")
     health.add_argument("--quota-mib", type=int, default=1024)
-    validate = sub.add_parser("integration-validate", help="Run bounded local, synthetic vision and supervised Windows diagnostics")
-    validate.add_argument("--samples", type=int, default=3)
-    validate.add_argument("--model-probe", action="store_true")
-    validate.add_argument("--authorize-model", action="store_true")
-    validate.add_argument("--endpoint")
-    validate.add_argument("--model")
-    validate.add_argument("--hwnd", type=int)
-    validate.add_argument("--authorize-window", action="store_true")
-    validate.add_argument("--test-key")
-    validate.add_argument("--stop-file", type=Path)
+    integration_parser = sub.add_parser("integration-validate", help="Run bounded local, synthetic vision and supervised Windows diagnostics")
+    integration_parser.add_argument("--samples", type=int, default=3)
+    integration_parser.add_argument("--model-probe", action="store_true")
+    integration_parser.add_argument("--authorize-model", action="store_true")
+    integration_parser.add_argument("--endpoint")
+    integration_parser.add_argument("--model")
+    integration_parser.add_argument("--hwnd", type=int)
+    integration_parser.add_argument("--authorize-window", action="store_true")
+    integration_parser.add_argument("--test-key")
+    integration_parser.add_argument("--stop-file", type=Path)
     native = sub.add_parser("windows-check", help="Supervised local capture and optional test tap")
     native.add_argument("--hwnd", type=int, required=True)
     native.add_argument("--test-key")
@@ -348,7 +348,7 @@ def _main(argv=None):
     sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
     workflow = sub.add_parser("tool-workflow", help="Inspect a tool workflow audit record")
     workflow.add_argument("id")
-    for model_parser in (demo, live, generate, refine, register, check, planner, perceive, mechanics, validate):
+    for model_parser in (demo, live, generate, refine, register, check, planner, perceive, mechanics, integration_parser):
         model_parser.add_argument("--timeout", type=float, default=None)
         model_parser.add_argument("--deadline", type=float, default=None)
         model_parser.add_argument("--retries", type=int, default=None)
@@ -457,7 +457,7 @@ def _main(argv=None):
         return
     if args.command == "integration-validate":
         import sys
-        from .validation import validate_integrations
+        from .validation import validate_integrations, ReadOnlyModelProfile
         if args.model_probe != args.authorize_model:
             parser.error("--model-probe and --authorize-model must be paired")
         model_options = (args.endpoint, args.model, args.timeout, args.deadline, args.retries, args.structured_json)
@@ -466,12 +466,10 @@ def _main(argv=None):
         if bool(args.endpoint) != bool(args.model):
             parser.error("--endpoint and --model must be supplied together")
         def model_factory():
-            if not args.endpoint and not (args.profile / "knowledge.sqlite3").is_file():
-                raise ValueError("Register a model or supply --endpoint and --model")
             args.timeout = 30 if args.timeout is None else args.timeout
             args.deadline = 45 if args.deadline is None else args.deadline
             args.retries = 1 if args.retries is None else args.retries
-            profile = None if args.endpoint else Profile(args.profile)
+            profile = None if args.endpoint else ReadOnlyModelProfile(args.profile)
             return configured_model(profile, args, max_calls=18)
         def focus_window():
             print("Focus the authorized offline test window now. F12 stops input.", file=sys.stderr, flush=True)
