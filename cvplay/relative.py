@@ -3,7 +3,7 @@
 The locator is deliberately simple: connected quantized-color regions in a
 small thumbnail. A missing or ambiguous anchor never resolves to an action.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 
 from PIL import Image
@@ -16,6 +16,7 @@ class Region:
     color: tuple[int, int, int]
     cells: int
     point: tuple[float, float]
+    valid: bool = True
 
 
 def regions(obs):
@@ -48,7 +49,12 @@ def regions(obs):
             cy = sum(y for _, y in region) / len(region)
             x, y = min(region, key=lambda p: ((p[0]-cx)**2+(p[1]-cy)**2, p))
             result.append(Region(color, len(region), ((x+.5)/w, (y+.5)/h)))
-    return tuple(sorted(result, key=lambda r: (-r.cells, r.point)))
+    # A thumbnail representative may round onto an adjacent original pixel.
+    # Retain such regions for ambiguity detection, but do not dispatch to them.
+    samples = obs.pixels(tuple(r.point for r in result)) if result else ()
+    checked = [replace(r, valid=tuple(v//32 for v in sample) == r.color)
+               for r, sample in zip(result, samples)]
+    return tuple(sorted(checked, key=lambda r: (-r.cells, r.point)))
 
 
 @dataclass(frozen=True)
@@ -75,8 +81,8 @@ class Anchor:
         return cls(tuple(raw["color"]), raw["min_cells"], raw["max_cells"])
 
     def locate(self, visible):
-        matches = [r.point for r in visible if r.color == self.color and self.min_cells <= r.cells <= self.max_cells]
-        return matches[0] if len(matches) == 1 else None
+        matches = [r for r in visible if r.color == self.color and self.min_cells <= r.cells <= self.max_cells]
+        return matches[0].point if len(matches) == 1 and matches[0].valid else None
 
 
 @dataclass(frozen=True)
