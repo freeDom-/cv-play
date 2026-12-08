@@ -1,4 +1,3 @@
-from pathlib import Path
 import pytest
 torch=pytest.importorskip("torch")
 
@@ -37,3 +36,14 @@ def test_two_rounds_real_workers_and_learner(tmp_path):
 def test_limits(args):
     with pytest.raises(ValueError):
         _limits(*args)
+
+
+def test_replay_byte_budget_prevents_update(tmp_path,monkeypatch):
+    from cvplay import iterative_learning as module
+    from cvplay.replay import Transition
+    monkeypatch.setattr(module,"MAX_REPLAY_BYTES",1)
+    monkeypatch.setattr(module,"_collect_round",lambda *a,**k:[
+        Transition("a"*32,0,b"xx",b"yy","a",1,"native",True)])
+    with pytest.raises(ValueError,match="capacity"):
+        train_iterative(tmp_path/"limited",rounds=1,episodes=4,updates=1,workers=1)
+    assert not (tmp_path/"limited"/"manifest.json").exists()

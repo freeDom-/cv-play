@@ -23,6 +23,7 @@ MAX_ROUNDS=4
 MAX_ROUND_EPISODES=16
 MAX_ROUND_UPDATES=64
 MAX_REPLAY=256
+MAX_REPLAY_BYTES=64*1024*1024
 
 
 def _limits(rounds,episodes,updates,workers,seed):
@@ -37,7 +38,7 @@ def _limits(rounds,episodes,updates,workers,seed):
 def _rows(root,*,episodes,seed,policy=None,ident=None):
     """Re-open, validate manifest, independently replay native trajectories."""
     manifest=json.loads(_read(root/"manifest.json",MAX_LOG_BYTES))
-    if (manifest.get("schema_version")!=1 or manifest.get("game")!=GAME or
+    if (not isinstance(manifest,dict) or manifest.get("schema_version")!=1 or manifest.get("game")!=GAME or
             manifest.get("split")!="train" or manifest.get("promotion") is not False or
             manifest.get("shared_profile") is not False or
             not isinstance(manifest.get("episodes"),list) or len(manifest["episodes"])!=episodes):
@@ -67,6 +68,8 @@ def _rows(root,*,episodes,seed,policy=None,ident=None):
             raise ValueError("Iterative rollout evidence differs")
         sessions.add(row["session"])
         transitions.extend(items)
+        if sum(len(t.before)+len(t.after) for t in transitions)>MAX_REPLAY_BYTES:
+            raise ValueError("Worker replay byte budget exceeded")
     return transitions
 
 
@@ -113,7 +116,8 @@ def train_iterative(root,*,rounds=2,episodes=8,updates=16,workers=2,seed=0):
         current.mkdir()
         collected=_collect_round(current,source,previous,episodes,workers,(seed+index)%10**9)
         rows.extend(collected)
-        if len(rows)>MAX_REPLAY or len({(t.session,t.step) for t in rows})!=len(rows):
+        if (len(rows)>MAX_REPLAY or sum(len(t.before)+len(t.after) for t in rows)>MAX_REPLAY_BYTES or
+                len({(t.session,t.step) for t in rows})!=len(rows)):
             raise ValueError("Iterative replay capacity or identity differs")
         dataset=_digest(rows)
         resume=ResumeStore(current)
