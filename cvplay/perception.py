@@ -16,7 +16,7 @@ LABEL = re.compile(r"[a-z][a-z0-9 _-]{0,47}\Z")
 
 
 def _number(value, low=0, high=1):
-    if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+    if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value):
         raise ValueError("Invalid visual attribute")
     return float(value)
 
@@ -28,6 +28,17 @@ class VisualObject:
     area: float
     confidence: float
     color: tuple[int, int, int] | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.label, str) or not LABEL.fullmatch(self.label):
+            raise ValueError("Invalid visual label")
+        if type(self.point) is not tuple or len(self.point) != 2:
+            raise ValueError("Invalid visual point")
+        for value in (*self.point, self.area, self.confidence):
+            _number(value)
+        if self.color is not None and (type(self.color) is not tuple or len(self.color) != 3 or
+                                       any(type(v) is not int or not 0 <= v <= 255 for v in self.color)):
+            raise ValueError("Invalid visual color")
 
     @classmethod
     def parse(cls, raw):
@@ -57,6 +68,15 @@ class Scene:
     backend: str
     objects: tuple[VisualObject, ...]
 
+    def __post_init__(self):
+        if not isinstance(self.frame, str) or not re.fullmatch(r"[a-f0-9]{64}", self.frame):
+            raise ValueError("Invalid frame identifier")
+        if self.backend not in ("local-regions", "multimodal"):
+            raise ValueError("Invalid perception backend")
+        if type(self.objects) is not tuple or len(self.objects) > MAX_OBJECTS or any(
+                not isinstance(obj, VisualObject) for obj in self.objects):
+            raise ValueError("Invalid visual objects")
+
     @classmethod
     def parse(cls, raw, frame, backend):
         if not isinstance(raw, dict) or set(raw) != {"objects"}:
@@ -73,6 +93,7 @@ class Scene:
     def describe(self):
         return dict(frame=self.frame, backend=self.backend,
                     objects=[o.describe() for o in self.objects],
+                    confidence_kind="region_pixel_agreement" if self.backend == "local-regions" else "unverified_model_estimate",
                     relationships=relationships(self))
 
 
