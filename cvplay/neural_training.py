@@ -19,6 +19,7 @@ from .demo import DemoGame
 from .engine import run_episode
 from .neural import ENCODER, NeuralPolicy, validate_seed, resolve_device
 from .puzzle import GatePuzzle
+from .neural_benchmark import NeuralChain
 from .replay import ReplayStore
 from .storage import Profile, canonical
 
@@ -27,6 +28,7 @@ GAMES = {
     "gates": (GatePuzzle,"Open four gates"),
     "platformer": (TimingPlatformer,"Reach the flag"),
     "workshop": (ResourceWorkshop,"Complete the visible objective"),
+    "neural-chain": (NeuralChain,"Complete the visible objective"),
 }
 MAX_PAYLOAD = 2 * 1024 * 1024
 MAX_CHECKPOINTS = 16
