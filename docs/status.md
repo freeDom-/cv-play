@@ -274,3 +274,7 @@ Example: `cv-play --profile .cv-play/run learning-create --algorithm relative --
 ## PR #58 — Numeric DQN optimizer recovery foundation
 
 Content-addressed canonical JSON bytes capture online/target weights, Adam moments and step, learning rate, action scope, seed, update count and local sampling RNG. Restore verifies checksum, pinned CPU runtime, bounds, parameter names/shapes and exact roundtrip; no pickle. Tests compare uninterrupted and resumed optimizer updates across target synchronization. CPU update-boundary equivalence only: caller must supply identical subsequent verified replay batches; a bounded atomic SQLite slot pins a dataset digest and completed update cursor with compare-and-swap. Whole-episode recovery, actor optimizer and CUDA equivalence remain future work.
+
+## PR #59 — Iterative isolated rollouts and shared learner
+
+CPU DQN rounds collect verified native random trajectories and, after the first round, trajectories from the prior frozen checkpoint through shared batched inference. The parent replays and validates each manifest, retains bounded accumulated replay, updates one learner and saves a dataset-scoped durable optimizer boundary per round. Development-only selection uses paired native metrics; no holdout is used or promotion performed. `cv-play --profile .cv-play/iterative iterative-train --rounds 2 --episodes 8 --updates 16 --workers 2`. This is a bounded neural-chain reference implementation, not continuous live training, cross-game replay or automatic recovery of incomplete round collections.
