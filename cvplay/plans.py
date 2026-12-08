@@ -122,7 +122,8 @@ def benchmark_plan(profile, environment, factory, goal, plan, *, max_steps=30):
     from .engine import EVALUATION_SEEDS, run_episode
     if type(max_steps) is not int or not 1 <= max_steps <= 1000:
         raise ValueError("Invalid plan benchmark step limit")
-    plan = Plan.parse(plan.to_dict())
+    from .hierarchy import Hierarchy
+    plan = Hierarchy.parse(plan.to_dict()) if isinstance(plan, Hierarchy) else Plan.parse(plan.to_dict())
     caps = capabilities_for(factory)
     plan.validate_scope(caps)
     profile.check_environment(environment)

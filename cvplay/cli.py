@@ -98,11 +98,26 @@ def _main(argv=None):
         plan_parser.add_argument("--steps", type=int, default=30)
         if command == "plan-play-demo":
             plan_parser.add_argument("--seed", type=int, default=0)
+    for command in ("hierarchy-play-demo", "hierarchy-benchmark"):
+        hp = sub.add_parser(command, help="Execute or benchmark a bounded hierarchy")
+        hp.add_argument("spec", type=Path)
+        hp.add_argument("--game", choices=game_choices, required=True)
+        hp.add_argument("--steps", type=int, default=32)
+        if command == "hierarchy-play-demo":
+            hp.add_argument("--seed", type=int, default=0)
+    planner = sub.add_parser("hierarchy-generate", help="Propose an unverified hierarchy from champion skills")
+    planner.add_argument("--game", choices=game_choices, required=True)
+    planner.add_argument("--seed", type=int, default=0)
+    planner.add_argument("--goal")
+    planner.add_argument("--endpoint")
+    planner.add_argument("--model")
+    planner.add_argument("--authorize", action="store_true", required=True)
     select = sub.add_parser("policy-select", help="Benchmark and select frozen approved policies")
     select.add_argument("--game", choices=game_choices, required=True)
     select.add_argument("--image")
     select.add_argument("--tool", action="append", default=[])
     select.add_argument("--plan", type=Path, action="append", default=[])
+    select.add_argument("--hierarchy", type=Path, action="append", default=[])
     select.add_argument("--steps", type=int, default=30)
     policy_play = sub.add_parser("policy-play-demo", help="Play the selected frozen policy")
     policy_play.add_argument("--game", choices=game_choices, required=True)
@@ -221,7 +236,7 @@ def _main(argv=None):
     sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
     workflow = sub.add_parser("tool-workflow", help="Inspect a tool workflow audit record")
     workflow.add_argument("id")
-    for model_parser in (demo, live, generate, refine, register, check):
+    for model_parser in (demo, live, generate, refine, register, check, planner):
         model_parser.add_argument("--timeout", type=float, default=None)
         model_parser.add_argument("--deadline", type=float, default=None)
         model_parser.add_argument("--retries", type=int, default=None)
@@ -379,6 +394,7 @@ def _main(argv=None):
     elif args.command.startswith("policy-"):
         from .policies import PolicyStore
         from .plans import Plan
+        from .hierarchy import Hierarchy
         from .actions import capabilities_for
         from .sandbox import DockerSandbox
         from .action_tools import ActionSandbox
@@ -393,14 +409,52 @@ def _main(argv=None):
                        if args.image else None)
             if args.command == "policy-select":
                 from .policies import MAX_CANDIDATES
-                if len(args.tool) + len(args.plan) >= MAX_CANDIDATES:
+                if len(args.tool) + len(args.plan) + len(args.hierarchy) >= MAX_CANDIDATES:
                     raise ValueError("Too many policy candidates")
                 print(json.dumps(store.select(game, games[game][0], games[game][1], runtime=runtime,
-                                              tool_ids=args.tool, plans=[Plan.load(p) for p in args.plan],
+                                              tool_ids=args.tool, plans=[Plan.load(p) for p in args.plan] +
+                                              [Hierarchy.load(p) for p in args.hierarchy],
                                               max_steps=args.steps), indent=2))
             else:
                 print(json.dumps(asdict(store.play(game, games[game][0], games[game][1], runtime=runtime,
                                                     seed=args.seed, max_steps=args.steps))))
+    elif args.command.startswith("hierarchy-"):
+        from .hierarchy import Hierarchy, freeze_catalog
+        from .plans import benchmark_plan
+        from .actions import capabilities_for
+        factory, goal = games[game]
+        caps = capabilities_for(factory)
+        if args.command == "hierarchy-generate":
+            _, skills = profile.champion()
+            catalog = freeze_catalog(skills, caps)
+            model = configured_model(profile, args, max_calls=6)
+            env = factory()
+            try:
+                env.reset(args.seed)
+                obs = env.observe()
+            finally:
+                env.close()
+            plan = model.plan_hierarchy(obs, caps, catalog, args.goal or goal)
+            print(json.dumps(plan.to_dict(), indent=2))
+        else:
+            if not 1 <= args.steps <= 1000:
+                parser.error("Invalid hierarchy step limit")
+            plan = Hierarchy.load(args.spec)
+            plan.validate_scope(caps)
+            if args.command == "hierarchy-benchmark":
+                print(json.dumps(benchmark_plan(profile, game, factory, goal, plan,
+                                                max_steps=args.steps), indent=2))
+            else:
+                profile.bind_environment(game)
+                env = factory()
+                try:
+                    env.reset(args.seed)
+                except BaseException:
+                    env.close()
+                    raise
+                print(json.dumps(asdict(run_episode(env, profile, None, goal, plan=plan,
+                                                    max_steps=args.steps, mode="hierarchy-play",
+                                                    expected_capabilities=caps))))
     elif args.command.startswith("plan-"):
         from .plans import Plan, benchmark_plan
         from .actions import capabilities_for

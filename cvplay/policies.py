@@ -9,6 +9,7 @@ from .action_tools import ACTION_CONTRACT, KEY_CONTRACT, ApprovedActionTool
 from .core import Skill
 from .engine import EVALUATION_SEEDS, run_episode
 from .plans import Plan
+from .hierarchy import Hierarchy
 from .storage import canonical
 from .tools import ApprovedTool, ToolRegistry
 
@@ -42,8 +43,8 @@ def materialize(raw, registry, runtime, caps):
         for skill in skills:
             caps.authorize(skill.action)
         return dict(skills=skills, version=raw["version"])
-    if kind == "plan" and set(raw) == {"kind", "plan"}:
-        plan = Plan.parse(raw["plan"])
+    if kind in ("plan", "hierarchy") and set(raw) == {"kind", "plan"}:
+        plan = (Hierarchy if kind == "hierarchy" else Plan).parse(raw["plan"])
         plan.validate_scope(caps)
         return dict(plan=plan)
     if kind == "tool" and set(raw) == {"kind", "tool"}:
@@ -125,7 +126,9 @@ class PolicyStore:
         decl = declarative(self.profile)
         baseline = current["policy"] if current else decl
         candidates = [decl] if decl != baseline else []
-        candidates.extend(dict(kind="plan", plan=Plan.parse(p.to_dict()).to_dict()) for p in plans)
+        candidates.extend(dict(kind="hierarchy" if isinstance(p, Hierarchy) else "plan",
+                               plan=(Hierarchy if isinstance(p, Hierarchy) else Plan).parse(p.to_dict()).to_dict())
+                          for p in plans)
         if runtime is not None and not tool_ids:
             contract = ACTION_CONTRACT if caps.extended else KEY_CONTRACT
             with closing(registry.connect()) as db:
@@ -185,7 +188,7 @@ class PolicyStore:
             if any(old.initial_frame != new.initial_frame for old, new in zip(base, results)):
                 raise ValueError("Policy evaluation initial frames differ")
             score = sum(r.reward or 0 for r in results)/len(results)
-            complete = all(r.terminal and (candidate["kind"] != "plan" or r.plan_completed) for r in results)
+            complete = all(r.terminal and (candidate["kind"] not in ("plan", "hierarchy") or r.plan_completed) for r in results)
             no_regression = all((new.reward or 0) >= (old.reward or 0) for old, new in zip(base, results))
             gate = score > base_score and complete and no_regression
             steps = sum(r.steps for r in results)
