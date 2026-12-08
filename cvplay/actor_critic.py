@@ -17,6 +17,7 @@ DURATIONS=(250,500,750)
 GAMMA=.95
 MAX_TRAJECTORIES=8
 MAX_STEPS=64
+MAX_ROLLOUT_BYTES=32*1024*1024
 
 
 def action_catalog(caps):
@@ -72,6 +73,7 @@ class ActorCriticPolicy:
             torch.random.default_generator.manual_seed(self.seed)
             self.network=ActorCriticNetwork(len(self.actions))
         self.network.to(self.device).eval()
+        self.generation=0
 
     def catalog(self):
         return [action_dict(a) for a in self.actions]
@@ -101,6 +103,7 @@ class ActorCriticPolicy:
 
     def restore_state(self,state):
         restore_parameters(self.network,state,self.device)
+        self.generation+=1
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,8 @@ class ActorTrial:
     action: int
     reward: float
     terminal: bool
+    source: str
+    generation: int
 
 
 class SamplingActor:
@@ -118,9 +123,12 @@ class SamplingActor:
         self.rng=rng
         self.trials=[]
         self.pending=None
+        self.generation=policy.generation
+        self.bytes=0
 
     def decide_action(self,obs,capabilities,history,goal):
-        if capabilities!=self.policy.capabilities or self.pending is not None or len(self.trials)>=MAX_STEPS:
+        if (capabilities!=self.policy.capabilities or self.pending is not None or len(self.trials)>=MAX_STEPS or
+                self.generation!=self.policy.generation or self.trials and self.trials[-1].terminal):
             raise ValueError("Invalid actor sampling scope or state")
         probs=self.policy._scores(obs).softmax(0).tolist()
         index=self.rng.choices(range(len(probs)),weights=probs,k=1)[0]
@@ -131,11 +139,14 @@ class SamplingActor:
         return self.decide_action(obs,ActionCapabilities(tuple(allowed_keys)),history,goal)
 
     def observe_outcome(self,obs,action,outcome,reward_source):
-        if (self.pending is None or self.pending[0]!=obs.digest or
+        if (self.generation!=self.policy.generation or self.pending is None or self.pending[0]!=obs.digest or
                 self.policy.actions[self.pending[1]]!=action or reward_source!="native" or
                 type(outcome.reward) not in (int,float) or not -1e6<=outcome.reward<=1e6 or type(outcome.terminal) is not bool):
             raise ValueError("Invalid actor native feedback")
-        self.trials.append(ActorTrial(obs.png,self.pending[1],outcome.reward,outcome.terminal))
+        if self.bytes+len(obs.png)>MAX_ROLLOUT_BYTES:
+            raise ValueError("Actor trajectory byte budget exceeded")
+        self.bytes+=len(obs.png)
+        self.trials.append(ActorTrial(obs.png,self.pending[1],outcome.reward,outcome.terminal,reward_source,self.generation))
         self.pending=None
 
     observe_action_outcome=observe_outcome
@@ -144,7 +155,7 @@ class SamplingActor:
 def trajectory_returns(trials):
     if (not isinstance(trials,(list,tuple)) or not 1<=len(trials)<=MAX_STEPS or
             any(not isinstance(t,ActorTrial) or type(t.reward) not in (int,float) or not -1e6<=t.reward<=1e6 or
-                type(t.terminal) is not bool for t in trials) or
+                type(t.terminal) is not bool or t.source!="native" or type(t.generation) is not int or t.generation<0 for t in trials) or
             not trials[-1].terminal or any(t.terminal for t in trials[:-1])):
         raise ValueError("Actor update requires a complete native trajectory")
     future=0.
@@ -165,11 +176,16 @@ class ActorCriticTrainer:
         if not isinstance(trajectories,(list,tuple)) or not 1<=len(trajectories)<=MAX_TRAJECTORIES:
             raise ValueError("Invalid actor batch")
         frames,actions,returns=[],[],[]
+        total_bytes=0
         for trajectory in trajectories:
             values=trajectory_returns(trajectory)
             for trial,value in zip(trajectory,values):
-                if type(trial.action) is not int or not 0<=trial.action<len(self.policy.actions):
-                    raise ValueError("Invalid sampled action")
+                if (type(trial.action) is not int or not 0<=trial.action<len(self.policy.actions) or
+                        trial.generation!=self.policy.generation or not isinstance(trial.png,bytes)):
+                    raise ValueError("Invalid or stale on-policy trial")
+                total_bytes+=len(trial.png)
+                if total_bytes>MAX_ROLLOUT_BYTES:
+                    raise ValueError("Actor batch byte budget exceeded")
                 frames.append(encode_png(trial.png))
                 actions.append(trial.action)
                 returns.append(value)
@@ -196,6 +212,7 @@ class ActorCriticTrainer:
             nn.utils.clip_grad_norm_(net.parameters(),1.,error_if_nonfinite=True)
             self.optimizer.step()
             self.updates+=1
+            self.policy.generation+=1
             return dict(actor_loss=actor.detach().item(),critic_loss=critic.detach().item(),
                         entropy=entropy.detach().item(),samples=len(frames))
         finally:
