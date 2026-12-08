@@ -264,3 +264,9 @@ A spawned process monitors owner-written heartbeats in a private temporary direc
 ## PR #56 — Supervised native hybrid integration
 
 Opt-in native Windows hybrid playback uses the existing foreground/identity/lease/F12 checks, scoped local catalog or optional separately authorized endpoint, independent owner-heartbeat watchdog, exact frame and generation verification and bounded recording. Visual objectives are diagnostics only; unknown native rewards remain unknown. Actual endpoint, Windows input, native controller drivers, live human demonstrations and autonomous native learning are not validated or claimed. The owner thread cannot interrupt a blocked native call, and the watchdog does not force-release OS inputs after a hard crash.
+
+## PR #57 — Common offline learning orchestration
+
+A dedicated SQLite run pins algorithm, fixture, episode budget, seed and device. Trusted relative relay, DQN and actor-critic adapters train in isolated candidate profiles. Separate atomic phase claims run training, development and explicitly authorized holdout; a rejected candidate cannot advance to holdout. The existing relative training may create its internal champion, but the orchestrator never promotes across profiles. Interrupted or failed claims are not silently retried. No arbitrary game or native desktop training, cross-game score comparisons or exact optimizer resume.
+
+Example: `cv-play --profile .cv-play/run learning-create --algorithm relative --episodes 8`, then `learning-advance` twice, `learning-status`, and only if accepted `learning-advance --holdout`.
