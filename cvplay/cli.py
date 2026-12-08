@@ -55,7 +55,7 @@ def _main(argv=None):
         actor = sub.add_parser(command,help="Reserved parameterized-action actor-critic benchmark")
         actor.add_argument("--device",choices=("cpu","cuda"),default="cpu")
         if command=="actor-train":
-            actor.add_argument("--episodes",type=int,default=320)
+            actor.add_argument("--episodes",type=int,default=512)
             actor.add_argument("--seed",type=int,default=0)
         else:
             actor.add_argument("id")
