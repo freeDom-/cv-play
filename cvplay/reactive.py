@@ -20,13 +20,19 @@ MAX_SPEC_BYTES = 65536
 
 
 def load_catalog(path):
-    from .models import parse_object
     with Path(path).open("rb") as fp:
         data = fp.read(MAX_SPEC_BYTES+1)
     if len(data) > MAX_SPEC_BYTES:
         raise ValueError("Reactive catalog exceeds size limit")
-    raw = parse_object(data.decode("utf-8"))
-    if set(raw) != {"schema_version","skills"} or type(raw["schema_version"]) is not int or raw["schema_version"] != 1:
+    def unique(pairs):
+        result = {}
+        for key,value in pairs:
+            if key in result:
+                raise ValueError("Duplicate reactive catalog field")
+            result[key] = value
+        return result
+    raw = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    if not isinstance(raw,dict) or set(raw) != {"schema_version","skills"} or type(raw["schema_version"]) is not int or raw["schema_version"] != 1:
         raise ValueError("Invalid reactive catalog")
     if not isinstance(raw["skills"],list) or not 1 <= len(raw["skills"]) <= MAX_SKILLS:
         raise ValueError("Invalid reactive skill count")
@@ -86,7 +92,12 @@ def run_reactive(env, profile, skills, *, seconds=10, interval_ms=50, max_age_ms
         skills = freeze(skills,caps)
         if cancelled is not None and not callable(cancelled):
             raise ValueError("Invalid cancellation hook")
-        cancelled = cancelled or (lambda: False)
+        cancellation = cancelled or (lambda: False)
+        latched = False
+        def cancelled():
+            nonlocal latched
+            latched = latched or bool(cancellation())
+            return latched
         start = _clock()
         deadline = start+seconds
         next_tick = start
@@ -99,6 +110,7 @@ def run_reactive(env, profile, skills, *, seconds=10, interval_ms=50, max_age_ms
         total = 0.0
         known = False
         last_digest = None
+        last_capture = None
         latency = []
         decision_ms = []
         stop = "tick budget"
@@ -111,12 +123,19 @@ def run_reactive(env, profile, skills, *, seconds=10, interval_ms=50, max_age_ms
                 stop = "deadline"
                 break
             if now < next_tick:
-                _sleep(min(next_tick-now,deadline-now))
+                _sleep(min(next_tick-now,deadline-now,.02))
                 continue
             ticks += 1
             next_tick = now+interval_ms/1000
             obs = env.observe()
             captures += 1
+            _age(obs,_clock())
+            if last_capture is not None and obs.captured_at < last_capture:
+                raise ValueError("Observation timestamps out of order")
+            last_capture = obs.captured_at
+            if captures == 1:
+                rec.event("initial_observation",frame=rec.frame(obs),terminal=False,
+                          terminal_source="unknown",geometry=obs.geometry)
             if obs.digest != last_digest:
                 changed += 1
                 last_digest = obs.digest
@@ -134,8 +153,16 @@ def run_reactive(env, profile, skills, *, seconds=10, interval_ms=50, max_age_ms
             if cancelled() or _clock() >= deadline:
                 stop = "cancelled" if cancelled() else "deadline"
                 break
+            name = rec.frame(obs)
+            if cancelled() or _clock() >= deadline:
+                stop = "cancelled" if cancelled() else "deadline"
+                break
             fresh = env.observe()
             captures += 1
+            _age(fresh,_clock())
+            if fresh.captured_at < last_capture:
+                raise ValueError("Observation timestamps out of order")
+            last_capture = fresh.captured_at
             if fresh.digest != obs.digest or fresh.geometry != obs.geometry:
                 missed += 1
                 rec.event("reactive_skip",reason="screen changed before action",tick=ticks)
@@ -146,18 +173,19 @@ def run_reactive(env, profile, skills, *, seconds=10, interval_ms=50, max_age_ms
                 continue
             if capabilities_for(env) != caps:
                 raise RuntimeError("Reactive capability scope changed")
-            name = rec.frame(obs)
             rec.event("action_request",step=actions,before=name,key=action.key,source="skill",
                       action=action_dict(action),geometry=obs.geometry,tick=ticks)
-            now = _clock()
-            if cancelled() or now >= deadline or _age(obs,now) > max_age_ms/1000:
-                stop = "cancelled" if cancelled() else "deadline" if now >= deadline else "stale before dispatch"
-                rec.event("stop",reason=stop)
-                break
             if capabilities_for(env) != caps:
                 raise RuntimeError("Reactive capability scope changed")
             caps.authorize(action)
-            latency.append(_age(obs,_clock())*1000)
+            stopped = cancelled()
+            now = _clock()
+            age = _age(obs,now)
+            if stopped or now >= deadline or age > max_age_ms/1000:
+                stop = "cancelled" if stopped else "deadline" if now >= deadline else "stale before dispatch"
+                rec.event("stop",reason=stop)
+                break
+            latency.append(age*1000)
             outcome = env.act(action)
             actions += 1
             terminal = outcome.terminal
@@ -168,6 +196,10 @@ def run_reactive(env, profile, skills, *, seconds=10, interval_ms=50, max_age_ms
                 total += outcome.reward
             after = env.observe()
             captures += 1
+            _age(after,_clock())
+            if after.captured_at < last_capture:
+                raise ValueError("Observation timestamps out of order")
+            last_capture = after.captured_at
             rec.event("action_result",step=actions-1,after=rec.frame(after),reward=outcome.reward,
                       reward_source="native",terminal=terminal,geometry=after.geometry)
             if terminal or actions >= max_actions:
@@ -179,7 +211,7 @@ def run_reactive(env, profile, skills, *, seconds=10, interval_ms=50, max_age_ms
                       stale_skips=stale,changed_skips=missed,no_unique_action=unmatched,
                       reward=total if known else None,unknown_rewards=unknown,terminal=terminal,
                       elapsed_seconds=round(_clock()-start,3),decision_ms=stats(decision_ms),
-                      capture_to_dispatch_ms=stats(latency),stop=stop,model_calls=0,promotion=False)
+                      capture_to_dispatch_ms=stats(latency),stop=stop,model_calls=0,http_requests=0,promotion=False)
         rec.event("session_end",steps=actions,**{k:v for k,v in result.items() if k != "session"})
         return result
     except BaseException as exc:
