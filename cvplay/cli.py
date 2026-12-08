@@ -328,8 +328,8 @@ def _main(argv=None):
         elif args.command == "training-run":
             if not 1 <= args.limit <= 100:
                 parser.error("Invalid iteration limit")
-            for _ in range(args.limit):
-                if not store.run_one(args.id, game, games[game][0]) or store.get(args.id)["state"] != "queued":
+            for i in range(args.limit):
+                if not store.run_one(args.id, game, games[game][0], resume=i == 0) or store.get(args.id)["state"] != "queued":
                     break
             print(json.dumps(store.get(args.id), indent=2))
         elif args.command == "training-list":

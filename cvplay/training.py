@@ -26,7 +26,7 @@ class TrainingSpec:
     def __post_init__(self):
         if not isinstance(self.environment, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", self.environment):
             raise ValueError("Invalid training environment")
-        if not isinstance(self.goal, str) or not 1 <= len(self.goal.strip()) <= 1000:
+        if not isinstance(self.goal, str) or not self.goal.strip() or len(self.goal) > 1000:
             raise ValueError("Invalid training goal")
         if self.explorer not in ("adaptive", "relative"):
             raise ValueError("Expected adaptive or relative explorer")
@@ -128,7 +128,9 @@ class TrainingJobs:
             if changed != 1:
                 raise ValueError("Training job is not running")
 
-    def run_one(self, ident, environment, factory):
+    def run_one(self, ident, environment, factory, *, resume=True):
+        if type(resume) is not bool:
+            raise ValueError("Invalid resume flag")
         caps = capabilities_for(factory)
         token = uuid.uuid4().hex
         with closing(self.connect()) as db, db:
@@ -140,14 +142,18 @@ class TrainingJobs:
             if environment != spec.environment or canonical(caps.describe()) != row[1]:
                 raise ValueError("Training environment or capability scope mismatch")
             self.profile.check_environment(environment)
-            if row[3] in ("complete", "cancelled"):
+            if row[3] in ("complete", "cancelled") or row[3] == "paused" and not resume:
                 return False
+            if row[3] not in ("queued", "paused", "running"):
+                raise ValueError("Invalid training job state")
             if db.execute("SELECT 1 FROM jobs WHERE state='running'").fetchone():
                 raise RuntimeError("A training job is already claimed; recover only after its worker stops")
             seeds = tuple(json.loads(row[2]))
             if self.profile.evaluation_seeds(EVALUATION_SEEDS) != seeds:
                 raise ValueError("Training benchmark scope changed")
-            number = db.execute("SELECT COUNT(*) FROM iterations WHERE job=?", (ident,)).fetchone()[0]
+            number, maximum = db.execute("SELECT COUNT(*),MAX(number) FROM iterations WHERE job=?", (ident,)).fetchone()
+            if number and maximum != number - 1:
+                raise RuntimeError("Training checkpoints are not contiguous")
             if number >= spec.iterations:
                 raise RuntimeError("Training checkpoint count exceeds job specification")
             db.execute("UPDATE jobs SET state='running',token=?,request=NULL,error=NULL WHERE id=?", (token, ident))

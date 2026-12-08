@@ -82,3 +82,18 @@ def test_training_cli(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["state"] == "complete" and result["completed"] == 2
     assert result["results"][0]["promoted"] == 1
+
+
+def test_pause_between_iterations_is_not_implicitly_resumed(tmp_path):
+    store = TrainingJobs(Profile(tmp_path))
+    ident = store.create(spec(), DemoGame)
+    store.request(ident, "pause")
+    assert not store.run_one(ident, "stages", DemoGame, resume=False)
+    assert store.get(ident)["completed"] == 0
+    assert store.get(ident)["state"] == "paused"
+    assert store.run_one(ident, "stages", DemoGame, resume=True)
+
+
+def test_job_spec_rejects_unbounded_goal():
+    with pytest.raises(ValueError, match="goal"):
+        spec(goal=" "*1001 + "goal")
