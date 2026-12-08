@@ -45,6 +45,9 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    reserved = sub.add_parser("benchmark-train", help="Train on reserved seeds in a new profile")
+    reserved.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
+    reserved.add_argument("--steps", type=int, default=40)
     suite = sub.add_parser("benchmark-suite", help="Evaluate a frozen champion on reserved public seeds")
     suite.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
     suite.add_argument("--split", choices=("development", "holdout"), default="holdout")
@@ -296,6 +299,13 @@ def _main(argv=None):
             parser.error("--authorize is required for capture, external model requests and input")
         if default_profile:
             parser.error("Specify a separate --profile before the live subcommand")
+    if args.command == "benchmark-train":
+        from .benchmarks import train_reserved
+        try:
+            print(json.dumps(train_reserved(game, args.profile, max_steps=args.steps), indent=2))
+        except (ValueError, FileExistsError) as exc:
+            parser.error(str(exc))
+        return
     profile = Profile(args.profile)
     if game:
         profile.check_environment(game)
