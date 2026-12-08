@@ -12,7 +12,7 @@ from .benchmark_games import SPLIT_SEEDS
 from .dqn import DQNTrainer,BATCH
 from .neural import validate_seed,resolve_device
 from .neural_training import NeuralCheckpoints,ReadOnlyNeuralProfile,evaluate_neural,state_digest
-from .parallel import collect_parallel,_verify,_ReadOnlyProfile,_episode_path,GAME,CAPS
+from .parallel import collect_parallel,_verify,_ReadOnlyProfile,_episode_path,GAME,CAPS,MAX_WORKERS
 from .reasoning_artifacts import ReasoningArtifacts
 from .replay import _episode,_read,MAX_LOG_BYTES
 from .storage import Profile,canonical
@@ -66,7 +66,8 @@ def _fit(policy,transitions,config,seed):
         if not positive:
             raise ValueError("No positive native tuning examples")
         examples=rng.sample(positive,min(BATCH,len(positive)))
-        return policy.fit_actions(examples,epochs=UPDATES,learning_rate=lr)
+        result=policy.fit_actions(examples,epochs=UPDATES,learning_rate=lr)
+        return dict(result,updates=UPDATES)
     if config["algorithm"]!="dqn":
         raise ValueError("Unsupported tuning algorithm")
     trainer=DQNTrainer(policy,learning_rate=lr)
@@ -86,6 +87,13 @@ def _eligible(report):
 
 
 def _choose(rows):
+    if not rows:
+        raise ValueError("Missing tuning candidates")
+    first=rows[0]["development"]
+    for row in rows:
+        report=row["development"]
+        if report["split"]!="development" or report["seeds"]!=list(SPLIT_SEEDS["development"]) or report["max_steps"]!=2 or any(report["results"][arm]!=first["results"][arm] for arm in ("initial","random")):
+            raise ValueError("Tuning paired baseline scope differs")
     eligible=[(i,row) for i,row in enumerate(rows) if _eligible(row["development"])]
     if not eligible:
         return None
@@ -103,6 +111,8 @@ def _initial_frames(report):
 def train_tuning(root,*,workers=2,seed=0,device="cpu"):
     validate_seed(seed)
     resolve_device(device)
+    if type(workers) is not int or not 1<=workers<=MAX_WORKERS:
+        raise ValueError("Invalid tuning worker count")
     root=Path(root)
     root.mkdir(parents=True,exist_ok=False)
     profile=Profile(root)
@@ -115,6 +125,7 @@ def train_tuning(root,*,workers=2,seed=0,device="cpu"):
         policy=create_algorithm("neural-v1",keys=CAPS.keys,seed=seed,device=device)
         initial=state_digest(policy)
         metrics=_fit(policy,data,config,seed)
+        _validate_metrics(metrics,config)
         training=dict(method="bounded-tuning-v1",config=config,seed=seed,device=device,data_sha256=digest,
                       initial_state_sha256=initial,torch_version=str(torch.__version__),pillow_version=pillow_version,
                       train_seeds=list(SPLIT_SEEDS["train"]),metrics=metrics)
@@ -130,6 +141,16 @@ def train_tuning(root,*,workers=2,seed=0,device="cpu"):
     return dict(artifact=ident,**payload,holdout_evaluated=False)
 
 
+def _validate_metrics(metrics,config):
+    import math
+    if not isinstance(metrics,dict) or type(metrics.get("updates")) is not int or metrics["updates"]!=UPDATES:
+        raise ValueError("Tuning optimizer-step budget differs")
+    if any(type(metrics.get(k)) not in (int,float) or not math.isfinite(metrics[k]) or metrics[k]<0 for k in ("initial_loss","final_loss")):
+        raise ValueError("Invalid tuning loss metrics")
+    if config["algorithm"]=="positive-native-warmstart" and (metrics.get("epochs")!=UPDATES or type(metrics.get("examples")) is not int or not 1<=metrics["examples"]<=BATCH or type(metrics.get("training_accuracy")) not in (int,float) or not 0<=metrics["training_accuracy"]<=1):
+        raise ValueError("Invalid tuning warmstart metrics")
+
+
 def evaluate_tuning(root,ident,*,device="cpu"):
     root=Path(root)
     profile=ReadOnlyNeuralProfile(root)
@@ -139,6 +160,7 @@ def evaluate_tuning(root,ident,*,device="cpu"):
             type(payload["accepted"]) is not bool or not isinstance(payload["candidates"],list) or len(payload["candidates"])!=len(CONFIGS)):
         raise ValueError("Tuning artifact scope or device differs")
     seed=validate_seed(payload["seed"])
+    initial_digest=state_digest(create_algorithm("neural-v1",keys=CAPS.keys,seed=seed,device=device))
     _,digest,frames=_data(root,seed)
     if payload["data_sha256"]!=digest or payload["train_frames"]!=frames:
         raise ValueError("Tuning training data changed")
@@ -151,10 +173,11 @@ def evaluate_tuning(root,ident,*,device="cpu"):
         ids.add(row["checkpoint"])
         _,training=NeuralCheckpoints(profile,GAME).load(row["checkpoint"],device=device)
         if (training.get("method")!="bounded-tuning-v1" or training.get("config")!=config or training.get("seed")!=seed or
-                training.get("device")!=device or training.get("data_sha256")!=digest or
+                training.get("device")!=device or training.get("data_sha256")!=digest or training.get("initial_state_sha256")!=initial_digest or
                 training.get("train_seeds")!=list(SPLIT_SEEDS["train"]) or training.get("torch_version")!=str(torch.__version__) or
                 training.get("pillow_version")!=pillow_version):
             raise ValueError("Tuning checkpoint lineage or runtime differs")
+        _validate_metrics(training.get("metrics"),config)
         # Re-execute the pinned development benchmark before accepting persisted selection.
         fresh=evaluate_neural(profile,GAME,row["checkpoint"],split="development",max_steps=2,device=device)
         if fresh!=row["development"] or _initial_frames(fresh)&set(frames):

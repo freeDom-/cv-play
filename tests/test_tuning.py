@@ -54,3 +54,13 @@ def test_dqn_learning_rate_is_bounded():
         DQNTrainer(policy,learning_rate=.1)
     trainer=DQNTrainer(policy,learning_rate=.001)
     assert trainer.optimizer.param_groups[0]["lr"]==.001
+
+
+def test_invalid_worker_count_and_update_budget(tmp_path):
+    from cvplay.tuning import _validate_metrics
+    path=tmp_path/"invalid"
+    with pytest.raises(ValueError,match="worker count"):
+        train_tuning(path,workers=5)
+    assert not path.exists()
+    with pytest.raises(ValueError,match="optimizer-step"):
+        _validate_metrics(dict(updates=1,initial_loss=1.,final_loss=1.),CONFIGS[-1])
