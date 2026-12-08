@@ -1,0 +1,60 @@
+name: Publish historical cv-play releases
+on:
+  push:
+    branches:
+      - release/publish-0.1-and-0.2
+    paths:
+      - .github/workflows/publish-historical-releases.yml
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: freeDom-/cv-play
+    steps:
+      - name: Validate targets and publish releases in order
+        shell: bash
+        run: |
+          set -euo pipefail
+          publish() {
+            local tag="$1" target="$2" version="$3" notes="$4" latest="$5"
+            local actual
+            actual="$(gh api "repos/$GH_REPO/contents/pyproject.toml?ref=$target" --jq .content | base64 -d | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
+            test "$actual" = "$version"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Release already exists: $tag"
+              test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$target"
+            else
+              if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+                test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$target"
+              fi
+              gh release create "$tag" --target "$target" --title "cv-play $version" --notes "$notes" --latest="$latest"
+            fi
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$target"
+            gh release view "$tag" --json url,tagName,isDraft,isPrerelease
+          }
+          publish v0.1.0 b7084b319b716c74cba620a1721e53b2f9d4f827 0.1.0 "$(cat <<'NOTES'
+          ## Initial visual game-learning framework (PRs #1–30)
+          - Pixel-first observation/action loop, model gateways, capability-scoped keyboard and mouse tools.
+          - Declarative and isolated Python skills, exploration memory, durable training jobs, hypothesis testing, and benchmark-gated policy selection.
+          - Semantic and temporal observations, native delayed-reward credit, multi-action experiments, bounded recovery and reactive local gameplay.
+          - Optional Gymnasium educational environments and supervised Windows integration.
+          - Python 3.11+; six-job Linux/Windows, Docker and external-environment CI passed at the historical milestone.
+
+          Research preview: benchmarks are bounded reference tasks; real desktop and endpoint validation remain operator responsibilities.
+          NOTES
+          )" false
+          publish v0.2.0 ab8bf96cd1283f06097dc7c4fdaf497a759a7035 0.2.0 "$(cat <<'NOTES'
+          ## Learning infrastructure (PRs #31–35)
+          - Versioned trusted learning algorithm registry and common contracts.
+          - Persistent scoped replay with native reward provenance, deterministic sampling and bounded whole-episode eviction.
+          - Immutable credit-policy checkpoints and explicit frozen evaluation.
+          - Independent visual relay benchmark with disjoint layouts, held-out mechanics and read-only paired evaluation.
+          - Operator integration validation and capture, decision and dispatch latency reports.
+
+          Historical PR #35 milestone plus a package-version-only correction. Six-job CI passed at the original milestone. Neural learning and exact optimizer recovery are not part of this release; real desktop and vision endpoints remain unverified.
+          NOTES
+          )" true
