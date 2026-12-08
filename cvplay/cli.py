@@ -193,6 +193,18 @@ def _main(argv=None):
     queue.add_argument("spec", type=Path)
     propose = sub.add_parser("experiment-propose", help="Queue trials for existing native candidate skills")
     propose.add_argument("--game", choices=game_choices, required=True)
+    mechanics = sub.add_parser("mechanics-discover", help="Generate and test bounded multi-action hypotheses")
+    mechanics.add_argument("--game", choices=game_choices, required=True)
+    mechanics.add_argument("--length", type=int, default=2)
+    mechanics.add_argument("--limit", type=int, default=8)
+    mechanics.add_argument("--trials", type=int, default=2)
+    mechanics.add_argument("--refine", help="Continue an offline experiment with untested sequences")
+    mechanics.add_argument("--endpoint")
+    mechanics.add_argument("--model")
+    mechanics.add_argument("--authorize", action="store_true", help="Authorize sending a synthetic screenshot to the configured endpoint")
+    sub.add_parser("mechanics-list", help="List completed mechanics experiments")
+    mechanics_show = sub.add_parser("mechanics-show", help="Inspect a mechanics experiment")
+    mechanics_show.add_argument("id")
     hypotheses = sub.add_parser("hypothesis-discover", help="Schedule tests for recorded visual hypotheses")
     hypotheses.add_argument("--game", choices=game_choices, required=True)
     hypotheses.add_argument("--limit", type=int, default=20)
@@ -271,7 +283,7 @@ def _main(argv=None):
     sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
     workflow = sub.add_parser("tool-workflow", help="Inspect a tool workflow audit record")
     workflow.add_argument("id")
-    for model_parser in (demo, live, generate, refine, register, check, planner, perceive):
+    for model_parser in (demo, live, generate, refine, register, check, planner, perceive, mechanics):
         model_parser.add_argument("--timeout", type=float, default=None)
         model_parser.add_argument("--deadline", type=float, default=None)
         model_parser.add_argument("--retries", type=int, default=None)
@@ -611,6 +623,21 @@ def _main(argv=None):
             store.recover(args.id)
         else:
             store.request(args.id, "pause" if args.command == "training-pause" else "cancel")
+    elif args.command.startswith("mechanics-"):
+        from .mechanics import MechanicsStore
+        if args.command == "mechanics-discover":
+            if bool(args.endpoint) != bool(args.model):
+                parser.error("--endpoint and --model must be supplied together")
+            if args.endpoint and not args.authorize:
+                parser.error("Remote hypotheses require explicit --authorize")
+            model = configured_model(profile, args, max_calls=3) if args.authorize else None
+            report = MechanicsStore(profile).discover(game, games[game][0], games[game][1],
+                length=args.length, limit=args.limit, trials=args.trials, model=model, refine=args.refine)
+        elif args.command == "mechanics-list":
+            report = MechanicsStore(profile).list()
+        else:
+            report = MechanicsStore(profile).get(args.id)
+        print(json.dumps(report, indent=2))
     elif args.command.startswith("hypothesis-"):
         from .hypotheses import HypothesisScheduler
         scheduler = HypothesisScheduler(profile)
