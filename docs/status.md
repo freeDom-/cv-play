@@ -168,3 +168,7 @@ Optional pinned Gymnasium library with three whitelisted offline tasks, pixel-on
 ## PR #31 — Versioned learning algorithm registry
 
 Introduce trusted built-in versioned algorithm descriptors and typed decision/feedback protocols. Route CLI exploration, persistent exploration construction and trajectory-credit construction through the registry without changing existing storage IDs, CLI selection, broker, promotion or native reward semantics. Registry entries are not executable plugins; no user-controlled imports. Add factory and compatibility regression tests. Final reviewed CI is required; external vision and interactive Windows validation remain open.
+
+## PR #32 — Persistent experience replay
+
+Versioned, environment and action-scoped replay imports completed offline training sessions with matching SQLite evidence, actual RGB frames and verified hashes. FIFO whole-episode eviction, bounded logical bytes/transition count, native-only deterministic transition sampling. Explicit import avoids silently retaining additional screenshots; legacy, live, external and evaluation recordings are not admitted. No automatic replay-driven training or champion changes yet. Reviewed CI required.
