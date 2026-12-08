@@ -316,3 +316,7 @@ Import an explicit completed training session using `cv-play --profile PROFILE r
 ## Frozen credit-policy checkpoints
 
 After `credit-train`, use `checkpoint-save --game GAME`, `checkpoint-list --game GAME`, and `checkpoint-select ID --game GAME --expected-generation N --confirm`. Selection is an auditable reference, not a rewind of the current training job. Evaluate a specific saved policy with `credit-evaluate --game GAME --checkpoint ID` or the explicitly selected policy using `--checkpoint selected`. Evaluation settings such as the step budget must be supplied consistently; prior per-episode training settings are not reconstructed. Existing default evaluation still uses the current credit store. Checkpoints are bounded canonical JSON, with no executable imports; neural optimizer and exact RNG state are not yet supported.
+
+## Independent benchmark v2
+
+Run `cv-play --profile .cv-play/relay-v2 benchmark-v2-train` on a new path, then `cv-play --profile .cv-play/relay-v2 benchmark-v2-evaluate --split holdout`. If overriding `--steps`, use the same value in both commands. The held-out task relocates the target and requires a second hit. Evaluation uses the frozen training manifest, disposable profiles and no learning or promotion. Reports compare candidate, empty and seeded random policies. The holdout is public and deliberately small.

@@ -176,3 +176,7 @@ Versioned, environment and action-scoped replay imports completed offline traini
 ## PR #33 — Immutable credit-policy checkpoints
 
 Content-addressed, scope-bound frozen credit values with bounded registry, checksum validation, explicit compare-and-swap selection/rollback and checkpoint-specific evaluation. No training rewind, executable deserialization, external checkpoint imports or automatic champion promotion. Exact mid-episode resume and neural optimizer state remain future work.
+
+## PR #34 — Independent benchmark v2
+
+Dedicated visual relay fixture with disjoint randomized layout ranges and a two-stage holdout mechanic; training only sees train and development seeds. A pinned frozen policy manifest and scratch-only evaluation compare empty, random and candidate arms on paired resets. Public holdout tests measure bounded transfer, not secret-test or arbitrary-game generalization.
