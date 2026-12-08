@@ -12,6 +12,7 @@ import torch
 from PIL import __version__ as pillow_version
 
 from .actions import capabilities_for
+from .core import Decision
 from .algorithms import create_algorithm
 from .benchmark_games import SPLIT_SEEDS, TimingPlatformer, ResourceWorkshop
 from .benchmarks import RandomBaseline
@@ -20,6 +21,10 @@ from .engine import run_episode
 from .neural import ENCODER, NeuralPolicy, validate_seed, resolve_device
 from .puzzle import GatePuzzle
 from .neural_benchmark import NeuralChain
+from .actor_benchmark import ActorChallenge
+from .actor_critic import ActorCriticPolicy, action_catalog
+from .actions import action_dict
+import random
 from .replay import ReplayStore
 from .storage import Profile, canonical
 
@@ -29,6 +34,7 @@ GAMES = {
     "platformer": (TimingPlatformer,"Reach the flag"),
     "workshop": (ResourceWorkshop,"Complete the visible objective"),
     "neural-chain": (NeuralChain,"Complete the visible objective"),
+    "actor-challenge": (ActorChallenge,"Complete the visible objective"),
 }
 MAX_PAYLOAD = 2 * 1024 * 1024
 MAX_CHECKPOINTS = 16
@@ -62,10 +68,31 @@ def game_scope(profile, game):
     if row != (game,):
         raise ValueError("Neural policy requires a matching bound profile")
     caps = capabilities_for(GAMES[game][0])
+    if game=="actor-challenge":
+        return dict(schema_version=1,algorithm="actor-critic-v1",encoder=ENCODER,
+                    environment=game,capabilities=caps.describe(),
+                    catalog=[action_dict(a) for a in action_catalog(caps)]),caps
     if caps.extended or not caps.keys:
         raise ValueError("Neural v1 requires discrete key-only capabilities")
     return dict(schema_version=1,algorithm="neural-v1",encoder=ENCODER,
                 environment=game,capabilities=caps.describe()),caps
+
+
+def new_policy(scope,caps,seed,device):
+    if scope["algorithm"]=="actor-critic-v1":
+        return create_algorithm("actor-critic-v1",capabilities=caps,seed=seed,device=device)
+    return create_algorithm("neural-v1",keys=caps.keys,seed=seed,device=device)
+
+
+class CatalogRandom:
+    def __init__(self,policy,seed):
+        self.policy=policy
+        self.rng=random.Random(seed)
+
+    def decide_action(self,obs,caps,history,goal):
+        if caps!=self.policy.capabilities:
+            raise ValueError("Random baseline scope differs")
+        return Decision(self.rng.choice(self.policy.actions))
 
 
 class NeuralCheckpoints:
@@ -84,7 +111,10 @@ class NeuralCheckpoints:
         return sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=10)
 
     def save(self, policy, training):
-        if not isinstance(policy,NeuralPolicy) or policy.keys!=self.caps.keys:
+        if self.scope["algorithm"]=="actor-critic-v1":
+            if not isinstance(policy,ActorCriticPolicy) or policy.capabilities!=self.caps or policy.catalog()!=self.scope["catalog"]:
+                raise ValueError("Invalid actor checkpoint scope")
+        elif not isinstance(policy,NeuralPolicy) or policy.keys!=self.caps.keys:
             raise ValueError("Invalid neural policy scope")
         if not isinstance(training,dict):
             raise ValueError("Invalid training metadata")
@@ -123,13 +153,15 @@ class NeuralCheckpoints:
                 or data["scope"]!=self.scope or canonical(data)!=payload or not isinstance(data["training"],dict)
                 or not isinstance(data["torch_version"],str) or len(data["torch_version"])>128):
             raise ValueError("Neural checkpoint schema or scope mismatch")
-        policy = create_algorithm("neural-v1",keys=self.caps.keys,seed=validate_seed(data["seed"]),device=device)
+        policy = new_policy(self.scope,self.caps,validate_seed(data["seed"]),device)
         policy.restore_state(data["state"])
         return policy,data["training"]
 
 
 def fit_replay(profile,game,*,seed=0,epochs=30,batch=32,device="cpu"):
     scope,caps = game_scope(profile,game)
+    if scope["algorithm"]!="neural-v1":
+        raise ValueError("Warm start supports key-only policies")
     validate_seed(seed)
     resolve_device(device)
     if type(epochs) is not int or not 1<=epochs<=100 or type(batch) is not int or not 1<=batch<=32:
@@ -156,7 +188,7 @@ def evaluate_neural(profile,game,ident,*,split="holdout",max_steps=12,device="cp
         raise ValueError("Invalid neural evaluation specification")
     scope,caps = game_scope(profile,game)
     candidate,training = NeuralCheckpoints(profile,game).load(ident,device=device)
-    initial = create_algorithm("neural-v1",keys=caps.keys,seed=candidate.seed,device=device)
+    initial = new_policy(scope,caps,candidate.seed,device)
     initial_verified = (training.get("initial_state_sha256")==state_digest(initial) and
                         training.get("torch_version")==str(torch.__version__) and training.get("pillow_version")==pillow_version)
     factory,goal = GAMES[game]
@@ -173,7 +205,8 @@ def evaluate_neural(profile,game,ident,*,split="holdout",max_steps=12,device="cp
                 except BaseException:
                     env.close()
                     raise
-                model = initial if name=="initial" else candidate if name=="candidate" else RandomBaseline(seed)
+                random_policy = CatalogRandom(candidate,seed) if isinstance(candidate,ActorCriticPolicy) else RandomBaseline(seed)
+                model = initial if name=="initial" else candidate if name=="candidate" else random_policy
                 result = run_episode(env,scratch,model,goal,mode="evaluate",max_steps=max_steps,
                                      refresh_unchanged=True,expected_capabilities=caps)
                 row = asdict(result)
