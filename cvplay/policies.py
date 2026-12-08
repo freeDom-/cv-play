@@ -9,6 +9,7 @@ from .action_tools import ACTION_CONTRACT, KEY_CONTRACT, ApprovedActionTool
 from .core import Skill
 from .engine import EVALUATION_SEEDS, run_episode
 from .plans import Plan
+from .hierarchy import Hierarchy, MAX_EXECUTED_STEPS
 from .storage import canonical
 from .tools import ApprovedTool, ToolRegistry
 
@@ -42,8 +43,8 @@ def materialize(raw, registry, runtime, caps):
         for skill in skills:
             caps.authorize(skill.action)
         return dict(skills=skills, version=raw["version"])
-    if kind == "plan" and set(raw) == {"kind", "plan"}:
-        plan = Plan.parse(raw["plan"])
+    if kind in ("plan", "hierarchy") and set(raw) == {"kind", "plan"}:
+        plan = (Hierarchy if kind == "hierarchy" else Plan).parse(raw["plan"])
         plan.validate_scope(caps)
         return dict(plan=plan)
     if kind == "tool" and set(raw) == {"kind", "tool"}:
@@ -114,8 +115,8 @@ class PolicyStore:
             db.execute("INSERT INTO policy_runs VALUES (?,?,?)", (ident, time.time(), canonical(report)))
         return report
 
-    def select(self, environment, factory, goal, *, runtime=None, tool_ids=(), plans=(), max_steps=30):
-        if type(max_steps) is not int or not 1 <= max_steps <= 30:
+    def select(self, environment, factory, goal, *, runtime=None, tool_ids=(), plans=(), max_steps=MAX_EXECUTED_STEPS):
+        if type(max_steps) is not int or not 1 <= max_steps <= MAX_EXECUTED_STEPS:
             raise ValueError("Invalid policy evaluation step limit")
         if len(tool_ids) + len(plans) > MAX_CANDIDATES-1 or len(set(tool_ids)) != len(tool_ids):
             raise ValueError("Too many or duplicate policy candidates")
@@ -125,7 +126,9 @@ class PolicyStore:
         decl = declarative(self.profile)
         baseline = current["policy"] if current else decl
         candidates = [decl] if decl != baseline else []
-        candidates.extend(dict(kind="plan", plan=Plan.parse(p.to_dict()).to_dict()) for p in plans)
+        candidates.extend(dict(kind="hierarchy" if isinstance(p, Hierarchy) else "plan",
+                               plan=(Hierarchy if isinstance(p, Hierarchy) else Plan).parse(p.to_dict()).to_dict())
+                          for p in plans)
         if runtime is not None and not tool_ids:
             contract = ACTION_CONTRACT if caps.extended else KEY_CONTRACT
             with closing(registry.connect()) as db:
@@ -185,7 +188,7 @@ class PolicyStore:
             if any(old.initial_frame != new.initial_frame for old, new in zip(base, results)):
                 raise ValueError("Policy evaluation initial frames differ")
             score = sum(r.reward or 0 for r in results)/len(results)
-            complete = all(r.terminal and (candidate["kind"] != "plan" or r.plan_completed) for r in results)
+            complete = all(r.terminal and (candidate["kind"] not in ("plan", "hierarchy") or r.plan_completed) for r in results)
             no_regression = all((new.reward or 0) >= (old.reward or 0) for old, new in zip(base, results))
             gate = score > base_score and complete and no_regression
             steps = sum(r.steps for r in results)
@@ -214,8 +217,8 @@ class PolicyStore:
         return self._commit(current, decl["version"], environment, caps, seeds,
                             dict(reason="manual_reset", selected=decl), decl)
 
-    def play(self, environment, factory, goal, *, runtime=None, seed=0, max_steps=30):
-        if type(max_steps) is not int or not 1 <= max_steps <= 30:
+    def play(self, environment, factory, goal, *, runtime=None, seed=0, max_steps=MAX_EXECUTED_STEPS):
+        if type(max_steps) is not int or not 1 <= max_steps <= MAX_EXECUTED_STEPS:
             raise ValueError("Invalid policy playback step limit")
         current = self.current()
         caps, _ = self._scope(environment, factory, current)

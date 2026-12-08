@@ -13,6 +13,7 @@ from .exploration_memory import PersistentExplorer
 from .analysis import analyze_session
 from .objectives import VisualObjective
 from .plans import Plan, PlanRunner
+from .hierarchy import Hierarchy, HierarchyRunner
 
 
 def _http_requests(model):
@@ -47,7 +48,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
                 max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
                 objective: VisualObjective | None = None, tool=None, refresh_unchanged=False, expected_capabilities=None,
-                plan: Plan | None = None) -> Result:
+                plan: Plan | Hierarchy | None = None) -> Result:
     rec = None
     try:
         if type(max_steps) is not int or not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
@@ -67,9 +68,9 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         skills = list(skills or [])
         runner = None
         if plan is not None:
-            if not isinstance(plan, Plan) or model is not None or tool is not None or skills or learn:
+            if not isinstance(plan, (Plan, Hierarchy)) or model is not None or tool is not None or skills or learn:
                 raise ValueError("Plan execution must use an exclusive frozen plan")
-            runner = PlanRunner(plan, caps)
+            runner = HierarchyRunner(plan, caps) if isinstance(plan, Hierarchy) else PlanRunner(plan, caps)
         eligible = [s for s in skills if action_authorized(caps, s.action)]
         calls = 0
         rec = Recording(profile.root)
@@ -146,7 +147,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 skill = decision.skill
             rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
                       hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None,
-                      action=action_dict(decision.action), geometry=obs.geometry)
+                      action=action_dict(decision.action), geometry=obs.geometry,
+                      **(runner.context() if isinstance(runner, HierarchyRunner) else {}))
             if capabilities_for(env) != caps:
                 raise RuntimeError("Environment capabilities changed; start a new session")
             if source == "tool":
@@ -189,7 +191,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                     feedback(obs, decision.action, outcome, reward_source)
             if runner is not None:
                 runner.advance(obs, decision.action, after, outcome, reward_source)
-                rec.event("plan_progress", completed_steps=runner.index, complete=runner.complete, reason=runner.reason)
+                rec.event("plan_progress", completed_steps=runner.index, complete=runner.complete, reason=runner.reason,
+                          **({"completed_subgoals": runner.subgoal_index} if isinstance(runner, HierarchyRunner) else {}))
             obs = after
             if terminal or (runner is not None and (runner.complete or runner.reason)):
                 break

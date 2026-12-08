@@ -150,3 +150,9 @@ Review of PR #18: rotate benchmark arms per seed, filter discovery by runtime im
 Baseline PR #18 merged at `2b8f1c9`, reviewed CI 221 regular tests and all five Docker cases passed. Add native-labeled offline transition classification, development-only fitting, disjoint holdout validation and immutable visual-proxy reports. No automatic objective activation, terminal inference or reward-driven promotion. New CI required.
 
 Review: enforce cumulative frame-read limits, leave terminal status unknown, and test decoded-image leakage across alternate PNG encodings, byte budgets and CLI report roundtrip.
+
+## Hierarchical planning — after PR #19
+
+Baseline PR #19 merged at `325ab16`, reviewed CI 229 regular tests and all five Docker cases passed. Add bounded hierarchical subgoals with mutually exclusive observation-selected alternatives, catalog-only model plan proposals, immutable snapshots, guarded replay, benchmark and policy selection. No arbitrary model-defined actions, live activation, recursive planning or automatic recovery after a failed action. New CI required.
+
+Review: enforce roundtrippable expanded JSON size and pinned capabilities; align selected-policy evaluation/playback with 32-step hierarchy budget. Add regressions for missing branches, partial failure, full-length benchmark, and explicit generation authorization without action execution.
