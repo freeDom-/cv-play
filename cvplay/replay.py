@@ -71,7 +71,7 @@ def _scope(profile, capabilities):
         row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
     if not row or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", row[0]):
         raise ValueError("Replay requires a bound environment")
-    if row[0] == "windows" or row[0].startswith("external-"):
+    if row[0] not in ("stages", "gates", "targets", "markers", "anchors", "moving", "tictactoe", "platformer", "workshop"):
         raise ValueError("Replay v1 supports offline reference profiles only")
     if not isinstance(capabilities, ActionCapabilities):
         raise ValueError("Invalid replay capabilities")
@@ -124,8 +124,11 @@ def _episode(profile, session):
         raise ValueError("Replay recording scope differs or is unsupported")
     if events[-1].get("event") != "session_end" or any(e.get("event") == "session_error" for e in events):
         raise ValueError("Only completed recordings can enter replay")
-    requests = [e for e in events if e.get("event") == "action_request"]
-    outcomes = [e for e in events if e.get("event") == "action_result"]
+    action_events = [e for e in events if e.get("event") in ("action_request", "action_result")]
+    if any(e["event"] != ("action_request" if i % 2 == 0 else "action_result") for i,e in enumerate(action_events)):
+        raise ValueError("Invalid replay action event ordering")
+    requests = action_events[::2]
+    outcomes = action_events[1::2]
     n = len(requests)
     if not 1 <= n <= MAX_EPISODE_STEPS or len(outcomes) != n or events[-1].get("steps") != n:
         raise ValueError("Incomplete replay trajectory")
@@ -139,7 +142,8 @@ def _episode(profile, session):
     for i, (request, outcome, recorded) in enumerate(zip(requests, outcomes, evidence)):
         step, before, after, key, reward, source = recorded
         terminal = outcome.get("terminal")
-        if (step != i or request.get("step") != i or outcome.get("step") != i or
+        if (step != i or type(request.get("step")) is not int or type(outcome.get("step")) is not int or
+                request.get("step") != i or outcome.get("step") != i or
                 request.get("key") != key or outcome.get("reward") != reward or outcome.get("reward_source") != source):
             raise ValueError("Replay recording disagrees with training evidence")
         _action(key, caps)
@@ -231,11 +235,15 @@ class ReplayStore:
             result = []
             for episode, step in random.Random(seed).sample(ids, min(count,len(ids))):
                 session,before,after,action,reward,source,terminal = db.execute(
-                    "SELECT e.session,t.before,t.after,t.action,t.reward,t.source,t.terminal FROM transitions t JOIN episodes e ON e.ordinal=t.episode WHERE t.episode=? AND t.step=?",
-                    (episode,step)).fetchone()
+                    "SELECT e.session,CASE WHEN length(t.before)<=? THEN t.before END,CASE WHEN length(t.after)<=? THEN t.after END,t.action,t.reward,t.source,t.terminal FROM transitions t JOIN episodes e ON e.ordinal=t.episode WHERE t.episode=? AND t.step=?",
+                    (MAX_FRAME_BYTES,MAX_FRAME_BYTES,episode,step)).fetchone()
                 _action(action,caps)
                 _validate_reward(reward,source,bool(terminal))
                 if terminal not in (0,1) or not isinstance(before,bytes) or not isinstance(after,bytes) or max(len(before),len(after))>MAX_FRAME_BYTES:
                     raise ValueError("Invalid stored replay transition")
+                with closing(self.profile.connect()) as evidence_db:
+                    recorded = evidence_db.execute("SELECT before_hash,after_hash,key,reward,reward_source FROM evidence WHERE session=? AND step=?", (session,step)).fetchone()
+                if recorded != (hashlib.sha256(before).hexdigest(),hashlib.sha256(after).hexdigest(),action,reward,source):
+                    raise ValueError("Stored replay transition disagrees with training evidence")
                 result.append(Transition(session,step,before,after,action,reward,source,bool(terminal)))
             return result
