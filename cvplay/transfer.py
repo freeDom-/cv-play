@@ -1,4 +1,4 @@
-"""Controlled candidate-only transfer to the moving fixture's initial click task."""
+"""Controlled candidate-only transfer to the independent distractor fixture's initial click task."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from hashlib import sha256
@@ -10,19 +10,19 @@ from .core import Skill
 from .discovery import RelativeActionModel
 from .engine import run_episode
 from .knowledge_library import KnowledgeLibrary,_entry
-from .moving import MovingPuzzle
+from .transfer_game import TransferChallenge
 from .reasoning_artifacts import ReasoningArtifacts
 from .storage import Profile,canonical
 from .replay import _frame,_read,MAX_LOG_BYTES,_action,DIGEST
 
-GAME="moving"
-CAPS=capabilities_for(MovingPuzzle)
+GAME="transfer-challenge"
+CAPS=capabilities_for(TransferChallenge)
 MAX_CANDIDATES=16
 GOAL="Achieve the first native objective"
 
 
 def _run(profile,seed,*,skills=None,model=None,learn=False):
-    env=MovingPuzzle()
+    env=TransferChallenge()
     try:
         env.reset(seed)
     except BaseException:

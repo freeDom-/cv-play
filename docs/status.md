@@ -231,7 +231,7 @@ Explicitly export exact historical declarative champion snapshots from supported
 
 ## PR #47 — Controlled cross-game skill transfer
 
-Validate capability-compatible source candidates in the moving reference game's initial click objective, comparing with the existing relative learner trained from scratch under the same eight-action budget. Frozen development and public holdout runs measure native reward and abstention. This is one subtask, not full-game transfer; no transferred reward or champion promotion.
+Validate capability-compatible source candidates in an independent transfer reference game's initial click objective with larger irrelevant objects, comparing with the existing relative learner trained from scratch under the same eight-action budget. Frozen development and public holdout runs measure native reward and abstention. This is one subtask, not full-game transfer; no transferred reward or champion promotion.
 
 ## PR #48 — Isolated parallel rollout workers
 
