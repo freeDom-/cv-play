@@ -9,6 +9,7 @@ import re
 import sqlite3
 
 import torch
+from PIL import __version__ as pillow_version
 
 from .actions import capabilities_for
 from .algorithms import create_algorithm
@@ -16,7 +17,7 @@ from .benchmark_games import SPLIT_SEEDS, TimingPlatformer, ResourceWorkshop
 from .benchmarks import RandomBaseline
 from .demo import DemoGame
 from .engine import run_episode
-from .neural import ENCODER, NeuralPolicy, validate_seed
+from .neural import ENCODER, NeuralPolicy, validate_seed, resolve_device
 from .puzzle import GatePuzzle
 from .replay import ReplayStore
 from .storage import Profile, canonical
@@ -31,6 +32,24 @@ MAX_PAYLOAD = 2 * 1024 * 1024
 MAX_CHECKPOINTS = 16
 MAX_TOTAL = 16 * 1024 * 1024
 DIGEST = re.compile(r"[a-f0-9]{64}")
+
+
+def state_digest(policy):
+    return sha256(canonical(policy.export_state()).encode()).hexdigest()
+
+
+class ReadOnlyNeuralProfile:
+    def __init__(self,root):
+        self.root = Path(root)
+
+    def connect(self):
+        path = self.root/"knowledge.sqlite3"
+        if not path.is_file() or path.is_symlink() or self.root.is_symlink():
+            raise ValueError("A matching existing neural profile is required")
+        db = sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=10)
+        db.execute("PRAGMA query_only=ON")
+        return db
+
 
 
 def game_scope(profile, game):
@@ -55,8 +74,10 @@ class NeuralCheckpoints:
     def connect(self, *, write=False):
         path = self.profile.root/"neural.sqlite3"
         if write:
+            if path.is_symlink():
+                raise ValueError("Invalid neural checkpoint path")
             return sqlite3.connect(path,timeout=10)
-        if not path.is_file():
+        if not path.is_file() or path.is_symlink():
             raise ValueError("No neural checkpoints")
         return sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=10)
 
@@ -108,6 +129,9 @@ class NeuralCheckpoints:
 def fit_replay(profile,game,*,seed=0,epochs=30,batch=32,device="cpu"):
     scope,caps = game_scope(profile,game)
     validate_seed(seed)
+    resolve_device(device)
+    if type(epochs) is not int or not 1<=epochs<=100 or type(batch) is not int or not 1<=batch<=32:
+        raise ValueError("Invalid neural fitting budget")
     store = ReplayStore(profile)
     if store.status()["scope"] != dict(schema_version=1,environment=game,capabilities=caps.describe()):
         raise ValueError("Matching imported replay data required")
@@ -116,8 +140,10 @@ def fit_replay(profile,game,*,seed=0,epochs=30,batch=32,device="cpu"):
     if not examples:
         raise ValueError("Sample has no positive native reward transitions")
     policy = create_algorithm("neural-v1",keys=caps.keys,seed=seed,device=device)
+    initial_sha256 = state_digest(policy)
     metrics = policy.fit_actions(examples,epochs=epochs)
     training = dict(method="positive-native-action-warmstart",seed=seed,batch=batch,device=device,
+                    initial_state_sha256=initial_sha256,torch_version=str(torch.__version__),pillow_version=pillow_version,
                     sample=[t.describe() for t in transitions],metrics=metrics)
     ident = NeuralCheckpoints(profile,game).save(policy,training)
     return dict(checkpoint=ident,scope=scope,training=training,promotion=False)
@@ -129,6 +155,8 @@ def evaluate_neural(profile,game,ident,*,split="holdout",max_steps=12,device="cp
     scope,caps = game_scope(profile,game)
     candidate,training = NeuralCheckpoints(profile,game).load(ident,device=device)
     initial = create_algorithm("neural-v1",keys=caps.keys,seed=candidate.seed,device=device)
+    initial_verified = (training.get("initial_state_sha256")==state_digest(initial) and
+                        training.get("torch_version")==str(torch.__version__) and training.get("pillow_version")==pillow_version)
     factory,goal = GAMES[game]
     results = {name:[] for name in ("initial","candidate","random")}
     with TemporaryDirectory(prefix="cv-play-neural-eval-") as root:
@@ -161,4 +189,5 @@ def evaluate_neural(profile,game,ident,*,split="holdout",max_steps=12,device="cp
                             http_requests=sum(row["http_requests"] for row in rows))
     return dict(schema_version=1,scope=scope,checkpoint=ident,split=split,seeds=list(SPLIT_SEEDS[split]),
                 training=training,max_steps=max_steps,summary=summary,results=results,
+                initial_baseline_verified=initial_verified, evaluation_device=device,
                 split_isolation_verified=False,promotion=False,recordings_retained=False)
