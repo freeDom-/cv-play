@@ -16,9 +16,10 @@ from .algorithms import create_algorithm
 from .benchmark_games import SPLIT_SEEDS
 from .core import Action,Decision,Outcome
 from .neural import validate_seed,resolve_device
-from .neural_training import NeuralCheckpoints,ReadOnlyNeuralProfile,state_digest
+from .neural_training import NeuralCheckpoints,ReadOnlyNeuralProfile,state_digest,game_scope
 from .selfplay_game import TakeawayDuel,GAME,MAX_PLIES
 from .storage import Profile,Recording,canonical
+from .replay import _read,_frame,MAX_LOG_BYTES
 
 CAPS=TakeawayDuel.action_capabilities
 GOAL="Win the visual two-player game"
@@ -26,6 +27,7 @@ MAX_GENERATIONS=4
 MAX_MATCHES=256
 ROLLOUTS=4
 DIGEST=re.compile(r"[a-f0-9]{64}")
+SESSION=re.compile(r"[a-f0-9]{32}")
 
 
 class RandomDuelPolicy:
@@ -56,7 +58,10 @@ def play_match(root,candidate,opponent,*,seed,role,sampler=None,opponent_id=None
     try:
         env.reset(seed)
         rec=Recording(Path(root))
-        initial=[env.observe(r).digest for r in (0,1)]
+        initial_observations=[env.observe(r) for r in (0,1)]
+        initial=[obs.digest for obs in initial_observations]
+        for obs in initial_observations:
+            rec.frame(obs)
         rec.event("configuration",mode="selfplay-train" if sampler else "selfplay-evaluate",
                   seed=seed,candidate_role=role,opponent=opponent_id,capabilities=CAPS.describe(),
                   initial_frames=initial)
@@ -116,7 +121,7 @@ def _summary(rows,seeds):
     for row,(seed,role) in zip(rows,expected):
         if (not isinstance(row,dict) or row.get("seed")!=seed or type(row.get("role")) is not int or row["role"]!=role
                 or type(row.get("winner")) is not int or row["winner"] not in (0,1)
-                or row.get("reward")!=(1 if row["winner"]==role else -1)
+                or type(row.get("reward")) is not int or row["reward"]!=(1 if row["winner"]==role else -1)
                 or type(row.get("plies")) is not int or not 1<=row["plies"]<=MAX_PLIES
                 or not isinstance(row.get("initial_frame"),str) or not DIGEST.fullmatch(row["initial_frame"])):
             raise ValueError("Invalid native tournament row")
@@ -159,8 +164,75 @@ def promotion_gate(report):
     return summaries["head_to_head"]["score"]>0 and summaries["candidate_random"]["score"]>=summaries["champion_random"]["score"]
 
 
+def validate_training_audit(profile,training,generation,parent,pool):
+    if (not isinstance(training,dict) or training.get("method")!="selfplay-v1" or
+            type(training.get("generation")) is not int or training["generation"]!=generation or
+            training.get("parent")!=parent or training.get("opponents")!=pool or
+            training.get("training_seeds")!=list(SPLIT_SEEDS["train"])):
+        raise ValueError("Self-play checkpoint training scope differs")
+    rows=training.get("matches")
+    if (not isinstance(rows,list) or not 16<=len(rows)<=MAX_MATCHES or len(rows)%2 or
+            training.get("updates")!=(len(rows)+ROLLOUTS-1)//ROLLOUTS):
+        raise ValueError("Invalid self-play training match budget")
+    sessions=set()
+    seeds=SPLIT_SEEDS["train"]
+    for index,row in enumerate(rows):
+        seed=seeds[(index//2)%len(seeds)]
+        role=index%2
+        rival=pool[(index//(2*len(seeds)))%len(pool)]
+        if (not isinstance(row,dict) or row.get("seed")!=seed or type(row.get("role")) is not int or row["role"]!=role
+                or row.get("opponent")!=rival or type(row.get("winner")) is not int or row["winner"] not in (0,1)
+                or type(row.get("reward")) is not int or row["reward"]!=(1 if row["winner"]==role else -1)
+                or type(row.get("plies")) is not int or not 1<=row["plies"]<=MAX_PLIES):
+            raise ValueError("Invalid self-play match audit")
+        session=row.get("session")
+        if not isinstance(session,str) or not SESSION.fullmatch(session) or session in sessions:
+            raise ValueError("Invalid or duplicate self-play session")
+        sessions.add(session)
+        path=profile.root/"sessions"/session
+        events=[json.loads(line) for line in _read(path/"events.jsonl",MAX_LOG_BYTES).splitlines()]
+        if not events or any(not isinstance(e,dict) for e in events) or any(e.get("event")=="session_error" for e in events):
+            raise ValueError("Invalid self-play recording")
+        config=[e for e in events if e.get("event")=="configuration"]
+        if len(config)!=1:
+            raise ValueError("Invalid self-play recording configuration")
+        cfg=config[0]
+        initial=cfg.get("initial_frames")
+        if (cfg.get("mode")!="selfplay-train" or cfg.get("seed")!=seed or cfg.get("candidate_role")!=role or
+                cfg.get("opponent")!=rival or cfg.get("capabilities")!=CAPS.describe() or
+                not isinstance(initial,list) or len(initial)!=2 or initial[role]!=row.get("initial_frame")):
+            raise ValueError("Self-play recording scope differs")
+        for digest in initial:
+            if not isinstance(digest,str) or not DIGEST.fullmatch(digest):
+                raise ValueError("Invalid duel initial frame")
+            _frame(path,digest+".png",digest)
+        end=events[-1]
+        if (end.get("event")!="match_end" or end.get("terminal") is not True or end.get("reward_source")!="native" or
+                end.get("winner")!=row["winner"] or end.get("candidate_reward")!=row["reward"] or end.get("plies")!=row["plies"]):
+            raise ValueError("Self-play terminal result differs")
+        acts=[e for e in events if e.get("event") in ("action_request","action_result")]
+        if len(acts)!=2*row["plies"]:
+            raise ValueError("Incomplete self-play action audit")
+        for ply in range(row["plies"]):
+            request,outcome=acts[2*ply:2*ply+2]
+            terminal=ply==row["plies"]-1
+            if (request.get("event")!="action_request" or outcome.get("event")!="action_result" or
+                    request.get("ply")!=ply or outcome.get("ply")!=ply or
+                    request.get("role")!=ply%2 or outcome.get("role")!=ply%2 or
+                    outcome.get("terminal") is not terminal or outcome.get("reward_source")!="native" or
+                    outcome.get("winner")!=(row["winner"] if terminal else None)):
+                raise ValueError("Invalid self-play action audit")
+            CAPS.authorize(Action(request.get("key")))
+            _frame(path,request.get("before"),request.get("before_hash"))
+            name=outcome.get("after")
+            if not isinstance(name,str) or not name.endswith(".png"):
+                raise ValueError("Invalid self-play result frame")
+            _frame(path,name,name[:-4])
+
+
 class SelfplayStore:
     def __init__(self,profile):
+        game_scope(profile,GAME)
         self.profile=profile
 
     def connect(self,*,write=False):
@@ -176,6 +248,9 @@ class SelfplayStore:
     def initialize(self,ident):
         if not isinstance(ident,str) or not DIGEST.fullmatch(ident):
             raise ValueError("Invalid initial checkpoint")
+        _,training=NeuralCheckpoints(self.profile,GAME).load(ident)
+        if training.get("method")!="selfplay-initial":
+            raise ValueError("Invalid initial self-play checkpoint")
         with closing(self.connect(write=True)) as db,db:
             db.execute("CREATE TABLE IF NOT EXISTS generations (generation INTEGER PRIMARY KEY,checkpoint TEXT NOT NULL UNIQUE,parent TEXT,promoted INTEGER NOT NULL,report TEXT)")
             db.execute("BEGIN IMMEDIATE")
@@ -183,10 +258,21 @@ class SelfplayStore:
                 raise ValueError("Self-play store already initialized")
             db.execute("INSERT INTO generations VALUES (0,?,NULL,1,NULL)",(ident,))
 
-    def commit(self,generation,ident,parent,report):
+    def commit(self,generation,ident,parent,*,device="cpu"):
         if (type(generation) is not int or not 1<=generation<=MAX_GENERATIONS or
                 any(not isinstance(v,str) or not DIGEST.fullmatch(v) for v in (ident,parent))):
             raise ValueError("Invalid self-play generation")
+        history=self.generations()
+        pool=[row["checkpoint"] for row in history if row["promoted"]]
+        if len(history)!=generation or pool[-1]!=parent:
+            raise RuntimeError("Self-play champion or generation changed")
+        checkpoints=NeuralCheckpoints(self.profile,GAME)
+        candidate,training=checkpoints.load(ident,device=device)
+        validate_training_audit(self.profile,training,generation,parent,pool)
+        current,_=checkpoints.load(parent,device=device)
+        report=dict(head_to_head=tournament(candidate,current,split="development"),
+                    candidate_random=tournament(candidate,None,split="development",random_opponent=True),
+                    champion_random=tournament(current,None,split="development",random_opponent=True))
         promoted=promotion_gate(report)
         payload=canonical(report)
         if len(payload.encode())>1024*1024:
@@ -219,7 +305,7 @@ class SelfplayStore:
                 if not isinstance(payload,str):
                     raise ValueError("Missing self-play promotion report")
                 report=json.loads(payload)
-                if bool(promoted)!=promotion_gate(report):
+                if canonical(report)!=payload or bool(promoted)!=promotion_gate(report):
                     raise ValueError("Self-play promotion history differs")
             if promoted:
                 champion=ident
@@ -271,11 +357,7 @@ def train_selfplay(root,*,generations=2,matches=256,seed=0,device="cpu"):
                       seed=seed,device=device,torch_version=str(torch.__version__),pillow_version=pillow_version,
                       training_seeds=list(seeds),matches=audit,updates=trainer.updates)
         ident=checkpoints.save(candidate,training)
-        current=frozen[champion_id]
-        report=dict(head_to_head=tournament(candidate,current,split="development"),
-                    candidate_random=tournament(candidate,None,split="development",random_opponent=True),
-                    champion_random=tournament(current,None,split="development",random_opponent=True))
-        if store.commit(generation,ident,champion_id,report):
+        if store.commit(generation,ident,champion_id,device=device):
             champion_id=ident
             pool.append(ident)
     return dict(initial=initial_id,champion=champion_id,generations=store.generations(),
@@ -290,7 +372,15 @@ def evaluate_selfplay(root,*,split="holdout",device="cpu"):
     rows=SelfplayStore(profile).generations()
     initial_id=rows[0]["checkpoint"]
     champion_id=next(r["checkpoint"] for r in reversed(rows) if r["promoted"])
-    initial,_=checkpoints.load(initial_id,device=device)
+    initial,initial_training=checkpoints.load(initial_id,device=device)
+    if initial_training.get("method")!="selfplay-initial":
+        raise ValueError("Invalid initial self-play checkpoint")
+    pool=[initial_id]
+    for row in rows[1:]:
+        _,training=checkpoints.load(row["checkpoint"],device=device)
+        validate_training_audit(profile,training,row["generation"],row["parent"],pool)
+        if row["promoted"]:
+            pool.append(row["checkpoint"])
     champion,_=checkpoints.load(champion_id,device=device)
     report=dict(head_to_head=tournament(champion,initial,split=split),
                 champion_random=tournament(champion,None,split=split,random_opponent=True),
