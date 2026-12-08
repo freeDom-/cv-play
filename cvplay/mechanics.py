@@ -2,7 +2,7 @@
 from collections import Counter
 from contextlib import closing
 from dataclasses import asdict
-from itertools import islice, product
+from itertools import product
 import json
 import re
 import time
@@ -119,13 +119,15 @@ class MechanicsStore:
             raise ValueError("Unknown mechanics report")
         return json.loads(row[0])
 
-    def discover(self, game, factory, goal, *, length=2, limit=8, trials=2, model=None):
+    def discover(self, game, factory, goal, *, length=2, limit=8, trials=2, model=None, refine=None):
         if (not isinstance(game, str) or not IDENT.fullmatch(game) or
                 type(length) is not int or not 2 <= length <= 3 or
                 type(limit) is not int or not 1 <= limit <= MAX_CANDIDATES or
                 type(trials) is not int or not 2 <= trials <= 4 or
                 not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 1000):
             raise ValueError("Invalid mechanics discovery settings")
+        if refine is not None and model is not None:
+            raise ValueError("Refinement uses offline bounded search")
         self.profile.check_environment(game)
         caps = capabilities_for(factory)
         excluded = set(self.profile.evaluation_seeds(EVALUATION_SEEDS))
@@ -145,16 +147,28 @@ class MechanicsStore:
             raise ValueError("No authorized experiment actions")
         for action in catalog:
             caps.authorize(action)
+        tested = set()
+        if refine is not None:
+            previous = self.get(refine)
+            if (previous["game"] != game or previous["capabilities"] != caps.describe() or
+                    previous["catalog"] != [action_dict(a) for a in catalog] or
+                    previous["catalog_frame"] != obs.digest or previous["seeds"] != seeds or
+                    previous.get("length") != length):
+                raise ValueError("Refinement scope changed")
+            for seq in previous["tested_sequences"]:
+                checked, = parse_sequences({"sequences":[seq]},len(catalog),length,1)
+                tested.add(checked)
         if model is not None:
             raw = model.propose_sequences(obs, caps, catalog, goal, length=length, limit=limit)
         else:
-            # Search a bounded prefix. For large catalogs, choose a small prefix
-            # whose Cartesian product fits the trial budget rather than always
-            # varying only the last action.
-            width = min(len(catalog), max(1, int(limit ** (1/length))))
-            while width < len(catalog) and (width+1)**length <= limit:
-                width += 1
-            raw = {"sequences": [list(seq) for seq in islice(product(range(width), repeat=length), limit)]}
+            # At most 8**3 sequences. Grow coverage across catalog indices
+            # and never revisit a sequence in this refinement lineage.
+            search = sorted(product(range(len(catalog)), repeat=length),
+                            key=lambda seq: (max(seq), sum(seq), seq))
+            remaining = [seq for seq in search if seq not in tested][:limit]
+            if not remaining:
+                raise ValueError("All sequences in this scope have been tested")
+            raw = {"sequences": [list(seq) for seq in remaining]}
         sequences = parse_sequences(raw, len(catalog), length, limit)
         self.profile.bind_environment(game)
         hypotheses = []
@@ -162,11 +176,16 @@ class MechanicsStore:
             actions = tuple(catalog[i] for i in sequence)
             ablations = tuple(dict.fromkeys(actions[:i]+actions[i+1:] for i in range(length)))
             observations = []
-            for seed in seeds:
-                candidate = _run(factory,self.profile,seed,caps,actions)
-                controls = [_run(factory,self.profile,seed,caps,control) for control in ablations]
+            arms = (actions, *ablations)
+            for index,seed in enumerate(seeds):
+                order = list(range(len(arms)))
+                shift = index % len(arms)
+                order = order[shift:]+order[:shift]
+                results = {i:_run(factory,self.profile,seed,caps,arms[i]) for i in order}
+                candidate = results[0]
+                controls = [results[i] for i in range(1,len(arms))]
                 observations.append(dict(seed=seed,candidate=candidate,controls=controls,
-                                         verdict=_verdict(candidate,controls)))
+                                         execution_order=order,verdict=_verdict(candidate,controls)))
             counts = dict(Counter(row["verdict"] for row in observations))
             if counts.get("supported",0) == trials:
                 status = "supported"
@@ -183,7 +202,9 @@ class MechanicsStore:
         report = dict(id=ident,schema_version=1,game=game,capabilities=caps.describe(),
                       proposal_source="multimodal" if model is not None else "bounded_search",
                       catalog=[action_dict(action) for action in catalog],catalog_frame=obs.digest,
-                      seeds=seeds,hypotheses=hypotheses,promotion=False,
+                      seeds=seeds,length=length,parent=refine,
+                      tested_sequences=[list(seq) for seq in sorted(tested | set(sequences))],
+                      hypotheses=hypotheses,promotion=False,
                       reward_source="native",scope="resettable reference environment")
         with closing(self.profile.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
