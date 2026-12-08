@@ -91,6 +91,13 @@ def _main(argv=None):
         job.add_argument("id")
         if command == "training-recover":
             job.add_argument("--confirm", action="store_true", required=True)
+    for command in ("plan-play-demo", "plan-benchmark"):
+        plan_parser = sub.add_parser(command, help="Execute or benchmark a bounded declarative plan")
+        plan_parser.add_argument("spec", type=Path)
+        plan_parser.add_argument("--game", choices=game_choices, required=True)
+        plan_parser.add_argument("--steps", type=int, default=30)
+        if command == "plan-play-demo":
+            plan_parser.add_argument("--seed", type=int, default=0)
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
@@ -332,6 +339,26 @@ def _main(argv=None):
                 tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
                 action = tool.propose(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
                 print(json.dumps(dict(key=action.key if action else None)))
+    elif args.command.startswith("plan-"):
+        from .plans import Plan, benchmark_plan
+        from .actions import capabilities_for
+        if not 1 <= args.steps <= 1000:
+            parser.error("Invalid plan step limit")
+        plan = Plan.load(args.spec)
+        plan.validate_scope(capabilities_for(games[game][0]))
+        if args.command == "plan-benchmark":
+            print(json.dumps(benchmark_plan(profile, game, games[game][0], games[game][1], plan,
+                                            max_steps=args.steps), indent=2))
+        else:
+            profile.bind_environment(game)
+            env = games[game][0]()
+            try:
+                env.reset(args.seed)
+            except BaseException:
+                env.close()
+                raise
+            print(json.dumps(asdict(run_episode(env, profile, None, games[game][1], plan=plan,
+                                                max_steps=args.steps, mode="plan-play"))))
     elif args.command.startswith("training-"):
         from .training import TrainingJobs, TrainingSpec
         store = TrainingJobs(profile)

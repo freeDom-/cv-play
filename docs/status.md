@@ -132,3 +132,9 @@ Review: skip already-scheduled hypothesis IDs before consuming a discovery limit
 Baseline PR #15 merged at `2b03a29`, reviewed CI 204 regular tests and all five Docker cases passed. Add TicTacToe as an independent visual board-game adapter with seeded opponents, native legal/illegal outcomes and terminal win/loss/draw. Integrate with generic training, durable jobs, experiments and reference tool workflows. Rules stay inside the adapter. Strategic learning and credit assignment remain open; the fixture validates the environment contract, not universal mastery. New CI required.
 
 Review: align cell mapping with screenshot pixel coordinates, reject clicks on rendered grid lines without an opponent move, centralize CLI game choices and derive extended-action availability from factory capabilities. Clarify that default evaluation seeds are not exhaustive for randomized games. Added grid-line regression.
+
+## Composable declarative plans — after PR #16
+
+Baseline PR #16 merged at `ea65b69`, reviewed CI 210 regular tests and all five Docker cases passed. Add bounded ordered plans with v1–v4 skills, whole-plan scope validation, fresh observations per step, native reward/visual postconditions, fail-closed execution and paired frozen reference benchmarking. No learning or promotion from plans, no live CLI activation. New CI required.
+
+Review: require a pending step with matching observation geometry/hash and exact executed action before advancing; reject duplicate JSON fields in plan files and alternate paired benchmark arm order with explicit version/scope/seed reporting. Added cursor and parser regression tests.
