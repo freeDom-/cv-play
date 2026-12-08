@@ -27,13 +27,14 @@ class LatestFrame:
         self._closed = False
         self._failure = None
         self._duplicates = 0
+        self._discarded = False
 
     def publish(self, observation):
         if (not isinstance(observation, Observation) or
                 type(observation.png) is not bytes or
                 not 0 < len(observation.png) <= MAX_FRAME_BYTES or
                 type(observation.captured_at) not in (int, float) or
-                not math.isfinite(observation.captured_at)):
+                not math.isfinite(observation.captured_at) or observation.captured_at < 0):
             raise ValueError("Invalid streamed observation")
         digest = observation.digest
         with self._condition:
@@ -58,6 +59,12 @@ class LatestFrame:
                 self._failure = failure
                 self._condition.notify_all()
 
+    def discard(self):
+        """Latch cancellation for consumers without hiding a later worker failure."""
+        with self._condition:
+            self._discarded = True
+            self._condition.notify_all()
+
     def read(self, after=0, *, timeout=0.1, max_age_ms=1000):
         """Return a newer fresh frame, or None on timeout/normal closure."""
         if (type(after) is not int or after < 0 or
@@ -69,6 +76,8 @@ class LatestFrame:
             while True:
                 if self._failure is not None:
                     raise RuntimeError("Capture worker failed") from self._failure
+                if self._discarded:
+                    return None
                 frame = self._frame
                 now = time.monotonic()
                 if (frame is not None and frame.sequence > after and
@@ -124,7 +133,7 @@ class CaptureStream:
         try:
             deadline = time.monotonic() + self._seconds
             source = self._factory()
-            for _ in range(self._max_frames):
+            for index in range(self._max_frames):
                 before = time.monotonic()
                 if self._stop.is_set() or before >= deadline:
                     break
@@ -137,7 +146,8 @@ class CaptureStream:
                     self._capture_count += 1
                     self._capture_total += elapsed
                     self._capture_max = max(self._capture_max, elapsed)
-                self._stop.wait(max(0, min(self._interval - elapsed, deadline - time.monotonic())))
+                if index + 1 < self._max_frames:
+                    self._stop.wait(max(0, min(self._interval - elapsed, deadline - time.monotonic())))
         except BaseException as exc:
             failure = exc
         finally:
@@ -154,6 +164,7 @@ class CaptureStream:
             raise ValueError("Invalid shutdown timeout")
         with self._lock:
             self._stop.set()
+            self.frames.discard()
             thread = self._thread
         if thread is None:
             self.frames.close()

@@ -135,3 +135,13 @@ def test_demo_accounting_and_cli(capsys):
 def test_limits(kwargs):
     with pytest.raises(ValueError):
         CaptureStream(lambda: None, **kwargs)
+
+
+def test_discard_invalidates_pending_frame_without_hiding_failure():
+    slot = LatestFrame()
+    slot.publish(observation())
+    slot.discard()
+    assert slot.read(timeout=0) is None
+    slot.close(ValueError("failed after stop"))
+    with pytest.raises(RuntimeError, match="worker failed"):
+        slot.read(timeout=0)
