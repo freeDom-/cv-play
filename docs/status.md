@@ -248,3 +248,7 @@ Collect one verified native training dataset using isolated workers, then fit fo
 ## PR #52 — Bounded asynchronous capture
 
 A single-slot latest-frame mailbox allows independent consumers to skip outdated frames. Equal digests refresh capture identity and timestamp, not action authority. Capture sources are constructed, used and closed on one worker thread; failures wake consumers and shutdown timeouts are explicit. The offline clock-driven diagnostic `cv-play capture-demo --frames 20 --interval-ms 50 --consumer-ms 100` reports capture latency, frame age, duplicate and skipped frames, and throughput. No action dispatch, live Windows capture thread, model calls, recording or promotion. Native capture cancellation and hybrid gameplay integration remain future work.
+
+## PR #53 — Hybrid real-time gameplay foundation
+
+One bounded asynchronous reasoning callback and a fast local skill path share immutable frame identities. The environment stays on its owner thread. Exact frame/geometry, action generation, freshness, cancellation and authorization checks precede dispatch. Conflicting simultaneous proposals abstain. Offline API only, with bounded request budgets; no native desktop CLI activation, neural updates, model gateway configuration or learning promotion. A blocked callback cannot be forcibly interrupted by Python and shutdown reports this explicitly.

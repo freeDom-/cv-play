@@ -1,0 +1,193 @@
+"""Bounded hybrid proposals with owner-thread capture and action dispatch."""
+from dataclasses import dataclass
+import threading
+import time
+
+from .actions import capabilities_for
+from .capture_stream import LatestFrame
+from .reactive import freeze, propose
+
+
+@dataclass(frozen=True)
+class Proposal:
+    frame: object
+    action: object
+    generation: int
+
+
+class Reasoner:
+    """One outstanding request and one result; never holds an environment."""
+    def __init__(self, decide):
+        if not callable(decide):
+            raise ValueError("Invalid reasoning callback")
+        self.decide = decide
+        self.condition = threading.Condition()
+        self.pending = None
+        self.result = None
+        self.busy = False
+        self.closed = False
+        self.failure = None
+        self.requests = 0
+        self.thread = threading.Thread(target=self._run, daemon=True, name="cv-play-reasoner")
+        self.thread.start()
+
+    def submit(self, frame, generation):
+        with self.condition:
+            if self.failure:
+                raise RuntimeError("Reasoning worker failed") from self.failure
+            if self.closed or self.busy or self.pending is not None or self.result is not None:
+                return False
+            self.pending = (frame, generation)
+            self.requests += 1
+            self.condition.notify()
+            return True
+
+    def poll(self):
+        with self.condition:
+            if self.failure:
+                raise RuntimeError("Reasoning worker failed") from self.failure
+            result, self.result = self.result, None
+            return result
+
+    def _run(self):
+        while True:
+            with self.condition:
+                self.condition.wait_for(lambda: self.closed or self.pending is not None)
+                if self.closed:
+                    return
+                frame, generation = self.pending
+                self.pending = None
+                self.busy = True
+            try:
+                action = self.decide(frame.observation)
+            except BaseException as exc:
+                with self.condition:
+                    self.failure = exc
+                    self.busy = False
+                    self.condition.notify_all()
+                return
+            with self.condition:
+                self.busy = False
+                if not self.closed:
+                    self.result = Proposal(frame, action, generation)
+                self.condition.notify_all()
+
+    def stop(self, timeout=1):
+        with self.condition:
+            self.closed = True
+            self.pending = self.result = None
+            self.condition.notify_all()
+        self.thread.join(timeout)
+        if self.thread.is_alive():
+            raise TimeoutError("Reasoning callback still running; no input authority")
+
+
+def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
+               max_age_ms=100, max_actions=32, max_requests=32, cancelled=None):
+    """Experimental offline scheduler. Callback receives only immutable pixels.
+
+    Exact fresh-frame and generation checks precede owner-thread dispatch.
+    A late callback cannot dispatch or modify the environment. No learning,
+    recording or automatic promotion; caller must use a trusted callback.
+    """
+    worker = None
+    mailbox = LatestFrame()
+    try:
+        if (type(seconds) not in (int,float) or not .1 <= seconds <= 120 or
+                type(interval_ms) is not int or not 10 <= interval_ms <= 1000 or
+                type(max_age_ms) is not int or not 10 <= max_age_ms <= 1000 or
+                type(max_actions) is not int or not 1 <= max_actions <= 256 or
+                type(max_requests) is not int or not 0 <= max_requests <= 256 or
+                (cancelled is not None and not callable(cancelled))):
+            raise ValueError("Invalid hybrid limits")
+        caps = capabilities_for(env)
+        skills = freeze(skills,caps) if skills else ()
+        worker = Reasoner(decide)
+        start = time.monotonic()
+        deadline = start+seconds
+        generation = ticks = local_actions = reasoning_actions = stale = conflicts = 0
+        reward = 0.0
+        known = False
+        terminal = False
+        stop = "deadline"
+        latched = False
+
+        def stopping():
+            nonlocal latched
+            latched = latched or bool(cancelled and cancelled())
+            return latched or time.monotonic() >= deadline
+
+        def fresh(frame):
+            age = time.monotonic()-frame.observation.captured_at
+            return 0 <= age <= max_age_ms/1000
+
+        while not stopping() and generation < max_actions:
+            tick_start = time.monotonic()
+            ticks += 1
+            frame = mailbox.publish(env.observe())
+            result = worker.poll()
+            candidate = None
+            local = propose(frame.observation,skills,caps) if skills else None
+            if result is not None:
+                if (result.generation != generation or not fresh(result.frame) or
+                        result.frame.digest != frame.digest or
+                        result.frame.observation.geometry != frame.observation.geometry):
+                    stale += 1
+                elif result.action is not None:
+                    caps.authorize(result.action)
+                    candidate = result
+            if local is not None:
+                caps.authorize(local)
+                if candidate is not None and candidate.action != local:
+                    conflicts += 1
+                    candidate = None
+                    local = None
+                else:
+                    candidate = Proposal(frame,local,generation)
+            if candidate is None and local is None and worker.requests < max_requests and fresh(frame):
+                worker.submit(frame,generation)
+            if candidate is not None:
+                if not stopping():
+                    check = mailbox.publish(env.observe())
+                    if (candidate.frame.digest != check.digest or
+                            candidate.frame.observation.geometry != check.observation.geometry or
+                            not fresh(candidate.frame) or not fresh(check)):
+                        stale += 1
+                    else:
+                        if capabilities_for(env) != caps:
+                            raise RuntimeError("Hybrid capability scope changed")
+                        caps.authorize(candidate.action)
+                        if not stopping() and fresh(candidate.frame) and fresh(check):
+                            outcome = env.act(candidate.action)
+                            generation += 1
+                            if local is not None:
+                                local_actions += 1
+                            else:
+                                reasoning_actions += 1
+                            if outcome.reward is not None:
+                                known = True
+                                reward += outcome.reward
+                            terminal = outcome.terminal
+                            if terminal:
+                                stop = "terminal"
+                                break
+            if generation >= max_actions:
+                stop = "action budget"
+                break
+            remaining = min(interval_ms/1000-(time.monotonic()-tick_start),deadline-time.monotonic())
+            if remaining > 0:
+                time.sleep(remaining)
+        if latched:
+            stop = "cancelled"
+        return dict(actions=generation,local_actions=local_actions,
+                    reasoning_actions=reasoning_actions,reasoning_requests=worker.requests,
+                    ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
+                    reward=reward if known else None,stop=stop,
+                    elapsed_seconds=time.monotonic()-start,promotion=False)
+    finally:
+        mailbox.close()
+        try:
+            env.close()
+        finally:
+            if worker is not None:
+                worker.stop()
