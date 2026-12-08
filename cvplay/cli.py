@@ -45,6 +45,13 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    tune=sub.add_parser("tuning-train",help="Bounded neural algorithm and hyperparameter search")
+    tune.add_argument("--workers",type=int,default=2)
+    tune.add_argument("--seed",type=int,default=0)
+    tune.add_argument("--device",choices=("cpu","cuda"),default="cpu")
+    tune_eval=sub.add_parser("tuning-evaluate",help="Validate development selection and frozen holdout performance")
+    tune_eval.add_argument("id")
+    tune_eval.add_argument("--device",choices=("cpu","cuda"),default="cpu")
     for command in ("batch-collect","batch-benchmark"):
         batch=sub.add_parser(command,help="Frozen shared neural inference across isolated workers")
         batch.add_argument("--source",type=Path,required=True)
@@ -458,6 +465,21 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command in ("tuning-train","tuning-evaluate"):
+        if default_profile:
+            parser.error("Specify a separate --profile for tuning")
+        try:
+            from .tuning import train_tuning,evaluate_tuning
+            report=(train_tuning(args.profile,workers=args.workers,seed=args.seed,device=args.device)
+                    if args.command=="tuning-train" else evaluate_tuning(args.profile,args.id,device=args.device))
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for neural tuning")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command in ("batch-collect","batch-benchmark"):
         from .batched_inference import collect_batched,benchmark_batched
         if args.command=="batch-collect" and default_profile:

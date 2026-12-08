@@ -54,12 +54,14 @@ class EpsilonPolicy:
 
 
 class DQNTrainer:
-    def __init__(self,policy):
+    def __init__(self,policy,*,learning_rate=.003):
+        if type(learning_rate) not in (int,float) or not 0<learning_rate<=.01:
+            raise ValueError("Invalid DQN learning rate")
         self.policy=policy
         self.target=create_algorithm("neural-v1",keys=policy.keys,seed=policy.seed,device=str(policy.device))
         self.target.network.load_state_dict(policy.network.state_dict())
         self.target.network.requires_grad_(False).eval()
-        self.optimizer=torch.optim.Adam(policy.network.parameters(),lr=.003)
+        self.optimizer=torch.optim.Adam(policy.network.parameters(),lr=learning_rate)
         self.updates=0
 
     def update(self,transitions):
