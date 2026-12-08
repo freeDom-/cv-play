@@ -141,9 +141,16 @@ def _main(argv=None):
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
+    health = sub.add_parser("profile-health", help="Check an idle profile without creating it")
+    health.add_argument("--quota-mib", type=int, default=1024)
+    native = sub.add_parser("windows-check", help="Supervised local capture and optional test tap")
+    native.add_argument("--hwnd", type=int, required=True)
+    native.add_argument("--test-key")
+    native.add_argument("--authorize", action="store_true", required=True)
     sub.add_parser("windows", help="List available Windows game windows")
     live = sub.add_parser("live", help="Experimental foreground Windows gameplay")
     live.add_argument("--hwnd", type=int, required=True)
+    live.add_argument("--stop-file", type=Path, help="Absolute path of a cooperative stop sentinel")
     live.add_argument("--keys", required=True, help="Comma-separated authorized keys")
     live.add_argument("--actions", default="", help="Opt-in comma-separated hold,chord,move,click,scroll,drag")
     live.add_argument("--buttons", default="", help="Explicit mouse button allowlist, e.g. left,right")
@@ -246,6 +253,29 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command == "profile-health":
+        from .integration import profile_health
+        if not 1 <= args.quota_mib <= 1024**2:
+            parser.error("Expected quota in MiB between 1 and 1048576")
+        report = profile_health(args.profile, args.quota_mib * 1024**2)
+        print(json.dumps(report, indent=2))
+        if not report["passed"]:
+            raise SystemExit(1)
+        return
+    if args.command == "windows-check":
+        import sys
+        from .core import Action
+        from .integration import capture_probe
+        if sys.platform != "win32":
+            parser.error("Native Windows Python is required")
+        if args.hwnd <= 0 or args.test_key == "f12":
+            parser.error("Invalid handle or reserved F12 key")
+        if args.test_key is not None:
+            Action(args.test_key)
+        print("Focus the authorized test window now. F12 stops input.", flush=True)
+        time.sleep(5)
+        print(json.dumps(capture_probe(args.hwnd, args.test_key), indent=2))
+        return
     if args.command == "windows":
         from .windows import list_windows
         for hwnd, title in list_windows():
@@ -612,10 +642,17 @@ def _main(argv=None):
         ActionCapabilities(keys, extended, buttons)
         if not keys and not extended:
             parser.error("At least one input capability is required")
+        if args.stop_file is not None:
+            from .integration import stop_requested
+            if not args.stop_file.is_absolute() or stop_requested(args.stop_file):
+                parser.error("Stop sentinel must be an absent absolute path in an existing private directory")
         print("Focus the authorized game window now. Press F12 to latch a stop request.", flush=True)
         time.sleep(5)
         version, skills = profile.champion()
-        env = WindowsGame(args.hwnd, keys, extended=extended, buttons=buttons)
+        options = {"extended": extended, "buttons": buttons}
+        if args.stop_file is not None:
+            options["stop_file"] = args.stop_file
+        env = WindowsGame(args.hwnd, keys, **options)
         try:
             profile.bind_environment("windows")
         except BaseException:
