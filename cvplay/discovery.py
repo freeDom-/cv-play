@@ -27,7 +27,8 @@ def visual_points(obs):
         image = image.convert("RGB")
         image.thumbnail((32, 24), Image.Resampling.NEAREST)
         w, h = image.size
-        colors = [tuple(v // 32 for v in pixel) for pixel in image.getdata()]
+        colors = [tuple(v // 32 for v in image.getpixel((x, y)))
+                  for y in range(h) for x in range(w)]
     visited = set()
     regions = []
     for index, color in enumerate(colors):
@@ -81,13 +82,18 @@ def _directed_pairs(points):
 
 
 def _drag_samples(pairs, buttons):
-    # Diagonal enumeration balances path, duration and button diversity
-    # rather than exhausting every duration on one path first.
+    # Give a small set of distinct paths a baseline trial before varying
+    # duration and button. Then diagonally enumerate the remaining samples.
+    if not pairs or not buttons:
+        return
+    initial = min(3, len(pairs))
+    for p, q in pairs[:initial]:
+        yield p, q, DURATIONS[0], buttons[0]
     for rank in range(len(pairs) + len(DURATIONS) + len(buttons) - 2):
         for i in range(min(rank+1, len(pairs))):
             for d in range(min(rank-i+1, len(DURATIONS))):
                 b = rank-i-d
-                if b < len(buttons):
+                if b < len(buttons) and not (i < initial and d == b == 0):
                     p, q = pairs[i]
                     yield p, q, DURATIONS[d], buttons[b]
 
