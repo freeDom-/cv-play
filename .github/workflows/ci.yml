@@ -31,3 +31,19 @@ jobs:
           echo "CVPLAY_TEST_IMAGE=$(docker image inspect --format '{{.Id}}' python:3.12-slim)" >> "$GITHUB_ENV"
       - name: Test real isolation and approved-tool playback
         run: python -m pytest -q tests/test_tools.py tests/test_tool_workflow.py tests/test_action_tools.py -k real_docker
+  external-games:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+      PYGAME_HIDE_SUPPORT_PROMPT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -e ".[dev,external]"
+      - run: python -c "import gymnasium, pygame"
+      - name: Test actual third-party games and learning
+        run: python -m pytest -q -s tests/test_external_games.py
