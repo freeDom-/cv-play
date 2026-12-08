@@ -1,4 +1,4 @@
-# Development status — after PR #6
+# Development status
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
@@ -71,3 +71,13 @@ Baseline: PR #8 merged into main at `a2ec2a0abb28ce9d36902a6631543f77fcfacc78`. 
 - Enable TargetPuzzle training, champion playback and resettable one-action experiments. The offline policy samples finite generic actions, without access to the hidden control mapping. It does not learn continuous coordinates or generalize to arbitrary games.
 - New regression coverage checks schema validation, evidence provenance, conflicts, capability restrictions, persistence, offline learning and CLI/experiment integration. Combined CI must verify the new branch; no local Docker or interactive Windows validation is available.
 - Next: bounded composition of validated tools and skills, benchmark-gated Python champion selection, persistent training jobs and autonomous experiment scheduling. Real endpoint testing, real-game benchmarks, stronger isolation and Windows validation remain open.
+
+
+## Adaptive visual action discovery — after PR #9
+
+Baseline: PR #9 merged at `3b01bbe2254010c4792d3bc2e5b2f50e9cb90f79`; merged push CI passed. The review restored structured actions in persisted history and filtered experiment proposals to the authorized scope.
+
+- Add a bounded adaptive offline policy using thumbnail color regions, progressively finer spatial samples and intermediate hold/drag durations; interleave action families, remember direct native outcomes and stop when state/trial budgets are exhausted. No game-specific mapping, runtime approval changes or external calls.
+- Add an independent MarkerPuzzle fixture and expose it in train/play/experiment and approved reference tool workflows. Keep existing defaults intact; `--explorer` allows comparative finite/adaptive runs on fresh profiles. Reuse the native evidence gate and immutable champion playback.
+- Regression tests specify identical finite/adaptive training settings, frozen replay, proposal authorization, state/trial bounds, native reward provenance and CLI scope/profile isolation. New CI must verify these assertions; local checkout and Docker are unavailable in this environment.
+- Remaining: independent held-out mechanics, moving targets and relative skills, durable training/search jobs, model-driven experiments, tool composition and benchmark-gated Python champion selection. Real endpoint and supervised Windows execution remain unverified.
