@@ -71,6 +71,14 @@ def _main(argv=None):
     credit_eval.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
     credit_eval.add_argument("--split", choices=("development", "holdout"), default="holdout")
     credit_eval.add_argument("--steps", type=int, default=40)
+    credit_eval.add_argument("--checkpoint", help="Evaluate a frozen checkpoint instead of current training state")
+    for command in ("checkpoint-save", "checkpoint-list", "checkpoint-select"):
+        cp = sub.add_parser(command, help="Manage immutable offline credit-policy snapshots")
+        cp.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
+        if command == "checkpoint-select":
+            cp.add_argument("id")
+            cp.add_argument("--expected-generation", type=int, required=True)
+            cp.add_argument("--confirm", action="store_true", required=True)
     reserved = sub.add_parser("benchmark-train", help="Train on reserved seeds in a new profile")
     reserved.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
     reserved.add_argument("--steps", type=int, default=40)
@@ -497,12 +505,22 @@ def _main(argv=None):
         else:
             report = evaluate_external(profile,game,split=args.split,max_steps=args.steps,authorize=args.authorize)
         print(json.dumps(report,indent=2))
+    elif args.command.startswith("checkpoint-"):
+        from .checkpoints import CheckpointStore
+        store = CheckpointStore(profile, game)
+        if args.command == "checkpoint-save":
+            report = dict(id=store.save())
+        elif args.command == "checkpoint-select":
+            report = store.select(args.id, expected_generation=args.expected_generation, confirm=args.confirm)
+        else:
+            report = store.list()
+        print(json.dumps(report, indent=2))
     elif args.command in ("credit-train", "credit-evaluate"):
         from .credit import train_credit, evaluate_credit
         if args.command == "credit-train":
             report = train_credit(profile, game, episodes=args.episodes, max_steps=args.steps)
         else:
-            report = evaluate_credit(profile, game, split=args.split, max_steps=args.steps)
+            report = evaluate_credit(profile, game, split=args.split, max_steps=args.steps, checkpoint=args.checkpoint)
         print(json.dumps(report, indent=2))
     elif args.command == "benchmark-suite":
         from .benchmarks import evaluate_frozen
