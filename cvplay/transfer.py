@@ -1,7 +1,8 @@
 """Controlled candidate-only transfer to the moving fixture's initial click task."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from dataclasses import asdict
+from hashlib import sha256
+import json
 
 from .actions import capabilities_for
 from .benchmark_games import SPLIT_SEEDS
@@ -11,7 +12,8 @@ from .engine import run_episode
 from .knowledge_library import KnowledgeLibrary,_entry
 from .moving import MovingPuzzle
 from .reasoning_artifacts import ReasoningArtifacts
-from .storage import Profile
+from .storage import Profile,canonical
+from .replay import _frame,_read,MAX_LOG_BYTES,_action,DIGEST
 
 GAME="moving"
 CAPS=capabilities_for(MovingPuzzle)
@@ -32,6 +34,29 @@ def _run(profile,seed,*,skills=None,model=None,learn=False):
         raise ValueError("Invalid transfer native evidence")
     if result.steps and result.reward not in (-1,1):
         raise ValueError("Unexpected transfer reward")
+    path=profile.root/"sessions"/result.session
+    events=[json.loads(line) for line in _read(path/"events.jsonl",MAX_LOG_BYTES).splitlines()]
+    if not events or any(not isinstance(e,dict) or e.get("event")=="session_error" for e in events):
+        raise ValueError("Invalid transfer recording")
+    cfg=[e for e in events if e.get("event")=="configuration"]
+    if len(cfg)!=1 or cfg[0].get("action_capabilities")!=CAPS.describe() or cfg[0].get("learn") is not learn or cfg[0].get("objective") is not None:
+        raise ValueError("Transfer recording scope differs")
+    end=events[-1]
+    if end.get("event")!="session_end" or end.get("steps")!=result.steps or end.get("reward")!=result.reward or end.get("terminal") is not result.terminal:
+        raise ValueError("Transfer recording totals differ")
+    actions=[e for e in events if e.get("event") in ("action_request","action_result")]
+    if len(actions)!=2*result.steps:
+        raise ValueError("Incomplete transfer recording")
+    if actions:
+        request,outcome=actions
+        if request.get("event")!="action_request" or outcome.get("event")!="action_result" or request.get("step")!=0 or outcome.get("step")!=0 or outcome.get("reward_source")!="native" or outcome.get("reward")!=result.reward or outcome.get("terminal") is not result.terminal:
+            raise ValueError("Transfer native evidence differs")
+        _action(request.get("key"),CAPS)
+        _frame(path,request.get("before"),result.initial_frame)
+        after=outcome.get("after")
+        if not isinstance(after,str) or not after.endswith(".png"):
+            raise ValueError("Invalid transfer result frame")
+        _frame(path,after,after[:-4])
     return dict(seed=seed,initial_frame=result.initial_frame,steps=result.steps,reward=result.reward,
                 terminal=result.terminal,http_requests=result.http_requests)
 
@@ -52,7 +77,12 @@ def _catalog(entries):
     if not isinstance(entries,list) or not 1<=len(entries)<=MAX_CANDIDATES:
         raise ValueError("Invalid transfer candidate budget")
     skills=[]
-    for raw in entries:
+    for row in entries:
+        if not isinstance(row,dict) or "id" not in row:
+            raise ValueError("Invalid transfer entry identity")
+        raw={k:v for k,v in row.items() if k!="id"}
+        if sha256(canonical(raw).encode()).hexdigest()!=row["id"]:
+            raise ValueError("Transfer entry checksum differs")
         skill=_entry(raw)
         if raw["game"]==GAME:
             raise ValueError("Transfer requires a different source game")
@@ -86,7 +116,7 @@ def train_transfer(root,library):
             CAPS.authorize(_entry(entry).action)
         except ValueError:
             continue
-        candidates.append(entry)
+        candidates.append(row)
     skills=_catalog(candidates)
     root.mkdir(parents=True,exist_ok=False)
     with TemporaryDirectory(prefix="cv-play-transfer-train-") as directory:
@@ -98,25 +128,68 @@ def train_transfer(root,library):
         baseline=profile.candidates()
     _paired(train_a,train_b)
     development=_evaluate(skills,baseline,SPLIT_SEEDS["development"])
-    a,b=development["summary"].values()
-    accepted=a["positive"]==len(SPLIT_SEEDS["development"]) and a["mean_reward"]>=b["mean_reward"] and _summary(train_a)["mean_reward"]>_summary(train_b)["mean_reward"]
+    training=dict(candidate=train_a,scratch=train_b,summary=dict(candidate=_summary(train_a),scratch=_summary(train_b)))
+    if _frames(training)&_frames(development):
+        raise ValueError("Transfer target train/development overlap")
+    accepted=_qualifies(training,development)
     payload=dict(schema_version=1,game=GAME,capabilities=CAPS.describe(),task="first-native-objective",
                  entries=candidates,scratch=[s.to_dict() for s in baseline],
-                 train=dict(candidate=train_a,scratch=train_b,summary=dict(candidate=_summary(train_a),scratch=_summary(train_b))),
-                 development=development,accepted=accepted,promotion=False)
+                 train=training,
+                 development=development,accepted=accepted,promotion=False,source_training_history_verified=False)
     ident=ReasoningArtifacts(root).save("transfer-v1",payload)
     return dict(artifact=ident,**payload,holdout_evaluated=False)
 
 
+def _frames(report):
+    return {row["initial_frame"] for arm in ("candidate","scratch") for row in report[arm]}
+
+
+def _qualifies(train,development):
+    a,b=development["summary"]["candidate"],development["summary"]["scratch"]
+    return (a["positive"]==len(SPLIT_SEEDS["development"]) and a["mean_reward"]>=b["mean_reward"] and
+            train["summary"]["candidate"]["mean_reward"]>train["summary"]["scratch"]["mean_reward"])
+
+
+def _validate_report(report,split):
+    if not isinstance(report,dict) or set(report)!={"candidate","scratch","summary"}:
+        raise ValueError("Invalid transfer report")
+    seeds=SPLIT_SEEDS[split]
+    for arm in ("candidate","scratch"):
+        rows=report[arm]
+        if not isinstance(rows,list) or len(rows)!=len(seeds):
+            raise ValueError("Invalid transfer episode count")
+        for seed,row in zip(seeds,rows):
+            if (not isinstance(row,dict) or set(row)!={"seed","initial_frame","steps","reward","terminal","http_requests"} or
+                    type(row["seed"]) is not int or row["seed"]!=seed or not isinstance(row["initial_frame"],str) or not DIGEST.fullmatch(row["initial_frame"]) or
+                    type(row["steps"]) is not int or row["steps"] not in (0,1) or row["terminal"] is not False or
+                    type(row["http_requests"]) is not int or row["http_requests"]!=0 or
+                    (row["steps"]==0 and row["reward"] is not None) or
+                    (row["steps"]==1 and (type(row["reward"]) not in (int,float) or row["reward"] not in (-1,1)))):
+                raise ValueError("Invalid transfer native episode")
+    _paired(report["candidate"],report["scratch"])
+    if report["summary"]!={arm:_summary(report[arm]) for arm in ("candidate","scratch")}:
+        raise ValueError("Transfer summary differs")
+
+
 def evaluate_transfer(root,ident):
     payload=ReasoningArtifacts(root).load("transfer-v1",ident)
-    if payload.get("schema_version")!=1 or payload.get("game")!=GAME or payload.get("capabilities")!=CAPS.describe() or payload.get("promotion") is not False:
+    if (set(payload)!={"schema_version","game","capabilities","task","entries","scratch","train","development","accepted","promotion","source_training_history_verified"} or
+            payload["schema_version"]!=1 or payload["game"]!=GAME or payload["capabilities"]!=CAPS.describe() or
+            payload["task"]!="first-native-objective" or payload["promotion"] is not False or
+            payload["source_training_history_verified"] is not False or type(payload["accepted"]) is not bool):
         raise ValueError("Transfer artifact scope differs")
     skills=_catalog(payload["entries"])
+    if not isinstance(payload["scratch"],list) or len(payload["scratch"])>100:
+        raise ValueError("Invalid scratch catalog")
     baseline=[Skill.parse(s) for s in payload["scratch"]]
     for skill in baseline:
         CAPS.authorize(skill.action)
+    _validate_report(payload["train"],"train")
+    _validate_report(payload["development"],"development")
+    if _frames(payload["train"])&_frames(payload["development"]) or payload["accepted"]!=_qualifies(payload["train"],payload["development"]):
+        raise ValueError("Transfer acceptance differs")
     report=_evaluate(skills,baseline,SPLIT_SEEDS["holdout"])
-    a,b=report["summary"].values()
-    return dict(artifact=ident,split="holdout",evaluation=report,validated=payload["accepted"] and a["positive"]==len(SPLIT_SEEDS["holdout"]) and a["mean_reward"]>=b["mean_reward"],
-                full_game_completed=False,promotion=False,public_holdout=True)
+    a,b=report["summary"]["candidate"],report["summary"]["scratch"]
+    overlap=len(_frames(report)&(_frames(payload["train"])|_frames(payload["development"])))
+    return dict(artifact=ident,split="holdout",evaluation=report,validated=payload["accepted"] and a["positive"]==len(SPLIT_SEEDS["holdout"]) and a["mean_reward"]>=b["mean_reward"] and overlap==0,
+                holdout_initial_frame_overlap=overlap,source_training_history_verified=False,full_game_completed=False,promotion=False,public_holdout=True)
