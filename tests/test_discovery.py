@@ -2,11 +2,11 @@ import json
 
 import pytest
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from cvplay.actions import ActionCapabilities, ExtendedAction, action_authorized
 from cvplay.core import Action, Observation, Outcome
-from cvplay.demo import ActionExplorationModel
+from cvplay.demo import ActionExplorationModel, PROBES
 from cvplay.discovery import (AdaptiveActionModel, MAX_PROPOSALS, MAX_STATES,
                               proposals, visual_points)
 from cvplay.engine import run_episode, train_iteration
@@ -123,3 +123,60 @@ def test_cli_explorer_selection_and_profile_guard(tmp_path, capsys, monkeypatch)
                    "--episodes", "6", "--iterations", "1"])
     result = json.loads(capsys.readouterr().out)
     assert result["promoted"] is None and result["candidate_score"] == 0
+
+
+def test_drag_search_spreads_budget_across_paths_durations_and_buttons():
+    obs = MarkerPuzzle().observe()
+    caps = ActionCapabilities(("a", "s", "d"), ("hold", "chord", "move", "click", "scroll", "drag"),
+                              ("left", "right", "middle"))
+    # Within the first 60 total proposals, drag gets only a small share.
+    early = list(proposals(obs, caps))[:60]
+    drags = [a for a in early if isinstance(a, ExtendedAction) and a.kind == "drag"]
+    assert len({(a.point, a.end) for a in drags}) >= 3
+    assert len({a.duration_ms for a in drags}) >= 2
+    assert {a.button for a in drags} == set(caps.buttons)
+    env = MarkerPuzzle()
+    env.reset(2)
+    obs = env.observe()
+    first_drag = next(a for a in proposals(obs, env.action_capabilities)
+                      if isinstance(a, ExtendedAction) and a.kind == "drag")
+    assert env.act(first_drag).reward == 1
+
+
+def test_off_grid_layout_aliases_do_not_replay_stale_pointer_action():
+    def frame(bounds, color="yellow"):
+        image = Image.new("RGB", (320, 240), "black")
+        ImageDraw.Draw(image).rectangle(bounds, fill=color)
+        return Observation.from_image(image)
+    first = frame((22, 145, 58, 181))
+    moved = frame((258, 27, 290, 53))
+    recolored = frame((22, 145, 58, 181), "red")
+    assert first.pixels(PROBES) == moved.pixels(PROBES) == recolored.pixels(PROBES)
+    model = AdaptiveActionModel()
+    caps = ActionCapabilities((), ("click",), ("left",))
+    initial = model.decide_action(first, caps, [], "")
+    model.observe_action_outcome(first, initial.action, Outcome(1), "native")
+    other = model.decide_action(moved, caps, [], "")
+    assert other.action.point != initial.action.point and other.skill is None
+    model.observe_action_outcome(moved, other.action, Outcome(1), "native")
+    color_trial = model.decide_action(recolored, caps, [], "")
+    assert color_trial.skill is None
+    assert len(model.attempts) == 3
+    for obs, action in ((first, initial.action), (moved, other.action)):
+        replay = model.decide_action(obs, caps, [], "")
+        assert replay.action == action
+        assert replay.skill is None  # fixed probe rules cannot distinguish these layouts
+
+
+def test_exact_proposal_budget_exhaustion():
+    obs = Observation.from_image(Image.new("RGB", (32, 24), "black"))
+    caps = ActionCapabilities((), ("move", "scroll", "drag"), ("left",))
+    model = AdaptiveActionModel()
+    seen = set()
+    for _ in range(MAX_PROPOSALS):
+        decision = model.decide_action(obs, caps, [], "")
+        assert decision.action is not None and decision.action not in seen
+        seen.add(decision.action)
+        model.observe_action_outcome(obs, decision.action, Outcome(-1), "native")
+    assert model.decide_action(obs, caps, [], "").action is None
+    assert len(next(iter(model.attempts.values()))) == MAX_PROPOSALS
