@@ -98,7 +98,8 @@ class PersistentExplorer:
         self.policy = policy + "-v1"
         self.capabilities = capabilities
         self.scope = canonical(dict(environment=environment, capabilities=capabilities.describe()))
-        self.model = RelativeActionModel() if policy == "relative" else AdaptiveActionModel()
+        from .algorithms import create_algorithm
+        self.model = create_algorithm(self.policy)
         with closing(profile.connect()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS explorer_trials (
                        id INTEGER PRIMARY KEY, policy TEXT NOT NULL, scope TEXT NOT NULL,
