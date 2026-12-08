@@ -19,6 +19,8 @@ def analyze_session(root: Path, session_id: str) -> dict:
     reward_sources = {}
     proxy_observed = False
     terminal = False
+    http_requests = None
+    model_calls = None
     last = None
     with path.open(encoding="utf-8") as fp:
         for line in fp:
@@ -27,8 +29,11 @@ def analyze_session(root: Path, session_id: str) -> dict:
             if last == "initial_observation":
                 terminal = event["terminal"]
                 proxy_observed |= event.get("terminal_source") == "visual_proxy"
-            elif last == "session_end":
-                terminal = event["terminal"]
+            elif last in ("session_end","session_error"):
+                if last == "session_end":
+                    terminal = event["terminal"]
+                http_requests = event.get("http_requests")
+                model_calls = event.get("model_calls")
             elif last == "action_request":
                 pending[event["step"]] = event
                 requests[event["source"]] += 1
@@ -62,6 +67,6 @@ def analyze_session(root: Path, session_id: str) -> dict:
         suggestions.append({"type": "investigate_incomplete_objective", "reason": "No confirmed terminal outcome"})
     return {"session": session_id, "successful_keys": dict(successes), "nonpositive_keys": dict(failures),
             "unknown_keys": dict(unknown), "unchanged_keys": dict(unchanged), "decision_sources": dict(requests),
-            "terminal": terminal, "reward_sources": {source: dict(counts) for source, counts in reward_sources.items()},
+            "terminal": terminal, "http_requests": http_requests, "model_calls": model_calls, "reward_sources": {source: dict(counts) for source, counts in reward_sources.items()},
             "complete_recording": last == "session_end" and not pending and not incomplete,
             "improvements": suggestions}

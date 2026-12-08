@@ -64,6 +64,9 @@ class ExperimentStore:
 
     def enqueue(self, spec):
         spec = Experiment.parse(spec.describe())
+        self.profile.check_environment(spec.environment)
+        if set(range(spec.seed, spec.seed+spec.trials)).intersection(self.profile.evaluation_seeds(EVALUATION_SEEDS)):
+            raise ValueError("Experiment seeds overlap profile evaluation benchmark")
         self.profile.bind_environment(spec.environment)
         raw = canonical(spec.describe())
         ident = hashlib.sha256(raw.encode()).hexdigest()
@@ -111,6 +114,8 @@ class ExperimentStore:
             if spec.environment != environment:
                 raise ValueError("Experiment environment mismatch")
             self.profile.check_environment(environment)
+            if set(range(spec.seed, spec.seed+spec.trials)).intersection(self.profile.evaluation_seeds(EVALUATION_SEEDS)):
+                raise ValueError("Experiment seeds overlap profile evaluation benchmark")
             if row[1] == "complete":
                 return False
             if row[1] == "running":

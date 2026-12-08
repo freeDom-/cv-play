@@ -114,8 +114,14 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
             # Only development labels and one development screenshot are sent.
             feedback = dict(example=failed, cases=[dict(expected=d["expected"], keys=d["keys"], **r)
                                                     for d,r in zip(dev,results)])
-            replacement = checked_source(model.repair_tool(development[failed].frame, development[failed].keys,
-                                                           source, feedback, goal))
+            from .engine import _http_requests
+            request_start = _http_requests(model)
+            try:
+                replacement = checked_source(model.repair_tool(development[failed].frame, development[failed].keys,
+                                                               source, feedback, goal))
+            finally:
+                store.event(run, dict(stage="model_request", attempt=attempt+1,
+                                      http_requests=max(0,_http_requests(model)-request_start)))
             if replacement in seen:
                 return store.finish(run, "failed", dict(reason="repeated_source", candidate=ident, repairs=attempt+1))
             seen.add(replacement)
@@ -139,12 +145,13 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
             else ApprovedTool(registry, ident, sandbox))
     version, champion = profile.champion()
     profile.bind_environment(environment)
+    evaluation_seeds = profile.evaluation_seeds(EVALUATION_SEEDS)
     store = WorkflowStore(registry)
     run = store.start("benchmark", dict(environment=environment, tool=tool.describe(), champion=version,
-                      seeds=EVALUATION_SEEDS, max_steps=max_steps, goal=goal, arm_order="alternating"))
+                      seeds=evaluation_seeds, max_steps=max_steps, goal=goal, arm_order="alternating"))
     try:
         arms = {"baseline": [], "candidate": []}
-        for index, seed in enumerate(EVALUATION_SEEDS):
+        for index, seed in enumerate(evaluation_seeds):
             order = tuple(arms) if index % 2 == 0 else tuple(reversed(arms))
             for arm in order:
                 tool.check_approval()
@@ -163,6 +170,8 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
                     raise ValueError("Benchmark requires complete native rewards")
                 arms[arm].append(result)
         tool.check_approval()
+        if any(o.initial_frame != n.initial_frame for o,n in zip(arms["baseline"], arms["candidate"])):
+            raise ValueError("Paired evaluation initial frames differ")
         summary = {arm: dict(score=sum(r.reward or 0 for r in results)/len(results),
                              terminal=sum(r.terminal for r in results), episodes=len(results),
                              steps=sum(r.steps for r in results), tool_calls=sum(r.tool_calls for r in results))
@@ -171,7 +180,7 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
         summary["all_terminal"] = all(r.terminal for r in arms["candidate"])
         summary["pairs"] = [dict(seed=seed, score_delta=(new.reward or 0) - (old.reward or 0),
                                  baseline_terminal=old.terminal, candidate_terminal=new.terminal)
-                            for seed, old, new in zip(EVALUATION_SEEDS, arms["baseline"], arms["candidate"])]
+                            for seed, old, new in zip(evaluation_seeds, arms["baseline"], arms["candidate"])]
         summary["meets_reference_gate"] = (summary["improves_baseline"] and summary["all_terminal"]
                                            and all(pair["score_delta"] >= 0 for pair in summary["pairs"]))
         return store.finish(run, "complete", summary)
