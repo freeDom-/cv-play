@@ -20,7 +20,7 @@ def visual_points(obs):
     bounding-box center. Large background and single-cell noise are excluded.
     """
     from .relative import regions
-    return tuple(r.point for r in regions(obs)[:MAX_REGIONS])
+    return tuple(r.point for r in regions(obs) if r.valid)[:MAX_REGIONS]
 
 
 def _points(regions):
