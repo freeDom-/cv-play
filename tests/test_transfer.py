@@ -32,3 +32,11 @@ def test_native_cross_game_transfer(tmp_path,monkeypatch):
     assert set(seen)-{0}==set(SPLIT_SEEDS["holdout"])
     assert evaluated["validated"] and not evaluated["promotion"] and not evaluated["full_game_completed"]
     assert evaluated["evaluation"]["summary"]["candidate"]["positive"]==8
+
+    from cvplay.reasoning_artifacts import ReasoningArtifacts
+    store=ReasoningArtifacts(tmp_path/"target")
+    modified=store.load("transfer-v1",result["artifact"])
+    modified["train"]["summary"]["candidate"]["positive"]=0
+    bad=store.save("transfer-v1",modified)
+    with pytest.raises(ValueError,match="summary"):
+        evaluate_transfer(tmp_path/"target",bad)
