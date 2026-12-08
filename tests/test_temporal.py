@@ -102,3 +102,71 @@ def test_passive_sampling_in_episode(tmp_path, monkeypatch):
     assert env.closed and result.reward == 0 and result.steps == 1
     row, = analyze_temporal(tmp_path, result.session)["transitions"]
     assert row["status"] == "delayed" and len(row["samples"]) == 3
+
+
+def test_samples_after_terminal_rejected(tmp_path):
+    rec = Recording(tmp_path)
+    name = rec.frame(frame(20))
+    rec.event("initial_observation",frame=name,terminal=False)
+    rec.event("action_request",step=0,key="a",before=name)
+    rec.event("action_result",step=0,after=name,reward=1,terminal=True)
+    rec.event("temporal_sample",step=0,frame=name)
+    with pytest.raises(ValueError,match="passive sample"):
+        analyze_temporal(tmp_path,rec.id)
+
+
+def test_duplicate_initial_rejected(tmp_path):
+    rec = Recording(tmp_path)
+    name = rec.frame(frame(20))
+    rec.event("initial_observation",frame=name)
+    rec.event("initial_observation",frame=name)
+    with pytest.raises(ValueError,match="initial observation"):
+        analyze_temporal(tmp_path,rec.id)
+
+
+def test_ambiguous_descriptor_not_tracked():
+    from cvplay.perception import Scene
+    obj = dict(label="piece",point=[.1,.2],area=.05,confidence=.9,color=None)
+    before = Scene.parse({"objects":[obj,dict(obj,point=[.4,.5])]}, "a"*64,"multimodal")
+    after = Scene.parse({"objects":[dict(obj,point=[.8,.9])]}, "b"*64,"multimodal")
+    delta = changes(before,after)
+    assert not delta["moved"] and delta["uncertain_before"] == 2
+
+
+def test_temporal_sampling_preserves_exact_frame_guard(tmp_path, monkeypatch):
+    from cvplay.core import Action, Decision, Outcome
+    from cvplay.engine import run_episode
+    from cvplay.storage import Profile
+
+    class Env:
+        allowed_keys = ("a",)
+        actions = 0
+        captures = 0
+        def observe(self):
+            self.captures += 1
+            return frame(20 if self.captures <= 3 else 80 if self.captures == 4 else 120)
+        def act(self, action):
+            self.actions += 1
+            return Outcome(0,False)
+        def close(self):
+            pass
+
+    class Model:
+        def decide(self, obs, allowed_keys, history, goal):
+            return Decision(Action("a"))
+
+    env = Env()
+    monkeypatch.setattr("cvplay.engine.time.sleep", lambda _: None)
+    result = run_episode(env, Profile(tmp_path), Model(), "test", max_steps=2, temporal_samples=1)
+    assert env.actions == 1 and result.steps == 1
+
+
+def test_temporal_sampling_rejects_proxy_and_oversized_episode(tmp_path):
+    from cvplay.engine import run_episode
+    from cvplay.storage import Profile
+    class Env:
+        def close(self):
+            pass
+    for kwargs in (dict(objective=object()),dict(max_steps=257)):
+        with pytest.raises(ValueError,match="Temporal sampling"):
+            run_episode(Env(),Profile(tmp_path),None,"test",temporal_samples=1,**kwargs)
