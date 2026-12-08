@@ -13,7 +13,7 @@ from .core import Observation
 from .sandbox import CandidateError, IMAGE_ID, RUNTIME_POLICY, checked_keys, checked_source, frame_data, load_frame, parse_proposal
 from .storage import canonical
 from .action_tools import (ACTION_CONTRACT, ACTION_POLICY, KEY_CONTRACT, scope_dict,
-                           describe_fixtures, evaluate_action_fixtures)
+                           describe_fixtures, evaluate_action_fixtures, action_report_covers_scope)
 
 POLICIES = {KEY_CONTRACT: RUNTIME_POLICY, ACTION_CONTRACT: ACTION_POLICY}
 
@@ -109,7 +109,9 @@ class ToolRegistry:
             # Runtime-policy changes invalidate approvals but retain historical reports.
             rows = db.execute("SELECT a.tool,v.report,t.contract FROM approvals a JOIN validations v ON v.id=a.validation JOIN tools t ON t.id=a.tool").fetchall()
             for tool, report, contract in rows:
-                if contract not in POLICIES or json.loads(report).get("runtime_policy") != POLICIES[contract]:
+                details = json.loads(report)
+                if (contract not in POLICIES or details.get("runtime_policy") != POLICIES[contract]
+                        or contract == ACTION_CONTRACT and not action_report_covers_scope(details)):
                     db.execute("DELETE FROM approvals WHERE tool=?", (tool,))
 
     def connect(self):
@@ -192,6 +194,8 @@ class ToolRegistry:
             row = db.execute("SELECT id,passed,report FROM validations WHERE tool=? ORDER BY rowid DESC LIMIT 1", (ident,)).fetchone()
             if not row or row[:2] != (validation, 1) or json.loads(row[2]).get("runtime_policy") != POLICIES[contract]:
                 raise ValueError("Approval requires latest successful validation under current runtime policy")
+            if contract == ACTION_CONTRACT and not action_report_covers_scope(json.loads(row[2])):
+                raise ValueError("Approval requires complete extended action fixture coverage")
             db.execute("INSERT OR REPLACE INTO approvals VALUES (?,?,?)", (ident, validation, uuid.uuid4().hex))
 
     def revoke(self, ident):
@@ -209,8 +213,11 @@ class ToolRegistry:
                                 WHERE a.tool=? AND v.tool=a.tool AND v.id=(SELECT id FROM validations WHERE tool=a.tool ORDER BY rowid DESC LIMIT 1)''', (ident,)).fetchone()
         if not row or row[:2] != (image, 1) or not row[4] or json.loads(row[2]).get("runtime_policy") != POLICIES[contract]:
             raise ValueError("Tool is not approved for this immutable image and runtime policy")
-        if json.loads(row[2]).get("scope") != scope:
+        report = json.loads(row[2])
+        if report.get("scope") != scope:
             raise ValueError("Tool is not approved for this action scope")
+        if contract == ACTION_CONTRACT and not action_report_covers_scope(report):
+            raise ValueError("Tool is not approved for this action scope: incomplete fixture coverage")
         return row[3], row[4]
 
     def approved_source(self, ident, image):

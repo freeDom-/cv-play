@@ -156,7 +156,8 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
                     raise
                 result = run_episode(env, profile, None, goal, mode="tool-benchmark-"+arm,
                                      skills=champion if arm == "baseline" else [], version=version if arm == "baseline" else None,
-                                     tool=tool if arm == "candidate" else None, max_steps=max_steps, max_age=120)
+                                     tool=tool if arm == "candidate" else None, max_steps=max_steps, max_age=120,
+                                     expected_capabilities=capabilities)
                 store.event(run, dict(arm=arm, seed=seed, **asdict(result)))
                 if result.unknown_rewards:
                     raise ValueError("Benchmark requires complete native rewards")

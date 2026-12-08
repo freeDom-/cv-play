@@ -120,6 +120,42 @@ def load_action_fixtures(path: Path, caps):
     return result
 
 
+def require_scope_coverage(descriptions, caps):
+    """Require a successful example per extended kind and mouse-button/kind pair.
+
+    This is representative coverage, not an exhaustive test of keys, coordinates,
+    durations or game states. Taps retain the existing authorized-key contract.
+    """
+    required = {(kind, button) for kind in caps.extended
+                for button in (caps.buttons if kind in ("click", "drag") else (None,))}
+    covered = set()
+    for description in descriptions:
+        action = parse_action(description["expected"], caps)
+        if isinstance(action, ExtendedAction):
+            covered.add((action.kind, action.button))
+    if required - covered:
+        raise ValueError("Fixture coverage missing for authorized extended actions or buttons")
+
+
+def action_report_covers_scope(report):
+    """Check stored reports, including reports created before coverage was required."""
+    try:
+        if report.get("contract") != ACTION_CONTRACT or report.get("passed") is not True:
+            return False
+        caps = parse_scope(report["scope"])
+        descriptions, results = report["fixtures"], report["results"]
+        if not 2 <= len(descriptions) == len(results) <= 16:
+            return False
+        if any(result.get("passed") is not True or
+               parse_action(result["actual"], caps) != parse_action(desc["expected"], caps)
+               for desc, result in zip(descriptions, results)):
+            return False
+        require_scope_coverage(descriptions, caps)
+        return True
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 def describe_fixtures(fixtures, caps):
     if not 2 <= len(fixtures) <= 16:
         raise ValueError("Expected 2–16 fixtures")
@@ -128,6 +164,7 @@ def describe_fixtures(fixtures, caps):
         raise ValueError("Duplicate or contradictory decoded frames")
     if len({canonical(d["expected"]) for d in descriptions}) < 2:
         raise ValueError("Expected diverse action outputs")
+    require_scope_coverage(descriptions, caps)
     return descriptions
 
 

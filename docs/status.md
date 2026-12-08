@@ -40,3 +40,9 @@ All three fixtures are small and deterministic. Different image hashes or seeds 
 - Third synthetic fixture `TargetPuzzle` requires click, hold and drag. Mocked runtime playback scored 3/3 with zero model calls; paired benchmark reached terminal on all four reserved seeds with score 3 versus empty baseline 0. A repository-owned fixed test source also passed the runner protocol test. No automatic promotion.
 - Local regression suite: 99 passed, four real Docker tests skipped without a daemon. The new Docker integration case exercises actual action-v2 fixture validation and playback in CI. Real model generation, native Windows input/tool execution and independent real-game generalization remain unverified.
 - Next: action-v2 refinement and declarative skills, tool composition, benchmark-gated promotion, durable training jobs and model-driven experiment scheduling. Maintain the existing isolation boundary and verify real container execution before merging.
+
+## PR #6 review fixes
+
+- Original PR #6 CI passed all five jobs, including the dedicated real Docker integration job. After review: 103 local tests passed, four Docker tests skipped without a daemon. Updated CI remains to be verified.
+- Require representative fixture coverage for every enabled extended action kind and every authorized click/drag button pair before starting validation. Previously approved action-v2 tools lacking this coverage require revalidation; sufficiently covered action-v2 approvals and current key-v1 approvals are retained. Historical source and reports are preserved.
+- Enforce the approved capability scope in both paired benchmark arms and check approval after the final capability read before dispatch. Four new regression tests cover these changes. Scope coverage is not exhaustive and real model/native Windows testing remain outstanding.

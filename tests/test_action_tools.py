@@ -214,3 +214,81 @@ def test_trusted_reference_runner_protocol():
                               input=json.dumps(request), text=True, capture_output=True, timeout=5, check=True)
         assert json.loads(proc.stdout) == {"action": action_dict(fixture.expected)}
         assert not proc.stderr
+
+
+def test_scope_coverage_required_before_validation(tmp_path):
+    registry, ident, sandbox = setup(tmp_path)
+    with pytest.raises(ValueError, match="coverage"):
+        registry.validate(ident, cases()[:2], sandbox, capabilities=CAPS)
+    wider = ActionCapabilities(CAPS.keys, CAPS.extended, ("left", "right"))
+    with pytest.raises(ValueError, match="coverage"):
+        registry.validate(ident, cases(), sandbox, capabilities=wider)
+    sandbox.propose_action.assert_not_called()
+    assert registry.reports(ident) == []
+
+
+def test_legacy_partial_action_approval_invalidated_without_losing_history(tmp_path):
+    registry, ident, sandbox = setup(tmp_path)
+    report = registry.validate(ident, cases(), sandbox, capabilities=CAPS)
+    registry.approve(ident, report["id"])
+    old = registry.approval(ident, IMAGE, CAPS)
+    assert ToolRegistry(Profile(tmp_path)).approval(ident, IMAGE, CAPS) == old
+    # Simulate a successful report issued before scope-coverage checks existed.
+    with closing(registry.connect()) as db, db:
+        row = json.loads(db.execute("SELECT report FROM validations WHERE id=?", (report["id"],)).fetchone()[0])
+        row["fixtures"] = row["fixtures"][:2]
+        row["results"] = row["results"][:2]
+        db.execute("UPDATE validations SET report=? WHERE id=?", (json.dumps(row), report["id"]))
+    with pytest.raises(ValueError, match="coverage"):
+        registry.approval(ident, IMAGE, CAPS)
+    with pytest.raises(ValueError, match="coverage"):
+        registry.approve(ident, report["id"])
+    migrated = ToolRegistry(Profile(tmp_path))
+    assert migrated.list()[0]["approved_validation"] is None
+    assert migrated.get(ident) == SOURCE
+    assert migrated.reports(ident)[0]["passed"]
+
+
+def test_benchmark_rejects_mismatched_baseline_scope(tmp_path):
+    from cvplay.tool_workflow import WorkflowStore
+    registry, ident, sandbox = setup(tmp_path)
+    report = registry.validate(ident, cases(), sandbox, capabilities=CAPS)
+    registry.approve(ident, report["id"])
+    sandbox.propose_action.reset_mock()
+
+    class WrongScope(TargetPuzzle):
+        action_capabilities = ActionCapabilities(CAPS.keys, ("hold",), ())
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    env = WrongScope()
+    with pytest.raises(ValueError, match="Benchmark environment action scope"):
+        benchmark_tool(registry, sandbox, ident, "targets", lambda: env, "goal", capabilities=CAPS)
+    sandbox.propose_action.assert_not_called()
+    assert env.closed
+    assert WorkflowStore(registry).list()[0]["state"] == "failed"
+
+
+def test_approval_rechecked_after_final_capability_read(tmp_path):
+    registry, ident, sandbox = setup(tmp_path)
+    report = registry.validate(ident, cases(), sandbox, capabilities=CAPS)
+    registry.approve(ident, report["id"])
+
+    class RevokingGame(TargetPuzzle):
+        reads = 0
+
+        @property
+        def action_capabilities(self):
+            self.reads += 1
+            if self.reads == 2:
+                registry.revoke(ident)
+            return CAPS
+
+        def act(self, action):
+            pytest.fail("must not dispatch revoked tool proposal")
+
+    with pytest.raises(ValueError, match="not approved"):
+        run_episode(RevokingGame(), registry.profile, None, "goal",
+                    tool=ApprovedActionTool(registry, ident, sandbox, CAPS))
