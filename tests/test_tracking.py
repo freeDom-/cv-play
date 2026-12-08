@@ -99,3 +99,35 @@ def test_incomplete_and_out_of_order_recordings(tmp_path):
         analyze_tracking(tmp_path,rec.id)
     with pytest.raises(ValueError):
         analyze_tracking(tmp_path,"../bad")
+
+
+def test_active_track_budget_reserves_matched_slots(monkeypatch):
+    from cvplay import tracking
+    monkeypatch.setattr(tracking,"MAX_TRACKS",2)
+    tracker=ObjectTracker()
+    tracker.update(scene([(.1,.2),(.8,.3)]),0)
+    row=tracker.update(scene([(.5,.8),(.1,.2),(.8,.3)],1),1)
+    assert row["uncertain_objects"]==[0]
+    assert bindings(row)=={1:1,2:2}
+    assert len(tracker.tracks)==2
+    new=tracker.update(scene([(.1,.2)],2),10)
+    assert new["expired_ids"]==[1,2] and bindings(new)=={0:3}
+
+
+def test_tracking_rejects_bad_totals_and_passive_budget(tmp_path):
+    rec=Recording(tmp_path)
+    a=rec.frame(frame(20))
+    rec.event("initial_observation",frame=a,terminal=False)
+    rec.event("session_end",terminal=True,steps=0)
+    with pytest.raises(ValueError,match="totals"):
+        analyze_tracking(tmp_path,rec.id)
+    rec=Recording(tmp_path)
+    a=rec.frame(frame(20))
+    rec.event("initial_observation",frame=a)
+    rec.event("action_request",step=0,key="a",before=a)
+    rec.event("action_result",step=0,after=a,terminal=False)
+    for _ in range(5):
+        rec.event("temporal_sample",step=0,frame=a)
+    rec.event("session_end",terminal=False,steps=1)
+    with pytest.raises(ValueError,match="passive"):
+        analyze_tracking(tmp_path,rec.id)
