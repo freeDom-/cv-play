@@ -1,0 +1,11 @@
+# Security boundaries and limitations
+
+This version intentionally does not execute generated Python, shell commands, imported programs or arbitrary dependencies. Model outputs are parsed as JSON and restricted to a small declarative skill schema. Credentials are read from the environment, never included in the decision context or logs. HTTP redirects are refused and authenticated plaintext remote HTTP is rejected. API endpoints are explicitly selected by the user; game frames may contain private content. Treat all screen content, hypotheses and model responses as untrusted.
+
+The Windows adapter is experimental. It requires explicit authorization and a keyboard allowlist, validates foreground focus, refuses modifier-held input and releases each tap in a `finally` block. There is a focus-change race inherent to global OS keyboard injection. Stop polling occurs at safety checks, not independently during model calls. No process-wide or machine-wide exclusive input lease is implemented; run only one authorized session at a time, supervised. No strong guarantee against unintended in-game effects exists. Never use automation in environments where it is prohibited, or on sensitive or irreversible menus.
+
+The environment's independent reward signal is the only current promotion evidence. Actual Windows games do not provide this signal yet. Do not promote unverified LLM assessments as facts. Demo promotion uses a small fixed benchmark and does not establish generalization.
+
+Per-session byte and step limits, bounded frame sizes and response size limits reduce resource use; total profile quotas, hard request deadlines, concurrency, recovery, privilege-separated input services and independent watchdogs remain unimplemented. Protect local profiles with operating-system access controls. Treat the profile directory as trusted local storage; untrusted profile import is not supported.
+
+Before arbitrary generated code execution, implement an OS-enforced sandbox or dedicated VM with no credentials, default-deny network, restricted filesystem, controlled dependencies, CPU/memory/time limits, narrow IPC and independently tested escape resistance. Fail closed when unavailable. Python subprocesses, venvs and static analysis alone are insufficient.

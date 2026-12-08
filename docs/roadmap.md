@@ -1,0 +1,24 @@
+# Roadmap and acceptance status
+
+| Phase | Current status | Next acceptance criteria |
+|---|---|---|
+| P0 architecture | Initial specification and ADRs | Expand versioned schemas, threat model and platform contracts |
+| P1 environment | Partial: CLI, demo, experimental Windows window/key capture, session recording | Tested native capture/input; mouse/controller, independent stop and exclusive input ownership, capability negotiation |
+| P2 model gateway | Partial: vision chat completions, strict JSON, model budget, basic loop | Actual endpoint integration tests, deadline/retry policy, provider capability detection, UI, stream capture |
+| P3 discovery | Partial: evidence, hypotheses, basic outcome-driven exploration | Explicit hypothesis lifecycle, controlled experiment scheduler, curriculum, knowledge retrieval, reward discovery |
+| P4 tool generation | Partial: declarative pixel tools | Independent tool regression suites, tool registry and versioning, OS-enforced Python sandbox, composable skills |
+| P5 gameplay | Partial: frozen skill-only or model-assisted loop | Hierarchical plans, action arbitration, recovery and human takeover |
+| P6 training/evaluation | Partial: episode iterations, champion comparison, persisted versions, logs and analysis | Resumable jobs, checkpoints, robust held-out evaluation, rollback, replay UI, improvement proposals integrated into training |
+| P7 advanced learning | Planned | Validated simulator generation, algorithm registry, RL/imitation/self-play |
+| P8 real-time | Planned | Timestamped streaming, reactive policies, latency benchmarks |
+| P9 transfer | Planned | Global skill library, held-out games and applicability checks |
+| P10 scaling | Planned | Isolated workers and resource-aware scheduling |
+| P11 production | Planned | Web UI, packaging, security verification, backups, retention, migrations and upgrades |
+
+## Initial vertical slice acceptance
+
+The deterministic visual reference game must be solvable through exploration without supplying the policy the control mapping. It must persist evidence, generate safe executable visual tools, improve a frozen candidate over an empty baseline, reject a tied challenger, and replay later with no model calls. Record screenshots and action outcomes and expose offline analysis. Automated tests must check invalid decisions, stale frames, conflicting tools, storage quota and unverified evidence. This slice is not the full P0–P6 milestone: native live validation and broader functionality remain open.
+
+## Subsequent reference environments
+
+Unknown puzzle environment, turn-based board game, platformer, management simulation, RTS and RPG. Keep game-specific implementations outside the framework. Reserve independent game instances and held-out mechanics for evaluation. Document failures and avoid claiming universal game mastery.

@@ -1,0 +1,124 @@
+"""Bounded observation/action loop and benchmark-gated promotion."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import time
+
+from .core import Action, Decision, Environment, Model, Skill
+from .storage import Profile, Recording
+from .analysis import analyze_session
+
+
+@dataclass(frozen=True)
+class Result:
+    session: str
+    steps: int
+    reward: float | None
+    terminal: bool
+    model_calls: int
+
+
+def run_episode(env: Environment, profile: Profile, model: Model | None, goal: str, *,
+                skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
+                max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None) -> Result:
+    if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
+        raise ValueError("Invalid execution limits")
+    skills = list(skills or [])
+    rec = Recording(profile.root)
+    rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills], max_steps=max_steps)
+    total, known, terminal, calls, steps = 0.0, False, False, 0, 0
+    history = profile.history() if learn else []
+    try:
+        obs = env.observe()
+        for step in range(max_steps):
+            before = rec.frame(obs)
+            matches = [s for s in skills if s.action.key in env.allowed_keys and s.matches(obs)]
+            keys = {s.action.key for s in matches}
+            if len(keys) == 1:
+                decision = Decision(Action(next(iter(keys))))
+                source = "skill"
+            elif model is not None:
+                calls += 1
+                decision = model.decide(obs, env.allowed_keys, history[-20:], goal)
+                source = "model"
+            else:
+                rec.event("stop", reason="no unambiguous skill")
+                break
+            if decision.action is None:
+                rec.event("stop", reason="agent stopped")
+                break
+            if decision.action.key not in env.allowed_keys:
+                raise ValueError("Action outside environment allowlist")
+            if time.monotonic() - obs.captured_at > max_age:
+                raise RuntimeError("Stale observation; refusing action")
+            # Re-observe before executing: window changes during a model call must not
+            # cause an action based on a different screen. Live animations may require
+            # a future validated state comparator instead of this conservative check.
+            if env.observe().digest != obs.digest:
+                rec.event("stop", reason="screen changed before action")
+                break
+            skill = decision.skill if decision.skill and decision.skill.matches(obs) and decision.skill.action == decision.action else None
+            rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
+                      hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None)
+            outcome = env.act(decision.action)
+            if settle:
+                time.sleep(settle)
+            after = env.observe()
+            after_file = rec.frame(after)
+            steps += 1
+            terminal = outcome.terminal
+            if outcome.reward is not None:
+                known = True
+                total += outcome.reward
+            evidence = {"before": obs.digest, "after": after.digest, "key": decision.action.key,
+                        "hypothesis": decision.hypothesis, "reward": outcome.reward}
+            history.append(evidence)
+            rec.event("action_result", step=step, after=after_file, reward=outcome.reward, terminal=terminal)
+            if learn:
+                profile.record(rec.id, step, obs.digest, after.digest, decision.action.key,
+                               decision.hypothesis, outcome.reward, skill)
+            obs = after
+            if terminal:
+                break
+        result = Result(rec.id, steps, total if known else None, terminal, calls)
+        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls)
+        return result
+    except BaseException as exc:
+        try:
+            rec.event("session_error", error_type=type(exc).__name__)
+        except Exception:
+            pass
+        raise
+    finally:
+        env.close()
+
+
+def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episodes=3, max_steps=20, seed=0) -> dict:
+    if not 1 <= episodes <= 100:
+        raise ValueError("Invalid episode count")
+    version, champion = profile.champion()
+    training = []
+    for i in range(episodes):
+        env = factory()
+        env.reset(seed + i)
+        training.append(run_episode(env, profile, model, goal, learn=True, max_steps=max_steps, mode="train"))
+    candidate = profile.candidates()
+    # Fixed disjoint evaluation seeds; policies frozen, no LLM and no knowledge writes.
+    def evaluate(skills):
+        results = []
+        for value in (10001, 10002, 10003):
+            env = factory()
+            env.reset(value)
+            results.append(run_episode(env, profile, None, goal, skills=skills, max_steps=max_steps, mode="evaluate", version=version))
+        if any(r.reward is None and r.steps for r in results):
+            raise ValueError("Evaluation requires observable objective rewards")
+        return sum(r.reward or 0 for r in results) / len(results), results
+    baseline, old = evaluate(champion)
+    score, new = evaluate(candidate)
+    promoted = None
+    if score > baseline and all(r.terminal for r in new):
+        promoted = profile.promote(candidate, score, baseline)
+    return {"training_sessions": [r.session for r in training], "baseline": baseline,
+            "candidate_score": score, "candidate_skills": len(candidate), "promoted": promoted,
+            "baseline_sessions": [r.session for r in old], "candidate_sessions": [r.session for r in new],
+            "improvements": [analyze_session(profile.root, r.session) for r in training]}

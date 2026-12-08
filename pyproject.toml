@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cv-play"
+version = "0.1.0"
+description = "Visual-first game learning and playing framework"
+requires-python = ">=3.11"
+dependencies = ["Pillow>=11.2.1,<13"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[project.scripts]
+cv-play = "cvplay.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cvplay*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
