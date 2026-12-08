@@ -36,13 +36,15 @@ def main(argv=None):
     live = sub.add_parser("live", help="Experimental foreground Windows gameplay")
     live.add_argument("--hwnd", type=int, required=True)
     live.add_argument("--keys", required=True, help="Comma-separated authorized keys")
+    live.add_argument("--actions", default="", help="Opt-in comma-separated hold,chord,move,click,scroll,drag")
+    live.add_argument("--buttons", default="", help="Explicit mouse button allowlist, e.g. left,right")
     live.add_argument("--goal", required=True)
     live.add_argument("--endpoint", required=True, help="OpenAI-compatible base URL, typically ending in /v1")
     live.add_argument("--model", required=True)
     live.add_argument("--steps", type=int, default=10)
     live.add_argument("--learn", action="store_true", help="Record hypotheses and evidence")
     live.add_argument("--objective", type=Path, help="Optional user-configured visual objective JSON (experimental proxy)")
-    live.add_argument("--authorize", action="store_true", help="Authorize keyboard control and sending game screenshots to the selected endpoint")
+    live.add_argument("--authorize", action="store_true", help="Authorize selected input capabilities and sending game screenshots to the selected endpoint")
     queue = sub.add_parser("experiment-queue", help="Queue a controlled experiment JSON")
     queue.add_argument("spec", type=Path)
     propose = sub.add_parser("experiment-propose", help="Queue trials for existing native candidate skills")
@@ -259,10 +261,17 @@ def main(argv=None):
         from .objectives import VisualObjective
         objective = VisualObjective.load(args.objective) if args.objective else None
         model = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=args.steps)
+        from .actions import ActionCapabilities
+        keys = tuple(k.strip().lower() for k in args.keys.split(",") if k.strip())
+        extended = tuple(k.strip() for k in args.actions.split(",") if k.strip())
+        buttons = tuple(k.strip() for k in args.buttons.split(",") if k.strip())
+        ActionCapabilities(keys, extended, buttons)
+        if not keys and not extended:
+            parser.error("At least one input capability is required")
         print("Focus the authorized game window now. Press F12 to latch a stop request.", flush=True)
         time.sleep(5)
         version, skills = profile.champion()
-        env = WindowsGame(args.hwnd, tuple(k.strip().lower() for k in args.keys.split(",")))
+        env = WindowsGame(args.hwnd, keys, extended=extended, buttons=buttons)
         try:
             profile.bind_environment("windows")
         except BaseException:

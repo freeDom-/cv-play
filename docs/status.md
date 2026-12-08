@@ -1,30 +1,34 @@
-# Development status — after PR #3
+# Development status — after PR #4
 
-Baseline: PR #3 merged into `main` at `4d929d8eeaea2d4d05040e4ad6d9d10b39b0afae`. The original PR #3 CI passed all five jobs including Docker isolation. The merged push CI was in progress at the initial check. Baseline local suite: 53 passed, two Docker tests skipped (no local daemon).
+Baseline: PR #4 merged into `main` at `bf745b4536511b9ab22a4aeb5379b8cc80889a33`. Its merged push CI was in progress at the initial check. The checked-out tree exactly matched the merged tree; baseline local regression suite: 67 passed, three Docker tests skipped (no local daemon).
 
 ## Milestones
 
-- M1 and M2 merged: persistent visual learning, controlled experiments, two synthetic reference environments, declarative champion evaluation, recording and recovery of experiment trials.
-- M3 in progress: staged generated Python, immutable tool registry, explicit fixture approval, local Docker isolation, approval generations and policy pinning. This increment adds bounded development-only repair, nonoverlapping holdout validation, persistent workflow audit and paired reference benchmarks against a frozen declarative champion. Neither the repair workflow nor benchmarks approve or promote a tool.
+- M1 and M2 merged: persistent visual learning, controlled experiments, two reference environments, declarative champion evaluation, recording and trial recovery.
+- M3 in progress: staged generated Python, immutable tool registry, explicit fixture approval, local Docker isolation, bounded repair with separate holdout validation, workflow audit and paired reference benchmarks (PR #3–4 merged). This increment extends the action contract and the model-driven Windows path.
 - M4–M6 planned: automated learning management, practical gameplay/UI and advanced learning.
 
-## This increment
+## This increment — universal actions, first stage
 
-- The model sees only development feedback, source and one failing development screenshot at a time; the final holdout is used once per workflow. Development outcomes cannot authorize execution. Repeated source, budget exhaustion and unclassified execution errors stop refinement; classified candidate errors are repairable after clean container exit and cleanup.
-- Reference benchmarks require pinned approvals and complete native action rewards, with four paired seed runs, score, terminal counts and session references. No learning writes, model requests or promotion.
-- Original PR #4 CI passed all five jobs, including the three real Docker integration tests. After review: 67 local tests passed, three real Docker tests skipped without a daemon. The revised Docker integration test starts from an actual syntax error and uses a deterministic mocked repair endpoint; updated CI remains to be verified. No paid API is required.
-
-## PR #4 review fixes
-
-- Classify repairable candidate errors only after successful container exit and confirmed cleanup. Pin v3 runtime policy, invalidate older approvals, preserve history, and test fail-closed cleanup.
-- Alternate benchmark arm order; report per-seed deltas and a conservative reference gate separately from the existing score-only improvement metric. No automatic promotion.
-- Reject audit events and state changes after workflow completion; persist the goal for reproducibility. Five additional local regression tests cover these changes.
+- Opt-in action contract v2: timed holds, two/three-key nonmodifier chords, normalized pointer move/click/scroll/drag; per-session allowlists, bounded duration and scroll amount, strict validation. Legacy keyboard decisions remain accepted. No persistent input-down state or blind sequences.
+- Broker checks advertised environment capabilities and observation freshness, including capture geometry. Model receives capability limits; key-only Python tools, declarative skills and controlled reference experiments retain their existing contract and approvals.
+- Windows adapter: bounded holds, reverse-order key release, interruption-aware waits, optional DPI-aware client-area capture and hit-tested pointer positions; release mouse button on interruption. Explicit mouse button allowlist. No guarantee against global OS input races, overlay capture, application crashes or abrupt process termination.
+- Evidence and session logs retain legacy key labels for taps and canonical extended-action labels, structured proposals and geometry for new actions. Extended evidence is not promoted as a key-only skill.
+- Local regression suite: 85 passed, three real Docker tests skipped without a daemon. The new action tests cover validation, broker integration, legacy compatibility, interrupted chords and drags, pointer geometry and authorization using mocked Windows calls. Interactive Windows behavior and real LLM endpoints remain unverified.
 
 ## Remaining priorities
 
-1. M3: richer versioned keyboard/mouse actions, interactive Windows validation, stronger isolation and external cleanup. Richer diagnostics, composable tools and automated promotion remain open. No live generated Python tools.
+1. Finish M3: interactive Windows validation, action sequences with explicit re-observation/cancellation, controller support, action-v2 skill and isolated tool contracts with versioned approvals, stronger isolation and external cleanup. Composable tools and benchmark-gated promotion remain open.
 2. M4: model-driven experiments, automatic reward discovery and validation, curricula, durable resumable training jobs, rollback and global artifact quotas.
 3. M5: endpoint capability negotiation, UI, hierarchical planning and independent real-game benchmarks.
 4. M6: validated simulation, RL, imitation/self-play, transfer learning, reactive inference and isolated workers.
 
 Both fixtures are small and deterministic. Different image hashes or seeds do not demonstrate statistically independent game behavior. The application remains an experimental CLI, not a universal game-playing system.
+
+## PR #5 review fixes
+
+- Original PR #5 CI passed all five jobs, including Docker integration. The review adds six regression tests: 91 passed locally, three Docker tests skipped without a daemon.
+- Pin the authorized window's process/thread identity, enforce owner-thread observation, action and close, and fail if thread DPI restoration fails. These checks reduce window-handle reuse and concurrent lease-release risks, not all OS-level races.
+- Preflight every chord key and sampled drag target before injecting input; recheck pointer position and target during button-down waits. Attempt all key releases even if one raises and latch stop on release errors.
+- Reject impossible hold/chord capability declarations, include result geometry in logs, and check observation age immediately before dispatch for every action source. Windows capture timestamps now begin before the capture operation.
+- Existing tool approvals and profile formats are unchanged. Actual Windows input and real LLM integration still require interactive validation; updated CI must be checked separately.
