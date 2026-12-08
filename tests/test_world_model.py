@@ -36,6 +36,13 @@ def test_world_model_predicts_real_reserved_transitions(tmp_path,monkeypatch):
     assert set(seen)==set(SPLIT_SEEDS["holdout"])
     assert evaluation["validated"] and evaluation["holdout_frame_overlap"]==0
     assert evaluation["metrics"]["coverage"]==evaluation["metrics"]["joint_accuracy"]==1
+    assert evaluation["confidence_accuracy_gap"]==0
+    store=ReasoningArtifacts(root)
+    altered=store.load("world-v1",report["artifact"])
+    altered["training"]["mean_confidence"]=.9
+    tampered=store.save("world-v1",altered)
+    with pytest.raises(ValueError,match="frozen counts"):
+        load_world(root,tampered)
     assert not evaluation["promotion"] and not evaluation["native_authority"]
     with closing(ReasoningArtifacts(root).connect(True)) as db,db:
         db.execute("UPDATE artifacts SET data=data||' ' WHERE id=?",(report["artifact"],))
@@ -60,3 +67,13 @@ def test_unknown_low_support_and_conflicting_outcomes_abstain():
     rows[0]["outcomes"][0]["outcome"]["reward"]=float("nan")
     with pytest.raises(ValueError):
         WorldModel(rows)
+
+
+def test_world_rejects_repeated_and_heldout_training_samples():
+    from dataclasses import replace
+    state=(("region",(16,16,16),1),)
+    sample=Sample(100,("a",),0,state,state,"a"*64,"b"*64,"a",0,True)
+    with pytest.raises(ValueError,match="repeated"):
+        WorldModel.fit([sample,sample])
+    with pytest.raises(ValueError,match="training sample"):
+        WorldModel.fit([replace(sample,seed=SPLIT_SEEDS["holdout"][0])])
