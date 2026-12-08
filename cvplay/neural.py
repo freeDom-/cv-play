@@ -4,7 +4,6 @@ No executable model deserialization. Training and evaluation stay explicitly
 separate. Positive-action fitting is a supervised warm start, not DQN.
 """
 from io import BytesIO
-from types import MappingProxyType
 import math
 
 from PIL import Image
@@ -12,7 +11,7 @@ import torch
 from torch import nn
 
 from .actions import ActionCapabilities
-from .core import Action, Decision, Observation, MAX_FRAME_BYTES
+from .core import Action, Decision, MAX_FRAME_BYTES
 
 ENCODER = "rgb24-conv-v1"
 MAX_KEYS = 32
@@ -42,20 +41,23 @@ def resolve_device(device):
 def encode_png(png):
     if not isinstance(png,bytes) or not 1 <= len(png) <= MAX_FRAME_BYTES:
         raise ValueError("Invalid neural observation bytes")
-    with Image.open(BytesIO(png)) as image:
-        if image.format != "PNG" or image.mode != "RGB" or not 1 <= image.width <= 1280 or not 1 <= image.height <= 960:
-            raise ValueError("Invalid neural observation format")
-        resized = image.resize((24,24),Image.Resampling.BILINEAR)
-        pixels = torch.tensor(list(resized.getdata()),dtype=torch.float32)
+    try:
+        with Image.open(BytesIO(png)) as image:
+            if image.format != "PNG" or image.mode != "RGB" or not 1 <= image.width <= 1280 or not 1 <= image.height <= 960:
+                raise ValueError("Invalid neural observation format")
+            resized = image.resize((24,24),Image.Resampling.BILINEAR)
+            pixels = torch.tensor(list(resized.getdata()),dtype=torch.float32,device="cpu")
+    except (OSError,Image.DecompressionBombError) as exc:
+        raise ValueError("Invalid neural PNG") from exc
     return pixels.reshape(24,24,3).permute(2,0,1).contiguous().div_(255)
 
 
 class VisualEncoder(nn.Module):
     def __init__(self):
         super().__init__()
-        self.layers = nn.Sequential(nn.Conv2d(3,8,3,stride=2,padding=1),nn.ReLU(),
-                                    nn.Conv2d(8,16,3,stride=2,padding=1),nn.ReLU(),
-                                    nn.Flatten(),nn.Linear(16*6*6,32),nn.ReLU())
+        self.layers = nn.Sequential(nn.Conv2d(3,8,3,stride=2,padding=1,device="cpu",dtype=torch.float32),nn.ReLU(),
+                                    nn.Conv2d(8,16,3,stride=2,padding=1,device="cpu",dtype=torch.float32),nn.ReLU(),
+                                    nn.Flatten(),nn.Linear(16*6*6,32,device="cpu",dtype=torch.float32),nn.ReLU())
 
     def forward(self, frames):
         return self.layers(frames)
@@ -65,7 +67,7 @@ class VisualPolicy(nn.Module):
     def __init__(self, actions):
         super().__init__()
         self.encoder = VisualEncoder()
-        self.head = nn.Linear(32,actions)
+        self.head = nn.Linear(32,actions,device="cpu",dtype=torch.float32)
 
     def forward(self, frames):
         return self.head(self.encoder(frames))
