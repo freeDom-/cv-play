@@ -1,6 +1,7 @@
 """Operator-run integration validation. Native frames never leave this process."""
 from contextlib import closing
 from io import BytesIO
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 import math
 import json
@@ -140,11 +141,11 @@ def model_validation(factory, *, authorize=False):
     model = None
     try:
         model = factory()
-        report = model.check(include_timings=True)
-        passed = report["vision_probe_passed"] is True
+        report = model.check(include_timings=True, include_action_probe=True)
+        passed = report["vision_probe_passed"] is True and report["action_probe_passed"] is True
         return dict(status="passed" if passed else "failed",requested=True,
                     scope="synthetic-vision-endpoint",listed=report["listed"],
-                    vision_probes=report["vision_probes"],requests=report["requests"],
+                    vision_probes=report["vision_probes"],action_probes=report["action_probes"],requests=report["requests"],
                     latency=report["latency"],structured_json_requested=report["structured_json_requested"],
                     elapsed_ms=round((time.perf_counter_ns()-started)/1e6,3))
     except Exception as exc:
@@ -186,7 +187,11 @@ def validate_integrations(*, samples=3, model_factory=None, authorize_model=Fals
     remote = (model_validation(model_factory,authorize=authorize_model) if model_factory is not None
               else dict(status="not_requested",requested=False))
     checks = dict(local=local,native=native,model=remote)
-    return dict(schema_version=SCHEMA_VERSION,python=platform.python_version(),platform=sys.platform,
+    try:
+        release = version("cv-play")
+    except PackageNotFoundError:
+        release = None
+    return dict(schema_version=SCHEMA_VERSION,cv_play_version=release,python=platform.python_version(),platform=sys.platform,
                 pillow=pillow_version,checks=checks,
                 passed=all(check["status"]=="passed" for check in checks.values() if check["requested"]),
                 native_delivery_verified=False,game_learning_verified=False,
