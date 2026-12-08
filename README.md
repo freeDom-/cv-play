@@ -328,3 +328,7 @@ Run `cv-play integration-validate` for local timing measurements without network
 ## Optional neural visual policy
 
 Install `python -m pip install -e ".[neural]"` (for CPU-only PyTorch see the [official installation guide](https://pytorch.org/get-started/locally/)). Import completed training sessions using `replay-import`, then run `cv-play --profile PROFILE neural-fit --game stages --seed 0 --epochs 30`. Evaluate the returned checkpoint ID using `cv-play --profile PROFILE neural-evaluate ID --game stages`. This is supervised fitting to positive native transitions, not reinforcement learning; evaluation uses public paired seeds and does not certify training/holdout isolation for an arbitrary existing replay. `--device cuda` requires a compatible CUDA PyTorch installation. Model weights use bounded canonical JSON, not pickle. Neural learning never promotes a declarative champion automatically.
+
+## Native replay DQN
+
+Install the optional neural extra, then run `cv-play --profile .cv-play/dqn-chain dqn-train --episodes 80 --seed 0` on a new path. Evaluate the returned checkpoint using `cv-play --profile .cv-play/dqn-chain dqn-evaluate ID --split holdout`. Training collects pixel-only episodes with delayed native reward and updates a DQN from the bounded replay store. Evaluation is paired, uses a frozen checkpoint, and does not update the source profile. The public held-out layouts are intentionally simple; this is not evidence of arbitrary-game generalization or an exact optimizer resume capability.
