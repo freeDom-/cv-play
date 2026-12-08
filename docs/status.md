@@ -172,3 +172,7 @@ Introduce trusted built-in versioned algorithm descriptors and typed decision/fe
 ## PR #32 — Persistent experience replay
 
 Versioned, environment and action-scoped replay imports completed offline training sessions with matching SQLite evidence, actual RGB frames and verified hashes. FIFO whole-episode eviction, bounded logical bytes/transition count, native-only deterministic transition sampling. Explicit import avoids silently retaining additional screenshots; legacy, live, external and evaluation recordings are not admitted. No automatic replay-driven training or champion changes yet. Reviewed CI required.
+
+## PR #33 — Immutable credit-policy checkpoints
+
+Content-addressed, scope-bound frozen credit values with bounded registry, checksum validation, explicit compare-and-swap selection/rollback and checkpoint-specific evaluation. No training rewind, executable deserialization, external checkpoint imports or automatic champion promotion. Exact mid-episode resume and neural optimizer state remain future work.
