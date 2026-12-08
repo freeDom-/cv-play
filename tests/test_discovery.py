@@ -7,8 +7,8 @@ from PIL import Image, ImageDraw
 from cvplay.actions import ActionCapabilities, ExtendedAction, action_authorized
 from cvplay.core import Action, Observation, Outcome
 from cvplay.demo import ActionExplorationModel, PROBES
-from cvplay.discovery import (AdaptiveActionModel, MAX_PROPOSALS, MAX_STATES,
-                              proposals, visual_points)
+from cvplay.discovery import (AdaptiveActionModel, DURATIONS, MAX_PROPOSALS, MAX_STATES,
+                              _directed_pairs, _drag_samples, proposals, visual_points)
 from cvplay.engine import run_episode, train_iteration
 from cvplay.markers import MarkerPuzzle
 from cvplay.storage import Profile
@@ -180,3 +180,18 @@ def test_exact_proposal_budget_exhaustion():
         model.observe_action_outcome(obs, decision.action, Outcome(-1), "native")
     assert model.decide_action(obs, caps, [], "").action is None
     assert len(next(iter(model.attempts.values()))) == MAX_PROPOSALS
+
+
+@pytest.mark.parametrize("point_count", [0, 1, 2, 4])
+@pytest.mark.parametrize("buttons", [(), ("left",), ("left", "right", "middle")])
+def test_drag_sample_schedule_is_complete_and_unique(point_count, buttons):
+    points = tuple((i / 4, .5) for i in range(point_count))
+    pairs = _directed_pairs(points)
+    samples = list(_drag_samples(pairs, buttons))
+    expected = {(p, q, duration, button)
+                for p, q in pairs for duration in DURATIONS for button in buttons}
+    assert set(samples) == expected
+    assert len(samples) == len(expected)
+    if pairs and buttons:
+        initial = min(3, len(pairs))
+        assert [(p, q) for p, q, _, _ in samples[:initial]] == list(pairs[:initial])
