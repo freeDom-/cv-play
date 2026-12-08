@@ -244,3 +244,7 @@ A single frozen scoped neural checkpoint serves up to four spawned offline envir
 ## PR #50 — Bounded algorithm and hyperparameter tuning
 
 Collect one verified native training dataset using isolated workers, then fit four frozen neural candidates: native-positive supervised warm start and DQN, each at two fixed learning rates with equal optimizer-step budgets. Select only on paired development performance, requiring strict improvement over both initialized and random controls; ties use step count and fixed config order. Revalidate stored development results and dataset/checkpoint lineage before evaluating only the selected policy on public holdout. A failed gate does not promote or fall back to another holdout candidate. Search is bounded and not a universal optimizer; exact optimizer recovery and hardware-specific scaling remain open.
+
+## PR #52 — Bounded asynchronous capture
+
+A single-slot latest-frame mailbox allows independent consumers to skip outdated frames. Equal digests refresh capture identity and timestamp, not action authority. Capture sources are constructed, used and closed on one worker thread; failures wake consumers and shutdown timeouts are explicit. The offline clock-driven diagnostic `cv-play capture-demo --frames 20 --interval-ms 50 --consumer-ms 100` reports capture latency, frame age, duplicate and skipped frames, and throughput. No action dispatch, live Windows capture thread, model calls, recording or promotion. Native capture cancellation and hybrid gameplay integration remain future work.

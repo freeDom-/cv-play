@@ -113,3 +113,15 @@ Retain the action broker and native reward authority. Predictions and simulation
 | #50 | Automated algorithm/parameter tuning | Fixed search budget, development-only selection, frozen independent holdout comparison and no simulated promotion |
 
 Release 0.5.0 covers the transfer and scaling increment. Next priorities: asynchronous capture, real-time desktop control, advanced input and supervised native desktop validation. Preserve all native-evidence and input-authorization boundaries.
+
+## Real-time desktop increments #52–56 (proposed v0.6.0)
+
+| PR | Target | Acceptance |
+|---|---|---|
+| #52 | Asynchronous capture | Owner-thread source lifecycle, bounded latest-frame mailbox, freshness, latency and shutdown diagnostics |
+| #53 | Hybrid real-time gameplay | Concurrent bounded proposals, fresh-frame arbitration and guarded owner-thread dispatch |
+| #54 | Advanced input | Capability-scoped sequences and controller interface, cancellation and cleanup |
+| #55 | External watchdog | Independent liveness monitoring, emergency stop and fault-injection validation |
+| #56 | Supervised native integration | Explicit authorization, endpoint and desktop validation, demonstrations and diagnostics |
+
+Native Windows input, actual endpoints and physical controllers require separate operator validation.
