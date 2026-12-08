@@ -144,24 +144,32 @@ class NeuralPolicy:
                     final_loss=losses[-1],training_accuracy=accuracy)
 
     def export_state(self):
-        state = {}
-        for name,value in self.network.state_dict().items():
-            values = value.detach().cpu().reshape(-1).tolist()
-            if any(not math.isfinite(v) for v in values):
-                raise ValueError("Nonfinite neural parameters")
-            state[name] = values
-        return state
+        return export_parameters(self.network)
 
-    def restore_state(self, state):
-        expected = self.network.state_dict()
-        if not isinstance(state,dict) or set(state)!=set(expected):
-            raise ValueError("Neural checkpoint parameter names differ")
-        tensors = {}
-        for name,template in expected.items():
-            raw = state[name]
-            if (not isinstance(raw,list) or len(raw)!=template.numel() or
-                    any(type(v) not in (int,float) or not -1e6<=v<=1e6 for v in raw)):
-                raise ValueError("Invalid neural checkpoint tensor")
-            tensors[name] = torch.tensor(raw,dtype=template.dtype,device=self.device).reshape(template.shape)
-        self.network.load_state_dict(tensors,strict=True)
-        self.network.eval()
+    def restore_state(self,state):
+        restore_parameters(self.network,state,self.device)
+
+
+def export_parameters(network):
+    state={}
+    for name,value in network.state_dict().items():
+        values=value.detach().cpu().reshape(-1).tolist()
+        if any(not math.isfinite(v) for v in values):
+            raise ValueError("Nonfinite neural parameters")
+        state[name]=values
+    return state
+
+
+def restore_parameters(network,state,device):
+    expected=network.state_dict()
+    if not isinstance(state,dict) or set(state)!=set(expected):
+        raise ValueError("Neural checkpoint parameter names differ")
+    tensors={}
+    for name,template in expected.items():
+        raw=state[name]
+        if (not isinstance(raw,list) or len(raw)!=template.numel() or
+                any(type(v) not in (int,float) or not -1e6<=v<=1e6 for v in raw)):
+            raise ValueError("Invalid neural checkpoint tensor")
+        tensors[name]=torch.tensor(raw,dtype=template.dtype,device=device).reshape(template.shape)
+    network.load_state_dict(tensors,strict=True)
+    network.eval()
