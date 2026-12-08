@@ -7,7 +7,8 @@ from pathlib import Path
 import time
 
 from .demo import DemoGame, ExplorationModel, ActionExplorationModel
-from .discovery import AdaptiveActionModel
+from .discovery import AdaptiveActionModel, RelativeActionModel
+from .anchor_game import AnchorPuzzle
 from .markers import MarkerPuzzle
 from .puzzle import GatePuzzle
 from .experiments import Experiment, ExperimentStore
@@ -29,11 +30,11 @@ def _main(argv=None):
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
     demo = sub.add_parser("train-demo", help="Train and benchmark using an offline visual test game")
-    demo.add_argument("--game", choices=("stages", "gates", "targets", "markers"), default="stages")
+    demo.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors"), default="stages")
     demo.add_argument("--iterations", type=int, default=2)
     demo.add_argument("--episodes", type=int, default=4)
-    demo.add_argument("--explorer", choices=("finite", "adaptive"),
-                      help="Offline extended-action policy (default: adaptive for markers, finite for targets)")
+    demo.add_argument("--explorer", choices=("finite", "adaptive", "relative"),
+                      help="Offline extended-action policy (default: relative for anchors, adaptive for markers, finite for targets)")
     demo.add_argument("--endpoint", help="Optional real OpenAI-compatible vision endpoint")
     demo.add_argument("--model", help="Model identifier for the endpoint")
     demo.add_argument("--max-calls", type=int, default=200)
@@ -57,7 +58,7 @@ def _main(argv=None):
     rollback.add_argument("version", type=int)
     rollback.add_argument("--confirm", action="store_true", required=True)
     play = sub.add_parser("play-demo", help="Play using the persisted champion without a model")
-    play.add_argument("--game", choices=("stages", "gates", "targets", "markers"), default="stages")
+    play.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors"), default="stages")
     play.add_argument("--seed", type=int, default=0)
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
@@ -78,11 +79,11 @@ def _main(argv=None):
     queue = sub.add_parser("experiment-queue", help="Queue a controlled experiment JSON")
     queue.add_argument("spec", type=Path)
     propose = sub.add_parser("experiment-propose", help="Queue trials for existing native candidate skills")
-    propose.add_argument("--game", choices=("stages", "gates", "targets", "markers"), required=True)
+    propose.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors"), required=True)
     sub.add_parser("experiments", help="List experiment status and trial results")
     run = sub.add_parser("experiment-run", help="Run or resume a resettable reference experiment")
     run.add_argument("id")
-    run.add_argument("--game", choices=("stages", "gates", "targets", "markers"), required=True)
+    run.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors"), required=True)
     run.add_argument("--limit", type=int, default=1)
     recover = sub.add_parser("experiment-recover", help="Recover an abandoned trial claim")
     recover.add_argument("id")
@@ -124,7 +125,7 @@ def _main(argv=None):
     invoke.add_argument("--image", required=True)
     toolplay = sub.add_parser("tool-play-demo", help="Use an approved Python tool in a resettable reference game")
     toolplay.add_argument("id")
-    toolplay.add_argument("--game", choices=("stages", "gates", "targets", "markers"), required=True)
+    toolplay.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors"), required=True)
     toolplay.add_argument("--seed", type=int, default=0)
     toolplay.add_argument("--steps", type=int, default=10)
     toolplay.add_argument("--image", required=True)
@@ -142,7 +143,7 @@ def _main(argv=None):
     refine.add_argument("--authorize", action="store_true", required=True)
     benchmark = sub.add_parser("tool-benchmark", help="Benchmark an approved tool against the frozen declarative champion")
     benchmark.add_argument("id")
-    benchmark.add_argument("--game", choices=("stages", "gates", "targets", "markers"), required=True)
+    benchmark.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors"), required=True)
     benchmark.add_argument("--image", required=True)
     benchmark.add_argument("--steps", type=int, default=10)
     sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
@@ -158,9 +159,10 @@ def _main(argv=None):
     from .targets import TargetPuzzle
     games["targets"] = (TargetPuzzle, "Complete three extended-action targets")
     games["markers"] = (MarkerPuzzle, "Complete three off-grid marker objectives")
+    games["anchors"] = (AnchorPuzzle, "Locate and click the target")
     game = getattr(args, "game", None)
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
-    if game in ("gates", "targets", "markers") and default_profile:
+    if game in ("gates", "targets", "markers", "anchors") and default_profile:
         parser.error("Specify a separate --profile before using this game")
     if args.command == "windows":
         from .windows import list_windows
@@ -305,7 +307,7 @@ def _main(argv=None):
             spec = Experiment.parse(json.loads(payload.decode("utf-8")))
             if spec.environment not in games:
                 parser.error("Only resettable reference environments are supported by this CLI")
-            if spec.environment in ("gates", "targets", "markers") and default_profile:
+            if spec.environment in ("gates", "targets", "markers", "anchors") and default_profile:
                 parser.error("Specify a separate --profile for this game")
             from .actions import capabilities_for, action_authorized
             caps = capabilities_for(games[spec.environment][0])
@@ -346,13 +348,14 @@ def _main(argv=None):
         if stored and not (args.offline or args.authorize or args.endpoint):
             parser.error("Stored model: use --authorize to send screenshots or --offline")
         use_endpoint = bool(args.endpoint or (stored and args.authorize))
-        if args.explorer and (game not in ("targets", "markers") or use_endpoint):
+        if args.explorer and (game not in ("targets", "markers", "anchors") or use_endpoint):
             parser.error("--explorer is only supported for offline extended-action games")
-        explorer = args.explorer or ("adaptive" if game == "markers" else "finite")
+        explorer = args.explorer or ("relative" if game == "anchors" else "adaptive" if game == "markers" else "finite")
         model = (configured_model(profile, args, max_calls=args.max_calls)
                  if use_endpoint else
-                 (AdaptiveActionModel() if explorer == "adaptive" else ActionExplorationModel())
-                 if game in ("targets", "markers") else ExplorationModel())
+                 (RelativeActionModel() if explorer == "relative" else
+                  AdaptiveActionModel() if explorer == "adaptive" else ActionExplorationModel())
+                 if game in ("targets", "markers", "anchors") else ExplorationModel())
         profile.bind_environment(game)
         for i in range(args.iterations):
             print(json.dumps(train_iteration(games[game][0], profile, model, games[game][1],
