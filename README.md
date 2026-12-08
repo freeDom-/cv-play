@@ -332,3 +332,7 @@ Install `python -m pip install -e ".[neural]"` (for CPU-only PyTorch see the [of
 ## Native replay DQN
 
 Install the optional neural extra, then run `cv-play --profile .cv-play/dqn-chain dqn-train --episodes 80 --seed 0` on a new path. Evaluate the returned checkpoint using `cv-play --profile .cv-play/dqn-chain dqn-evaluate ID --split holdout`. Training collects pixel-only episodes with delayed native reward and updates a DQN from the bounded replay store. Evaluation is paired, uses a frozen checkpoint, and does not update the source profile. The public held-out layouts are intentionally simple; this is not evidence of arbitrary-game generalization or an exact optimizer resume capability.
+
+## Parameterized-action actor-critic
+
+Run `cv-play --profile .cv-play/actor-challenge actor-train --episodes 320 --seed 0`, then `cv-play --profile .cv-play/actor-challenge actor-evaluate ID --split holdout`. The neural policy learns which authorized action kind, coordinate bin and hold duration to use. It uses a finite versioned catalog (up to 128 actions), not arbitrary continuous actions. The engine retains action authorization; complete native feedback trains the actor and critic. Evaluation uses the same catalog for the random baseline, an initialized neural baseline and the frozen trained policy. Training and evaluation require the optional neural extra.
