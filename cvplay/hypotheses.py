@@ -41,8 +41,6 @@ class HypothesisScheduler:
         while any(seed <= n < seed+trials for n in excluded):
             seed = max(n for n in excluded if seed <= n < seed+trials) + 1
         found = []
-        with closing(self.experiments.connect()) as db:
-            known = {row[0] for row in db.execute("SELECT experiment FROM hypotheses")}
         for source_row, statement, raw in rows:
             if not isinstance(statement, str) or not statement.strip() or len(statement) > 1000:
                 continue
@@ -54,8 +52,9 @@ class HypothesisScheduler:
             spec = Experiment(environment, "Candidate visual skill produces positive native reward",
                               skill, "positive_reward", seed, trials)
             expected_id = hashlib.sha256(canonical(spec.describe()).encode()).hexdigest()
-            if expected_id in known:
-                continue
+            with closing(self.experiments.connect()) as db:
+                if db.execute("SELECT 1 FROM hypotheses WHERE experiment=?", (expected_id,)).fetchone():
+                    continue
             ident = self.experiments.enqueue(spec)
             with closing(self.experiments.connect()) as db, db:
                 inserted = db.execute("INSERT OR IGNORE INTO hypotheses VALUES (?,?,?,?)",
