@@ -55,8 +55,11 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             raise ValueError("Invalid execution limits")
         if type(temporal_samples) is not int or not 0 <= temporal_samples <= 4:
             raise ValueError("Invalid temporal sample count")
-        if temporal_samples and (mode not in ("play", "train") or plan is not None or tool is not None):
-            raise ValueError("Temporal sampling is limited to direct gameplay")
+        if temporal_samples:
+            from .temporal import MAX_STEPS
+            if (mode not in ("play", "train") or plan is not None or tool is not None or
+                    objective is not None or max_steps > MAX_STEPS):
+                raise ValueError("Temporal sampling requires bounded direct gameplay without a visual objective proxy")
         if refresh_unchanged and (mode not in ("train", "evaluate") or tool is not None):
             raise ValueError("Freshness renewal is limited to resettable training/evaluation")
         request_start = _http_requests(model)
