@@ -183,6 +183,22 @@ def _main(argv=None):
     native.add_argument("--test-key")
     native.add_argument("--authorize", action="store_true", required=True)
     sub.add_parser("windows", help="List available Windows game windows")
+    for command in ("reactive-demo", "reactive-live"):
+        reactive = sub.add_parser(command, help="Run bounded local reactive skills without a model")
+        reactive.add_argument("--skills", type=Path, required=True)
+        reactive.add_argument("--seconds", type=float, default=10)
+        reactive.add_argument("--interval-ms", type=int, default=50)
+        reactive.add_argument("--max-age-ms", type=int, default=100)
+        reactive.add_argument("--max-actions", type=int, default=32)
+        reactive.add_argument("--stop-file", type=Path)
+        if command == "reactive-demo":
+            reactive.add_argument("--seed", type=int, default=0)
+        else:
+            reactive.add_argument("--hwnd", type=int, required=True)
+            reactive.add_argument("--keys", required=True)
+            reactive.add_argument("--actions", default="")
+            reactive.add_argument("--buttons", default="")
+            reactive.add_argument("--authorize", action="store_true", required=True)
     live = sub.add_parser("live", help="Experimental foreground Windows gameplay")
     live.add_argument("--hwnd", type=int, required=True)
     live.add_argument("--stop-file", type=Path, help="Absolute path of a cooperative stop sentinel")
@@ -301,6 +317,58 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command in ("reactive-demo", "reactive-live"):
+        import sys
+        from .actions import ActionCapabilities
+        from .integration import stop_requested
+        from .reactive import run_reactive, load_catalog, limits, freeze, MAX_TICKS
+        from .realtime_game import RealtimeHurdles
+        if default_profile:
+            parser.error("Specify a separate --profile before using reactive gameplay")
+        try:
+            limits(args.seconds, args.interval_ms, args.max_age_ms, args.max_actions, MAX_TICKS)
+            skills = load_catalog(args.skills)
+            if args.stop_file is not None and (not args.stop_file.is_absolute() or stop_requested(args.stop_file)):
+                parser.error("Stop sentinel must be an absent absolute path in an existing private directory")
+            if args.command == "reactive-live":
+                if sys.platform != "win32" or args.hwnd <= 0:
+                    parser.error("Native Windows Python and a positive window handle are required")
+                keys = tuple(k.strip().lower() for k in args.keys.split(",") if k.strip())
+                extended = tuple(k.strip() for k in args.actions.split(",") if k.strip())
+                buttons = tuple(k.strip() for k in args.buttons.split(",") if k.strip())
+                caps = ActionCapabilities(keys,extended,buttons)
+                scope = "windows"
+            else:
+                if not 0 <= args.seed <= 10**9:
+                    parser.error("Invalid reference seed")
+                caps = RealtimeHurdles.action_capabilities
+                scope = "reactive-hurdles"
+            skills = freeze(skills,caps)
+        except (OSError,ValueError) as exc:
+            parser.error(str(exc))
+        profile = Profile(args.profile)
+        profile.check_environment(scope)
+        if args.command == "reactive-live":
+            from .windows import WindowsGame
+            print("Focus the authorized offline game window now. F12 stops input.", flush=True)
+            time.sleep(5)
+            if stop_requested(args.stop_file):
+                parser.error("External stop requested")
+            env = WindowsGame(args.hwnd,keys,extended=extended,buttons=buttons,stop_file=args.stop_file)
+        else:
+            env = RealtimeHurdles()
+            env.reset(args.seed)
+        try:
+            profile.bind_environment(scope)
+        except BaseException:
+            env.close()
+            raise
+        report = run_reactive(env,profile,skills,seconds=args.seconds,
+                              interval_ms=args.interval_ms,max_age_ms=args.max_age_ms,
+                              max_actions=args.max_actions,expected_capabilities=caps,
+                              cancelled=lambda: stop_requested(args.stop_file))
+        print(json.dumps(report,indent=2))
+        return
     if args.command == "perceive":
         from .sandbox import load_frame
         from .perception import LocalPerception, similarity
