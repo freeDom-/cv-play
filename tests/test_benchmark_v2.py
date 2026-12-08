@@ -14,9 +14,10 @@ def test_relay_splits_and_mechanics():
         seen = set()
         for seed in seeds:
             env.reset(seed)
-            seen.add(env.observe().digest)
+            first = env.observe().digest
+            seen.add(first)
             env.reset(seed)
-            assert env.observe().digest in seen
+            assert env.observe().digest == first
             for i in range(2 if split=="holdout" else 1):
                 action = ExtendedAction.parse(dict(kind="click",point=[(env.x+16)/319,(env.y+16)/239],button="left"))
                 outcome = env.act(action)
@@ -66,3 +67,7 @@ def test_training_never_resets_holdout_and_manifest_is_pinned(tmp_path,monkeypat
     profile.set_setting("benchmark_v2_manifest",{})
     with pytest.raises(ValueError,match="manifest"):
         evaluate_v2(root,max_steps=2)
+    missing = tmp_path/"missing"
+    with pytest.raises(ValueError):
+        evaluate_v2(missing)
+    assert not missing.exists()
