@@ -6,7 +6,6 @@ Curriculum advancement uses actual native returns and observed subgoal state.
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from dataclasses import dataclass
-from contextlib import closing
 import json
 import random
 
@@ -243,7 +242,7 @@ def scope():
 
 
 def train_planner(root,simulator_id):
-    simulator,_,_=revalidate_development(root,simulator_id)
+    simulator,_,world=revalidate_development(root,simulator_id)
     curriculum=Curriculum()
     rows=[]
     with TemporaryDirectory(prefix="cv-play-planning-train-") as directory:
@@ -254,6 +253,8 @@ def train_planner(root,simulator_id):
             row["next_level"]=curriculum.observe(row["success"])
             rows.append(row)
     development=benchmark(simulator,"development")
+    if _row_frames(rows)&set(world["development_frames"]) or _report_frames(development)&set(world["train_frames"]):
+        raise ValueError("Planning train/development frame overlap")
     accepted=curriculum.level==2 and qualifies(development)
     payload=dict(scope=scope(),simulator=simulator_id,curriculum=rows,final_level=curriculum.level,
                  development=development,accepted=accepted,native_policy_promotion=False)
@@ -261,7 +262,7 @@ def train_planner(root,simulator_id):
     return dict(artifact=ident,**payload,holdout_evaluated=False)
 
 
-def _validate_row(row,seed,level):
+def _validate_row(row,seed,level,simulator,*,planned):
     if (not isinstance(row,dict) or row.get("seed")!=seed or type(row.get("level")) is not int or row["level"]!=level
             or type(row.get("success")) is not bool or type(row.get("terminal")) is not bool
             or type(row.get("steps")) is not int or not 0<=row["steps"]<=(1 if level==1 else MAX_STEPS)
@@ -272,14 +273,59 @@ def _validate_row(row,seed,level):
             or type(row.get("prediction_mismatches")) is not int or not 0<=row["prediction_mismatches"]<=row["steps"]
             or type(row.get("recoveries")) is not int or not 0<=row["recoveries"]<=MAX_RECOVERIES or row.get("http_requests")!=0):
         raise ValueError("Invalid planning evidence row")
-    if row["steps"]:
-        if any(not isinstance(x,dict) or x.get("reward_source")!="native" or type(x.get("reward")) not in (int,float) or
-               x["reward"] not in (-1,0,1) or type(x.get("terminal")) is not bool for x in row["actual"]):
+    if len(row["plans"])!=(row["steps"] if planned else 0):
+        raise ValueError("Planning evidence arm differs")
+    previous_hash=row["initial_frame"]
+    previous_state=None
+    mismatches=recoveries=0
+    blocked=set()
+    for i,actual in enumerate(row["actual"]):
+        if (not isinstance(actual,dict) or set(actual)!={"before_hash","after_hash","state","next_state","action","reward","terminal","reward_source"} or
+                actual["reward_source"]!="native" or type(actual["reward"]) not in (int,float) or
+                actual["reward"] not in (-1,0,1) or type(actual["terminal"]) is not bool or
+                actual["terminal"]!=(i==row["steps"]-1 and row["terminal"]) or actual["action"] not in CAPS.keys or
+                any(not isinstance(actual[k],str) or not DIGEST.fullmatch(actual[k]) for k in ("before_hash","after_hash")) or
+                actual["before_hash"]!=previous_hash):
             raise ValueError("Invalid planning native evidence")
+        state=decode_features(actual["state"])
+        successor=decode_features(actual["next_state"])
+        if previous_state is not None and state!=previous_state:
+            raise ValueError("Planning native state continuity differs")
+        if planned:
+            plan=best_plan(simulator,state,blocked=blocked)
+            if plan is None:
+                raise ValueError("Persisted plan is not supported by frozen graph")
+            edge=plan.edges[0]
+            expected=dict(before_hash=actual["before_hash"],state=actual["state"],action=edge.action,
+                          expected_state=encode_features(edge.consequence.state),predicted_reward=edge.consequence.reward,
+                          predicted_terminal=edge.consequence.terminal,plan=[e.action for e in plan.edges],confidence=plan.confidence)
+            if row["plans"][i]!=expected or actual["action"]!=edge.action:
+                raise ValueError("Persisted plan differs from frozen graph")
+            mismatch=(edge.consequence.state!=successor or edge.consequence.reward!=actual["reward"] or
+                      edge.consequence.terminal!=actual["terminal"])
+            mismatches+=mismatch
+            if mismatch and i<row["steps"]-1:
+                if recoveries>=MAX_RECOVERIES:
+                    raise ValueError("Persisted planning recovery exceeds budget")
+                recoveries+=1
+                blocked.add((state,edge.action))
+        previous_hash=actual["after_hash"]
+        previous_state=successor
+    if row["steps"]:
         if sum(x["reward"] for x in row["actual"])!=row["reward"] or row["actual"][-1]["terminal"] is not row["terminal"]:
             raise ValueError("Planning evidence totals differ")
     elif row["reward"] is not None or row["terminal"]:
         raise ValueError("Planning zero-step totals differ")
+    if row["prediction_mismatches"]!=mismatches:
+        raise ValueError("Planning prediction mismatch count differs")
+    # A final failed edge may be observed at the next decision, where planning
+    # abstains before dispatching. Only that one additional recovery is possible.
+    allowed_recoveries={recoveries}
+    if (planned and row["steps"] and not row["terminal"] and row["steps"]<(1 if level==1 else MAX_STEPS)
+            and mismatches>recoveries and recoveries<MAX_RECOVERIES):
+        allowed_recoveries.add(recoveries+1)
+    if row["recoveries"] not in allowed_recoveries:
+        raise ValueError("Planning recovery count differs")
     expected=bool(row["actual"]) and row["terminal"] and row["reward"] is not None and row["reward"]>0
     if level==1:
         expected=(row["steps"]==1 and len(row["plans"])==1 and row["prediction_mismatches"]==0 and row["actual"][0]["reward"]>=0
@@ -288,7 +334,7 @@ def _validate_row(row,seed,level):
         raise ValueError("Planning success differs from actual evidence")
 
 
-def _validate_report(report,split):
+def _validate_report(report,split,simulator):
     if not isinstance(report,dict) or set(report)!={"split","results","summary"} or report["split"]!=split or not isinstance(report["results"],dict) or set(report["results"])!={"planner","random"}:
         raise ValueError("Invalid planning benchmark")
     seeds=SPLIT_SEEDS[split]
@@ -296,7 +342,7 @@ def _validate_report(report,split):
         if not isinstance(rows,list) or len(rows)!=len(seeds):
             raise ValueError("Incomplete planning benchmark")
         for seed,row in zip(seeds,rows):
-            _validate_row(row,seed,2)
+            _validate_row(row,seed,2,simulator,planned=name=="planner")
             if len(row["plans"])!=(row["steps"] if name=="planner" else 0):
                 raise ValueError("Planning benchmark arm differs")
     if any(a["initial_frame"]!=b["initial_frame"] for a,b in zip(report["results"]["planner"],report["results"]["random"])):
@@ -310,7 +356,7 @@ def load_planner(root,ident):
     if (set(payload)!={"scope","simulator","curriculum","final_level","development","accepted","native_policy_promotion"} or
             payload["scope"]!=scope() or payload["native_policy_promotion"] is not False or type(payload["accepted"]) is not bool):
         raise ValueError("Planning artifact scope differs")
-    simulator,sim_payload,_=load_simulator(root,payload["simulator"])
+    simulator,sim_payload,world=load_simulator(root,payload["simulator"])
     if not sim_payload["accepted"]:
         raise ValueError("Planning simulator not validated")
     curriculum=Curriculum()
@@ -319,18 +365,31 @@ def load_planner(root,ident):
     if not isinstance(rows,list) or len(rows)!=len(seeds):
         raise ValueError("Incomplete planning curriculum")
     for seed,row in zip(seeds,rows):
-        _validate_row(row,seed,curriculum.level)
+        _validate_row(row,seed,curriculum.level,simulator,planned=True)
         if curriculum.observe(row["success"])!=row.get("next_level"):
             raise ValueError("Planning curriculum progression differs")
-    _validate_report(payload["development"],"development")
+    _validate_report(payload["development"],"development",simulator)
+    if _row_frames(rows)&set(world["development_frames"]) or _report_frames(payload["development"])&set(world["train_frames"]):
+        raise ValueError("Planning train/development frame overlap")
     if payload["final_level"]!=curriculum.level or payload["accepted"]!=(curriculum.level==2 and qualifies(payload["development"])):
         raise ValueError("Planning acceptance differs")
     return simulator,payload
 
 
+def _row_frames(rows):
+    return {h for row in rows for h in [row["initial_frame"]]+[v for step in row["actual"] for v in (step["before_hash"],step["after_hash"])]}
+
+
+def _report_frames(report):
+    return set().union(*(_row_frames(rows) for rows in report["results"].values()))
+
+
 def evaluate_planner(root,ident):
     simulator,payload=load_planner(root,ident)
+    _,_,world=load_simulator(root,payload["simulator"])
     report=benchmark(simulator,"holdout")
+    prior=set(world["train_frames"])|set(world["development_frames"])|_row_frames(payload["curriculum"])|_report_frames(payload["development"])
+    overlap=len(prior&_report_frames(report))
     return dict(artifact=ident,simulator=payload["simulator"],scope=scope(),evaluation=report,
-                validated=payload["accepted"] and qualifies(report),public_holdout=True,
+                validated=payload["accepted"] and qualifies(report) and overlap==0,holdout_frame_overlap=overlap,public_holdout=True,
                 native_policy_promotion=False,recordings_retained=False)
