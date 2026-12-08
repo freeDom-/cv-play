@@ -348,3 +348,7 @@ Run `cv-play --profile .cv-play/selfplay selfplay-train --generations 2 --matche
 ## Visual object tracking
 
 Run `cv-play --profile PROFILE track-session SESSION_ID` for a completed gameplay recording. The local tracker associates quantized-color regions across ordered frames, reports tentative or associated IDs, velocities, missed sightings and spatial relationships. It abstains on ambiguous matches; missing observations are not proof of occlusion or destruction. Tracking is read-only and local; no action dispatch, inferred rewards or champion promotion occurs. Python `ObjectTracker` also accepts validated scenes with unverified semantic labels from a separately authorized perception backend.
+
+## Visual objective discovery
+
+Run `cv-play --profile .cv-play/reasoning objective-discover` on a fresh directory, then `cv-play --profile .cv-play/reasoning objective-evaluate ID` using the returned artifact ID. This collects bounded real executions in a reserved offline reference fixture, discovers candidate visual associations with positive/negative native reward and termination, rejects weak candidates on development data, and evaluates accepted frozen candidates on public holdout layouts. It does not discover native reward from screenshots alone or enable proxy-based promotion. Artifacts are bounded canonical JSON in SQLite; no model requests or live input occur.

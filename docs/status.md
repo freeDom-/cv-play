@@ -208,3 +208,7 @@ Independent visual two-player take-away fixture, two-role local match broker, na
 ## PR #41 — Session-local visual identity tracking
 
 Conservative local or supplied semantic scene associations using label/color/area, motion prediction, mutual-nearest separation, bounded missed observations and explicit ambiguity. Recorded-session analysis validates ordered events and hashed RGB screenshots and never dispatches input. Stable IDs are hypotheses, not certified semantic identities; occlusion and crossing ambiguity can cause abstention or new IDs. A layout-independent descriptor-count representation supports future learned mechanics.
+
+## PR #42 — Autonomous visual objective candidate discovery
+
+Reserved offline reasoning relay explores bounded key sequences through the normal broker. Native-labeled verified screenshot transitions yield descriptor-count appearance/disappearance/presence candidates. Training-only selection and development-only acceptance measure precision, recall and specificity; frozen content-addressed artifacts evaluate on public holdout layouts. Confidence is empirical balanced accuracy, not a causal probability. No inferred cue replaces native reward or authorizes promotion.
