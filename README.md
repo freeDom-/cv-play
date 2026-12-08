@@ -368,3 +368,7 @@ After `simulator-generate`, use `cv-play --profile .cv-play/world planning-train
 ## Global declarative knowledge library
 
 Export an exact version using `cv-play --profile SOURCE knowledge-export --game stages --version VERSION --library LIBRARY`. List candidates using `cv-play knowledge-list --library LIBRARY [--source-game stages]` and search a bounded local RGB PNG with `cv-play knowledge-search --library LIBRARY --target-game gates SCREENSHOT.png`. The library is separate from all game-specific champion stores. Search filters matching visual predicates and authorized action types, not proven applicability; no actions are executed and no rewards or promotion authority transfer. Initial support is restricted to declarative skills from registered offline reference games.
+
+## Controlled cross-game transfer
+
+Export an anchor-game declarative champion to a separate library, then run `cv-play --profile .cv-play/transfer transfer-train --library LIBRARY` on a fresh directory. Evaluate with `cv-play --profile .cv-play/transfer transfer-evaluate ID`. Compatible skills are tested on actual moving-game initial-click episodes against a scratch relative learner; development checks precede frozen public holdout. This measures sample efficiency for the initial subtask, not completion of the full moving game. No target champion is installed.
