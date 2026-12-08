@@ -200,3 +200,7 @@ Optional shared pixel encoder, actor logits and critic value estimates. A versio
 ## PR #39 — Recorded demonstration imitation
 
 Explicit operator-supplied action sequences or frozen agent checkpoints are executed in reserved offline fixtures through the existing broker. Only complete positive native trajectories without negative feedback are admitted; frame hashes, action labels, seed/split identity and evidence are checked. Behavior cloning uses training sessions only, reports development accuracy separately, and evaluates immutable policies on public holdout layouts. Operator sequences are not live human input recording, and a teacher's prior training history is not verified.
+
+## PR #40 — Frozen-generation two-player self-play
+
+Independent visual two-player take-away fixture, two-role local match broker, native zero-sum terminal outcomes, on-policy candidate updates against frozen prior promoted policies, immutable generation records, development-only role-balanced head-to-head and random-baseline promotion gate, read-only public holdout tournaments. No holdout-based promotion, arbitrary external game self-play, optimizer resume or claim of universal mastery.
