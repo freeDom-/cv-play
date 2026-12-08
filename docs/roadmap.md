@@ -36,3 +36,20 @@ After PR #10: v4 relative pointer skills and an anchor reference fixture introdu
 ## Roadmap increments #11–20
 
 PRs #11–19 delivered the bounded reference implementations described in [status](status.md): relative skills, moving layouts, persistent exploration, durable training jobs, hypothesis scheduling, TicTacToe, composed plans, champion policy selection and offline reward discovery. PR #20 adds bounded hierarchical gameplay with catalog-constrained model proposals and the same native-reward benchmark gate. These are incremental acceptance tests, not completion of all P0–P6 criteria. Native Windows input and real model-provider behavior require supervised integration validation; broader game generalization, adaptive strategic replanning, exact recovery, neural learning, real-time streaming, transfer, scaling and production UI remain open.
+
+## Roadmap increments #21–30
+
+| PR | Implemented increment | Remaining acceptance gap |
+|---|---|---|
+| #21 | Profile health diagnostics, cooperative external stop, loopback HTTP vision checks | Hard aggregate quota/retention, native Windows and actual model provider verification |
+| #22 | Independent timing and resource tasks, paired public split benchmarks | Sealed holdout and real-game generalization |
+| #23 | Bounded local/vision-model scene descriptions and approximate retrieval | Robust semantic identity and perception validation |
+| #24 | Temporal observations, movement descriptors and passive samples | Causal discovery and persistent semantic identity |
+| #25 | Native-only trajectory credit assignment and paired evaluation | Generalized strategic learning, neural policies |
+| #26 | Controlled multi-action hypothesis experiments and refinement | General symbolic mechanics and real-game experimentation |
+| #27 | Bounded recovery among frozen alternatives | General dynamic subgoal synthesis and live recovery |
+| #28 | Durable autonomous exploration/experiment/evaluation loop | Exact crash recovery and experiment-driven candidate synthesis |
+| #29 | Local reactive scheduling and clock-driven reference gameplay | Real native desktop latency and asynchronous capture pipelines |
+| #30 | Optional external educational environment library with paired pixel-only benchmark | Native commercial-game platformer/RTS/management validation and unseen mechanics |
+
+See the linked [status](status.md) and [external integration guide](external-games.md). These are bounded research increments, not completion of the original universal game-learning goal. Next research priorities: pluggable algorithm interfaces, replay-based RL, neural visual policies, imitation, self-play, validated simulator generation, transfer and parallel isolation; then UI and production packaging. Release numbers remain unchanged until an explicit release decision.
