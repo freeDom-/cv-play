@@ -17,7 +17,7 @@ cv-play play-demo
 cv-play knowledge
 ```
 
-The offline reference policy receives screenshots and action outcomes only; it is not an LLM. It explores a small visual game, proposes pixel-based tools, gathers evidence and promotes an improved agent on separate evaluation episodes. Gameplay then uses the stored champion without a model. All reference environments are intentionally small. Four fixed benchmark seeds cover all starting states of the current fixtures; results do not establish generalization to real games.
+The offline reference policy receives screenshots and action outcomes only; it is not an LLM. It explores a small visual game, proposes pixel-based tools, gathers evidence and promotes an improved agent on separate evaluation episodes. Gameplay then uses the stored champion without a model. All reference environments are intentionally small. Reference promotion uses a small, profile-pinned seed set; public development/holdout benchmarks also exist. These results do not establish generalization to real games.
 
 Use a real multimodal model for the same experiment:
 
@@ -26,6 +26,14 @@ cv-play --profile .cv-play/llm-demo train-demo --endpoint http://127.0.0.1:8080/
 ```
 
 Set `CV_PLAY_API_KEY` in your environment if authentication is required. The endpoint must support OpenAI-compatible chat completions and image data URLs. Results depend on the model; promotion is not guaranteed. The application does not send game screenshots anywhere except the explicitly selected endpoint; the local demo does not need network access.
+
+## Roadmap increments 21–30
+
+- [Integration validation](docs/integration-validation.md), [independent benchmarks](docs/independent-benchmarks.md), [visual perception](docs/perception.md), [temporal analysis](docs/temporal.md).
+- [Delayed reward learning](docs/credit.md), [autonomous training](docs/autonomous-training.md), [bounded recovery](docs/recovery.md), [reactive gameplay](docs/reactive-gameplay.md).
+- [Supervised external environments](docs/external-games.md): optional actual Gymnasium integration, pixel-only training and frozen paired evaluation.
+
+Native Windows interactive testing, actual vision-model quality, and generalization to previously unknown commercial games remain open.
 
 ## Controlled experiments and second reference game
 
