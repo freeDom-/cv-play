@@ -224,3 +224,7 @@ Compile a frozen learned world model into a reachable, bounded finite transition
 ## PR #45 — Receding-horizon planning and curriculum
 
 Bounded positive-terminal search over validated simulator edges; recompute plans on actual visual state, compare native action feedback with predicted consequences, block failed edges and recover only within a fixed budget. A two-level curriculum schedules an observed intermediate subgoal then a complete task, advancing or regressing from actual native returns and observed outcomes. Development and holdout compare real native performance with paired random controls. The finite reference fixture does not establish general strategic planning; curriculum scheduling does not update neural weights and no simulated reward enters native training or champion promotion.
+
+## PR #46 — Shared candidate-only knowledge library
+
+Explicitly export exact historical declarative champion snapshots from supported offline profiles into a separate bounded content-addressed SQLite library. Entries retain source environment, capability scope, source version and snapshot digest. Search checks the target action scope and current visual predicates, and never modifies a game profile or dispatches input. Export does not certify target applicability or retain native reward authority. Raw recordings, secrets, generated code and neural checkpoints are not copied.
