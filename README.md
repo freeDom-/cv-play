@@ -320,3 +320,7 @@ After `credit-train`, use `checkpoint-save --game GAME`, `checkpoint-list --game
 ## Independent benchmark v2
 
 Run `cv-play --profile .cv-play/relay-v2 benchmark-v2-train` on a new path, then `cv-play --profile .cv-play/relay-v2 benchmark-v2-evaluate --split holdout`. If overriding `--steps`, use the same value in both commands. The held-out task relocates the target and requires a second hit. Evaluation uses the frozen training manifest, disposable profiles and no learning or promotion. Reports compare candidate, empty and seeded random policies. The holdout is public and deliberately small.
+
+## Integration validation
+
+Run `cv-play integration-validate` for local timing measurements without network or desktop access. Add `--model-probe --authorize-model --endpoint URL --model NAME` (or use a configured profile) for synthetic vision checks. On native Windows, use `cv-play integration-validate --hwnd HWND --authorize-window` to measure foreground capture; optionally add `--test-key a` for exactly one explicitly selected tap in a harmless offline test window. F12 remains the emergency stop; `--stop-file` accepts an absent absolute sentinel path. Model and window probes are independent and require separate authorization. The JSON report distinguishes skipped and unsupported checks; failed requested checks exit nonzero. Network latency includes retries; input dispatch latency includes the tap hold/release, not confirmed game response. CI does not establish real endpoint quality or native desktop delivery.
