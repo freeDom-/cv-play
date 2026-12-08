@@ -120,3 +120,7 @@ Review: bind a successfully restored explorer to its selected environment, rejec
 Baseline PR #13 merged at `1d1ba14`, reviewed CI 194 regular tests and all five Docker cases passed. Add synchronous offline training jobs with pinned config, exclusive claims, persistent iteration checkpoints, pause/cancel and explicit recovery. Committed outcomes survive restart; an interrupted iteration retries with fresh seeds and retains prior evidence/promotion. This is iteration-level recovery, not exact mid-episode resume or parallel workers. New CI required.
 
 Review: prevent a queued-to-paused race from implicitly resuming a job between CLI iterations, bound the raw goal string and verify checkpoint continuity. Add two regression cases. Iteration checkpointing is deliberately separate from already committed evidence and champion records; explicit recovery is required after a crashed worker.
+
+## Automated hypothesis lifecycle — after PR #14
+
+Baseline PR #14 merged at `0cef42f`, reviewed CI 200 regular tests and all five Docker cases passed. Add autonomous scheduling and lifecycle classification for recorded model/offline visual hypotheses, bounded trial execution and deduplication, including unverified and contradicted proposals. Tests remain resettable one-action trials and never promote a champion. New CI required.
