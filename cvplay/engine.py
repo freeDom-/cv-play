@@ -42,13 +42,15 @@ class Result:
     plan_completed: bool | None = None
     plan_steps: int = 0
     plan_stop: str | None = None
+    recoveries: int = 0
 
 
 def run_episode(env: Environment, profile: Profile, model: Model | None, goal: str, *,
                 skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
                 max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
                 objective: VisualObjective | None = None, tool=None, refresh_unchanged=False, expected_capabilities=None,
-                plan: Plan | Hierarchy | None = None, temporal_samples: int = 0) -> Result:
+                plan: Plan | Hierarchy | None = None, temporal_samples: int = 0,
+                recovery_budget: int | None = None) -> Result:
     rec = None
     try:
         if type(max_steps) is not int or not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
@@ -74,16 +76,22 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             tool.check_approval()
         skills = list(skills or [])
         runner = None
+        if recovery_budget is not None:
+            from .recovery import RecoveryRunner, MAX_RECOVERIES
+            if (not isinstance(plan, Hierarchy) or mode != "recovery-play" or objective is not None or
+                    type(recovery_budget) is not int or not 0 <= recovery_budget <= MAX_RECOVERIES):
+                raise ValueError("Recovery requires an explicit bounded reference hierarchy")
         if plan is not None:
             if not isinstance(plan, (Plan, Hierarchy)) or model is not None or tool is not None or skills or learn:
                 raise ValueError("Plan execution must use an exclusive frozen plan")
-            runner = HierarchyRunner(plan, caps) if isinstance(plan, Hierarchy) else PlanRunner(plan, caps)
+            runner = (RecoveryRunner(plan, caps, max_recoveries=recovery_budget) if recovery_budget is not None else
+                      HierarchyRunner(plan, caps) if isinstance(plan, Hierarchy) else PlanRunner(plan, caps))
         eligible = [s for s in skills if action_authorized(caps, s.action)]
         calls = 0
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
                   max_steps=max_steps, max_age=max_age, refresh_unchanged=refresh_unchanged,
-                  temporal_samples=temporal_samples,
+                  temporal_samples=temporal_samples, recovery_budget=recovery_budget,
                   objective=objective.describe() if objective else None,
                   tool=tool.describe() if tool else None, action_capabilities=caps.describe(),
                   **({"plan": runner.plan.to_dict()} if runner is not None else {}))
@@ -200,7 +208,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             if runner is not None:
                 runner.advance(obs, decision.action, after, outcome, reward_source)
                 rec.event("plan_progress", completed_steps=runner.index, complete=runner.complete, reason=runner.reason,
-                          **({"completed_subgoals": runner.subgoal_index} if isinstance(runner, HierarchyRunner) else {}))
+                          **({"completed_subgoals": runner.subgoal_index} if isinstance(runner, HierarchyRunner) else {}),
+                          **(runner.progress() if recovery_budget is not None else {}))
             obs = after
             if not terminal:
                 for _ in range(temporal_samples):
@@ -213,10 +222,12 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls, requests, initial_frame,
                         runner.complete if runner is not None else None, runner.index if runner is not None else 0,
                         (runner.reason or (None if runner.complete else "episode ended before plan completed"))
-                        if runner is not None else None)
+                        if runner is not None else None,
+                        runner.recoveries if recovery_budget is not None else 0)
         rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls, http_requests=requests,
                   **({"plan_completed": result.plan_completed, "plan_steps": result.plan_steps, "plan_stop": result.plan_stop}
-                     if runner is not None else {}))
+                     if runner is not None else {}),
+                  **(runner.progress() if recovery_budget is not None else {}))
         return result
     except BaseException as exc:
         try:
