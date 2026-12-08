@@ -312,3 +312,7 @@ A hierarchy has schema_version 1, a name and 1–8 ordered subgoals. Each subgoa
 ## Experience replay (offline reference profiles)
 
 Import an explicit completed training session using `cv-play --profile PROFILE replay-import SESSION_ID`. Use `replay-status` for capacity and `replay-sample --count 8 --seed 42` for native-reward sample metadata. Python `ReplayStore.sample` returns actual PNG bytes as well. Evaluation, incomplete, unbound, legacy and external-provider recordings are rejected. The store is bounded to 4096 transitions and 64 MiB of logical payload, evicts complete oldest episodes, and does not delete original recordings. This is not a physical disk quota or an automatic training pipeline.
+
+## Frozen credit-policy checkpoints
+
+After `credit-train`, use `checkpoint-save --game GAME`, `checkpoint-list --game GAME`, and `checkpoint-select ID --game GAME --expected-generation N --confirm`. Selection is an auditable reference, not a rewind of the current training job. Evaluate a specific saved policy with `credit-evaluate --game GAME --checkpoint ID`. Existing default evaluation still uses the current credit store. Checkpoints are bounded canonical JSON, with no executable imports; neural optimizer and exact RNG state are not yet supported.
