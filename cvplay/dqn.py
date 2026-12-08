@@ -3,6 +3,7 @@ from contextlib import closing
 from pathlib import Path
 import json
 import random
+import re
 
 import torch
 from torch import nn
@@ -118,6 +119,7 @@ def train_dqn(root,*,episodes=80,seed=0,device="cpu"):
     rng=random.Random(seed)
     seeds=SPLIT_SEEDS["train"]
     audit=[]
+    training_sessions=set()
     losses=[]
     for index in range(episodes):
         episode_seed=seeds[index%len(seeds)]
@@ -134,11 +136,14 @@ def train_dqn(root,*,episodes=80,seed=0,device="cpu"):
             raise RuntimeError("DQN benchmark requires complete native trajectories")
         if not replay.ingest(result.session):
             raise RuntimeError("DQN replay session already imported")
+        training_sessions.add(result.session)
         audit.append(dict(session=result.session,seed=episode_seed,steps=result.steps,reward=result.reward,
                           epsilon=epsilon,initial_frame=result.initial_frame))
         for _ in range(UPDATES_PER_EPISODE):
             batch=replay.sample(BATCH,rng.randrange(10**9))
             if batch:
+                if any(t.session not in training_sessions for t in batch):
+                    raise ValueError("Replay sample outside dedicated DQN run")
                 losses.append(trainer.update(batch))
     training=dict(method="dqn-v1",seed=seed,device=device,initial_state_sha256=initial,
                   torch_version=str(torch.__version__),pillow_version=pillow_version,
@@ -153,6 +158,8 @@ def train_dqn(root,*,episodes=80,seed=0,device="cpu"):
 
 
 def evaluate_dqn(root,ident,*,split="holdout",device="cpu"):
+    if split not in ("development","holdout"):
+        raise ValueError("Invalid DQN evaluation split")
     profile=ReadOnlyNeuralProfile(root)
     with closing(profile.connect()) as db:
         row=db.execute("SELECT value FROM metadata WHERE key='dqn_manifest' AND length(value)<=16384").fetchone()
@@ -168,6 +175,21 @@ def evaluate_dqn(root,ident,*,split="holdout",device="cpu"):
             any(not isinstance(item,dict) or item.get("seed")!=SPLIT_SEEDS["train"][i%len(SPLIT_SEEDS["train"])]
                 for i,item in enumerate(audit))):
         raise ValueError("DQN training manifest or seed audit differs")
+    sessions=set()
+    for item in audit:
+        session,frame=item.get("session"),item.get("initial_frame")
+        if (not isinstance(session,str) or not re.fullmatch(r"[a-f0-9]{32}",session) or session in sessions or
+                not isinstance(frame,str) or not re.fullmatch(r"[a-f0-9]{64}",frame) or
+                type(item.get("steps")) is not int or not 1<=item["steps"]<=MAX_STEPS or
+                type(item.get("reward")) not in (int,float) or item["reward"] not in (-1,1)):
+            raise ValueError("Invalid DQN session audit")
+        sessions.add(session)
+        with closing(profile.connect()) as db:
+            rows=db.execute("SELECT step,before_hash,reward,reward_source FROM evidence WHERE session=? ORDER BY step LIMIT ?",(session,MAX_STEPS+1)).fetchall()
+        if (len(rows)!=item["steps"] or rows[0][1]!=frame or
+                any(step!=i or source!="native" or reward is None for i,(step,_,reward,source) in enumerate(rows)) or
+                sum(row[2] for row in rows)!=item["reward"]):
+            raise ValueError("DQN audit differs from recorded native experience")
     report=evaluate_neural(profile,GAME,ident,split=split,max_steps=MAX_STEPS,device=device)
     frames={item["initial_frame"] for item in audit}
     evaluated={row["initial_frame"] for row in report["results"]["candidate"]}
