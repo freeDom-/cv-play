@@ -51,6 +51,15 @@ def _main(argv=None):
     replay_sample = sub.add_parser("replay-sample", help="Inspect seeded native-reward replay samples")
     replay_sample.add_argument("--count", type=int, default=8)
     replay_sample.add_argument("--seed", type=int, default=0)
+    for command in ("actor-train","actor-evaluate"):
+        actor = sub.add_parser(command,help="Reserved parameterized-action actor-critic benchmark")
+        actor.add_argument("--device",choices=("cpu","cuda"),default="cpu")
+        if command=="actor-train":
+            actor.add_argument("--episodes",type=int,default=512)
+            actor.add_argument("--seed",type=int,default=0)
+        else:
+            actor.add_argument("id")
+            actor.add_argument("--split",choices=("development","holdout"),default="holdout")
     for command in ("dqn-train","dqn-evaluate"):
         dqn = sub.add_parser(command,help="Reserved native delayed-reward DQN benchmark")
         dqn.add_argument("--device",choices=("cpu","cuda"),default="cpu")
@@ -548,6 +557,23 @@ def _main(argv=None):
             print(json.dumps(train_reserved(game, args.profile, max_steps=args.steps), indent=2))
         except (ValueError, FileExistsError) as exc:
             parser.error(str(exc))
+        return
+    if args.command.startswith("actor-"):
+        if default_profile:
+            parser.error("Specify a separate fresh --profile for actor-critic")
+        try:
+            from .actor_training import train_actor,evaluate_actor
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] to enable actor-critic")
+            raise
+        try:
+            report = (train_actor(args.profile,episodes=args.episodes,seed=args.seed,device=args.device)
+                      if args.command=="actor-train" else
+                      evaluate_actor(args.profile,args.id,split=args.split,device=args.device))
+        except (ValueError,FileExistsError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("dqn-"):
         if default_profile:

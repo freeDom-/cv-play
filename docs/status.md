@@ -192,3 +192,7 @@ Trainable RGB convolutional encoder and discrete key head, optional CPU/CUDA PyT
 ## PR #37 — Deep Q-learning on native replay
 
 Bounded DQN updates use native reward transitions only, a periodically synchronized target network, seeded epsilon-greedy exploration and terminal-aware bootstrapping. The dedicated delayed-reward chain uses reserved train seeds and a fresh profile; immutable checkpoints are evaluated on public development or holdout layouts in temporary profiles. GPU performance and general game mastery remain unverified. Optimizer and exact mid-run resume are not implemented.
+
+## PR #38 — Parameterized-action actor-critic
+
+Optional shared pixel encoder, actor logits and critic value estimates. A versioned finite catalog contains capability-authorized key taps, normalized point bins, holds/chords, moves, clicks, scrolls and bounded drags; on-policy updates use complete native trajectories, generalized advantages, a fixed exploration floor and a native-positive auxiliary objective for this dense-reward fixture. Initial pure policy-gradient CI failed; the learning acceptance criterion was retained. Dedicated click-then-hold benchmark uses disjoint public seed/layout ranges and frozen evaluation. Finite bins are not continuous coordinate or duration optimization. No live input, self-play or automatic promotion.
