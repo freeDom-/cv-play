@@ -6,10 +6,10 @@ from PIL import Image, ImageDraw
 
 from cvplay.actions import ActionCapabilities, ExtendedAction
 from cvplay.anchor_game import AnchorPuzzle
-from cvplay.core import Decision, Observation, Skill, matching_skills, compact_skills
+from cvplay.core import Action, Decision, Observation, Skill, matching_skills, compact_skills
 from cvplay.discovery import RelativeActionModel
 from cvplay.engine import run_episode, train_iteration
-from cvplay.relative import Anchor, RelativeSkill, regions
+from cvplay.relative import Anchor, Region, RelativeSkill, regions
 from cvplay.storage import Profile
 
 
@@ -136,3 +136,19 @@ def test_anchor_cli_training_and_experiment(tmp_path, capsys):
     assert len(ids) == 1
     main(prefix + ["experiment-run", ids[0], "--game", "anchors", "--limit", "3"])
     assert json.loads(capsys.readouterr().out)["counts"]["supported"] == 3
+
+
+def test_mixed_skill_order_and_exact_relative_duplicates():
+    relative = click_skill()
+    fixed = Skill(.5, .5, (24, 48, 80), 0, Action("a"))
+    assert matching_skills(frame(LEFT), [relative, fixed]) == [relative, fixed]
+    assert compact_skills([relative, fixed, relative]) == [relative, fixed]
+
+
+def test_invalid_original_pixel_still_counts_for_anchor_ambiguity():
+    anchor = Anchor((7, 6, 1))
+    valid = Region(anchor.color, 9, (.25, .25))
+    invalid = Region(anchor.color, 9, (.75, .75), False)
+    assert anchor.locate([invalid]) is None
+    assert anchor.locate([valid, invalid]) is None
+    assert anchor.locate([valid]) == valid.point
