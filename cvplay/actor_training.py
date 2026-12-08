@@ -10,7 +10,7 @@ import torch
 from PIL import __version__ as pillow_version
 
 from .actor_benchmark import ActorChallenge,GAME,MAX_STEPS
-from .actor_critic import ActorCriticTrainer,SamplingActor,GAMMA
+from .actor_critic import ActorCriticTrainer,SamplingActor,GAMMA,GAE_LAMBDA,EXPLORATION,ENTROPY_WEIGHT
 from .actions import capabilities_for
 from .algorithms import create_algorithm
 from .benchmark_games import SPLIT_SEEDS
@@ -25,7 +25,7 @@ MAX_EPISODES=512
 ROLLOUTS=4
 
 
-def train_actor(root,*,episodes=320,seed=0,device="cpu"):
+def train_actor(root,*,episodes=512,seed=0,device="cpu"):
     if type(episodes) is not int or not 16<=episodes<=MAX_EPISODES:
         raise ValueError("Actor episodes must be 16–512")
     validate_seed(seed)
@@ -37,7 +37,9 @@ def train_actor(root,*,episodes=320,seed=0,device="cpu"):
     caps=capabilities_for(ActorChallenge)
     policy=create_algorithm("actor-critic-v1",capabilities=caps,seed=seed,device=device)
     initial=state_digest(policy)
-    trainer=ActorCriticTrainer(policy)
+    # This fixture has informative immediate native rewards. The auxiliary
+    # objective stabilizes action discovery without simulator labels.
+    trainer=ActorCriticTrainer(policy,positive_aux=2.)
     rng=random.Random(seed)
     seeds=SPLIT_SEEDS["train"]
     trajectories=[]
@@ -73,7 +75,8 @@ def train_actor(root,*,episodes=320,seed=0,device="cpu"):
     training=dict(method="actor-critic-v1",seed=seed,device=device,initial_state_sha256=initial,
                   torch_version=str(torch.__version__),pillow_version=pillow_version,
                   training_seeds=list(seeds),episodes=audit,max_steps=MAX_STEPS,
-                  gamma=GAMMA,rollouts=ROLLOUTS,updates=trainer.updates,final_metrics=metrics)
+                  gamma=GAMMA,gae_lambda=GAE_LAMBDA,exploration=EXPLORATION,entropy_weight=ENTROPY_WEIGHT,
+                  positive_auxiliary_weight=2.,rollouts=ROLLOUTS,updates=trainer.updates,final_metrics=metrics)
     ident=NeuralCheckpoints(profile,GAME).save(policy,training)
     profile.set_setting("actor_manifest",dict(schema_version=1,checkpoint=ident,training_seeds=list(seeds),
                         episodes=episodes,max_steps=MAX_STEPS))
