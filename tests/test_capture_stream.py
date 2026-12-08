@@ -87,7 +87,7 @@ def test_failure_and_close_error_propagate():
         def close(self):
             raise OSError("close failed")
     stream = CaptureStream(CloseFailure, max_frames=1).start()
-    stream.frames.read(timeout=2)
+    # Wait for the worker failure rather than assume the frame wins the race.
     deadline = time.monotonic()+5
     while not stream.frames.stats()["closed"] and time.monotonic()<deadline:
         time.sleep(.01)
