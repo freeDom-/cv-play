@@ -85,3 +85,16 @@ def test_gate_rejects_unknown_reward_and_mismatched_frames():
     report["results"]["candidate"][0]["initial_frame"]="different"
     with pytest.raises(ValueError,match="frames differ"):
         _gate(report,"development")
+
+
+def test_empty_baseline_only_can_have_no_reward():
+    from cvplay.learning_run import _gate
+    report=dict(split="development",promotion=False,seeds=[1],
+                summary={"candidate":{"mean_reward":1,"terminal_rate":1},
+                         "empty":{"mean_reward":0},"random":{"mean_reward":0}},
+                results={"candidate":[dict(seed=1,unknown_rewards=0,reward=1,initial_frame="same",steps=1)],
+                         "empty":[dict(seed=1,unknown_rewards=0,reward=None,initial_frame="same",steps=0)],
+                         "random":[dict(seed=1,unknown_rewards=0,reward=0,initial_frame="same",steps=1)]})
+    assert _gate(report,"development")
+    report["results"]["empty"][0]["steps"]=1
+    assert not _gate(report,"development")
