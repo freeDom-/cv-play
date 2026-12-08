@@ -1,11 +1,11 @@
-# Development status — after PR #4
+# Development status — after PR #5
 
-Baseline: PR #4 merged into `main` at `bf745b4536511b9ab22a4aeb5379b8cc80889a33`. Its merged push CI was in progress at the initial check. The checked-out tree exactly matched the merged tree; baseline local regression suite: 67 passed, three Docker tests skipped (no local daemon).
+Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
 ## Milestones
 
 - M1 and M2 merged: persistent visual learning, controlled experiments, two reference environments, declarative champion evaluation, recording and trial recovery.
-- M3 in progress: staged generated Python, immutable tool registry, explicit fixture approval, local Docker isolation, bounded repair with separate holdout validation, workflow audit and paired reference benchmarks (PR #3–4 merged). This increment extends the action contract and the model-driven Windows path.
+- M3 in progress: staged generated Python, immutable tool registry, explicit fixture approval, local Docker isolation, bounded repair with separate holdout validation, workflow audit and paired reference benchmarks (PR #3–4 merged). PR #5 extends the action contract and the model-driven Windows path; this increment connects generated tools to that contract.
 - M4–M6 planned: automated learning management, practical gameplay/UI and advanced learning.
 
 ## This increment — universal actions, first stage
@@ -18,12 +18,12 @@ Baseline: PR #4 merged into `main` at `bf745b4536511b9ab22a4aeb5379b8cc80889a33`
 
 ## Remaining priorities
 
-1. Finish M3: interactive Windows validation, action sequences with explicit re-observation/cancellation, controller support, action-v2 skill and isolated tool contracts with versioned approvals, stronger isolation and external cleanup. Composable tools and benchmark-gated promotion remain open.
+1. Finish M3: interactive Windows validation, action sequences with explicit re-observation/cancellation, controller support, extended declarative skills and action-v2 refinement, stronger isolation and external cleanup. Composable tools and benchmark-gated promotion remain open.
 2. M4: model-driven experiments, automatic reward discovery and validation, curricula, durable resumable training jobs, rollback and global artifact quotas.
 3. M5: endpoint capability negotiation, UI, hierarchical planning and independent real-game benchmarks.
 4. M6: validated simulation, RL, imitation/self-play, transfer learning, reactive inference and isolated workers.
 
-Both fixtures are small and deterministic. Different image hashes or seeds do not demonstrate statistically independent game behavior. The application remains an experimental CLI, not a universal game-playing system.
+All three fixtures are small and deterministic. Different image hashes or seeds do not demonstrate statistically independent game behavior. The application remains an experimental CLI, not a universal game-playing system.
 
 ## PR #5 review fixes
 
@@ -32,3 +32,11 @@ Both fixtures are small and deterministic. Different image hashes or seeds do no
 - Preflight every chord key and sampled drag target before injecting input; recheck pointer position and target during button-down waits. Attempt all key releases even if one raises and latch stop on release errors.
 - Reject impossible hold/chord capability declarations, include result geometry in logs, and check observation age immediately before dispatch for every action source. Windows capture timestamps now begin before the capture operation.
 - Existing tool approvals and profile formats are unchanged. Actual Windows input and real LLM integration still require interactive validation; updated CI must be checked separately.
+
+## PR #6 — capability-scoped Python tools
+
+- Separate `screenshot-action-v2` contract and runner policy, with immutable source identities and existing key-v1 approvals preserved. Exact authorized keys/action kinds/buttons are pinned to validation and approval; changed scopes or generations fail closed.
+- Stage or generate v2 code, independently validate structured action fixtures, explicitly approve, inspect, invoke and benchmark through the CLI. The broker still validates proposals, freshness, geometry, scope and approval before execution. No new native input privileges are granted to Python.
+- Third synthetic fixture `TargetPuzzle` requires click, hold and drag. Mocked runtime playback scored 3/3 with zero model calls; paired benchmark reached terminal on all four reserved seeds with score 3 versus empty baseline 0. A repository-owned fixed test source also passed the runner protocol test. No automatic promotion.
+- Local regression suite: 99 passed, four real Docker tests skipped without a daemon. The new Docker integration case exercises actual action-v2 fixture validation and playback in CI. Real model generation, native Windows input/tool execution and independent real-game generalization remain unverified.
+- Next: action-v2 refinement and declarative skills, tool composition, benchmark-gated promotion, durable training jobs and model-driven experiment scheduling. Maintain the existing isolation boundary and verify real container execution before merging.

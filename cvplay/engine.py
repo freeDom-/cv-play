@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import time
 
 from .actions import action_dict, capabilities_for
+from .action_tools import ApprovedActionTool
 from .core import Action, Decision, Environment, Model, Skill
 from .storage import Profile, Recording
 from .analysis import analyze_session
@@ -35,6 +36,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
             raise ValueError("Invalid execution limits")
         caps = capabilities_for(env)
+        if isinstance(tool, ApprovedActionTool):
+            if caps != tool.capabilities:
+                raise ValueError("Environment action scope differs from approved scope")
+            tool.check_approval()
         skills = list(skills or [])
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
@@ -56,9 +61,12 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 source = "skill"
             elif tool is not None:
                 tool_calls += 1
-                proposal = tool.propose(obs, env.allowed_keys)
-                if proposal is not None and not isinstance(proposal, Action):
-                    raise ValueError("Python tools use the legacy key-only contract")
+                if isinstance(tool, ApprovedActionTool):
+                    proposal = tool.propose_action(obs, caps)
+                else:
+                    proposal = tool.propose(obs, env.allowed_keys)
+                    if proposal is not None and not isinstance(proposal, Action):
+                        raise ValueError("Python tools use the legacy key-only contract")
                 decision = Decision(proposal)
                 source = "tool"
             elif model is not None:

@@ -60,10 +60,13 @@ def main(argv=None):
     stage = sub.add_parser("tool-stage", help="Register an unapproved Python source version")
     stage.add_argument("name")
     stage.add_argument("source", type=Path)
+    stage.add_argument("--contract", choices=("screenshot-key-v1", "screenshot-action-v2"), default="screenshot-key-v1")
     generate = sub.add_parser("tool-generate", help="Ask a vision model for an unapproved Python source version")
     generate.add_argument("name")
     generate.add_argument("frame", type=Path)
-    generate.add_argument("--keys", required=True)
+    generation_scope = generate.add_mutually_exclusive_group(required=True)
+    generation_scope.add_argument("--keys")
+    generation_scope.add_argument("--capabilities", type=Path)
     generate.add_argument("--goal", required=True)
     generate.add_argument("--endpoint", required=True)
     generate.add_argument("--model", required=True)
@@ -75,6 +78,7 @@ def main(argv=None):
     validate.add_argument("id")
     validate.add_argument("fixtures", type=Path)
     validate.add_argument("--image", required=True)
+    validate.add_argument("--capabilities", type=Path)
     approve = sub.add_parser("tool-approve", help="Approve a specific successful validation")
     approve.add_argument("id")
     approve.add_argument("validation")
@@ -84,11 +88,13 @@ def main(argv=None):
     invoke = sub.add_parser("tool-run", help="Return an approved tool's proposed key without executing game input")
     invoke.add_argument("id")
     invoke.add_argument("frame", type=Path)
-    invoke.add_argument("--keys", required=True)
+    invocation_scope = invoke.add_mutually_exclusive_group(required=True)
+    invocation_scope.add_argument("--keys")
+    invocation_scope.add_argument("--capabilities", type=Path)
     invoke.add_argument("--image", required=True)
     toolplay = sub.add_parser("tool-play-demo", help="Use an approved Python tool in a resettable reference game")
     toolplay.add_argument("id")
-    toolplay.add_argument("--game", choices=("stages", "gates"), required=True)
+    toolplay.add_argument("--game", choices=("stages", "gates", "targets"), required=True)
     toolplay.add_argument("--seed", type=int, default=0)
     toolplay.add_argument("--steps", type=int, default=10)
     toolplay.add_argument("--image", required=True)
@@ -105,7 +111,7 @@ def main(argv=None):
     refine.add_argument("--authorize", action="store_true", required=True)
     benchmark = sub.add_parser("tool-benchmark", help="Benchmark an approved tool against the frozen declarative champion")
     benchmark.add_argument("id")
-    benchmark.add_argument("--game", choices=("stages", "gates"), required=True)
+    benchmark.add_argument("--game", choices=("stages", "gates", "targets"), required=True)
     benchmark.add_argument("--image", required=True)
     benchmark.add_argument("--steps", type=int, default=10)
     sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
@@ -113,10 +119,12 @@ def main(argv=None):
     workflow.add_argument("id")
     args = parser.parse_args(argv)
     games = {"stages": (DemoGame, "Complete three stages"), "gates": (GatePuzzle, "Open four gates")}
+    from .targets import TargetPuzzle
+    games["targets"] = (TargetPuzzle, "Complete three extended-action targets")
     game = getattr(args, "game", None)
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
-    if game == "gates" and default_profile:
-        parser.error("Specify a separate --profile before using gates")
+    if game in ("gates", "targets") and default_profile:
+        parser.error("Specify a separate --profile before using this game")
     if args.command == "windows":
         from .windows import list_windows
         for hwnd, title in list_windows():
@@ -133,6 +141,9 @@ def main(argv=None):
     if args.command.startswith("tool"):
         from .sandbox import DockerSandbox, MAX_SOURCE, checked_keys, load_frame
         from .tools import ApprovedTool, ToolRegistry, load_fixtures
+        from .action_tools import (ACTION_CONTRACT, KEY_CONTRACT, ActionSandbox, ApprovedActionTool,
+                                   load_action_fixtures, parse_scope, read_json)
+        from .actions import action_dict
         registry = ToolRegistry(profile)
         if args.command in ("tool-refine", "tool-benchmark", "tool-workflows", "tool-workflow"):
             from .tool_workflow import WorkflowStore, benchmark_tool, refine_tool
@@ -146,9 +157,11 @@ def main(argv=None):
             elif args.command == "tool-benchmark":
                 if not 1 <= args.steps <= 30:
                     parser.error("Invalid benchmark step limit")
-                registry.approved_source(args.id, args.image)
-                result = benchmark_tool(registry, DockerSandbox(args.image), args.id, game, games[game][0],
-                                        games[game][1], max_steps=args.steps)
+                caps = TargetPuzzle.action_capabilities if game == "targets" else None
+                registry.approval(args.id, args.image, caps)
+                runtime = ActionSandbox(args.image) if caps else DockerSandbox(args.image)
+                result = benchmark_tool(registry, runtime, args.id, game, games[game][0],
+                                        games[game][1], max_steps=args.steps, capabilities=caps)
             elif args.command == "tool-workflow":
                 result = WorkflowStore(registry).get(args.id)
             else:
@@ -161,18 +174,32 @@ def main(argv=None):
                 data = fp.read(MAX_SOURCE + 1)
             if len(data) > MAX_SOURCE:
                 parser.error("Tool source exceeds size limit")
-            print(registry.stage(args.name, data.decode("utf-8")))
+            print(registry.stage(args.name, data.decode("utf-8"), contract=args.contract))
         elif args.command == "tool-generate":
             model = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=1)
-            source = model.generate_tool(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))), profile.history(), args.goal)
-            print(registry.stage(args.name, source))
+            frame = load_frame(args.frame)
+            if args.capabilities:
+                caps = parse_scope(read_json(args.capabilities))
+                source = model.generate_action_tool(frame, caps, profile.history(), args.goal)
+                contract = ACTION_CONTRACT
+            else:
+                source = model.generate_tool(frame, checked_keys(tuple(args.keys.split(","))), profile.history(), args.goal)
+                contract = KEY_CONTRACT
+            print(registry.stage(args.name, source, contract=contract))
         elif args.command == "tools":
             print(json.dumps(registry.list(), indent=2))
         elif args.command == "tool-inspect":
-            print(json.dumps(dict(source=registry.get(args.id), validations=registry.reports(args.id)), indent=2))
+            print(json.dumps(dict(source=registry.get(args.id), contract=registry.contract(args.id), validations=registry.reports(args.id)), indent=2))
         elif args.command == "tool-validate":
-            fixtures = load_fixtures(args.fixtures)
-            report = registry.validate(args.id, fixtures, DockerSandbox(args.image))
+            extended = registry.contract(args.id) == ACTION_CONTRACT
+            if extended != bool(args.capabilities):
+                parser.error("Action-v2 validation requires --capabilities; key-v1 does not accept it")
+            if extended:
+                caps = parse_scope(read_json(args.capabilities))
+                report = registry.validate(args.id, load_action_fixtures(args.fixtures, caps), ActionSandbox(args.image), capabilities=caps)
+            else:
+                fixtures = load_fixtures(args.fixtures)
+                report = registry.validate(args.id, fixtures, DockerSandbox(args.image))
             print(json.dumps(report, indent=2))
             if not report["passed"]:
                 raise SystemExit(1)
@@ -183,8 +210,10 @@ def main(argv=None):
         elif args.command == "tool-play-demo":
             if not 1 <= args.steps <= 30:
                 parser.error("Invalid tool episode step limit")
-            registry.approved_source(args.id, args.image)
-            tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
+            caps = TargetPuzzle.action_capabilities if game == "targets" else None
+            registry.approval(args.id, args.image, caps)
+            tool = (ApprovedActionTool(registry, args.id, ActionSandbox(args.image), caps) if caps else
+                    ApprovedTool(registry, args.id, DockerSandbox(args.image)))
             profile.bind_environment(game)
             env = games[game][0]()
             try:
@@ -195,10 +224,17 @@ def main(argv=None):
             print(json.dumps(asdict(run_episode(env, profile, None, games[game][1], tool=tool,
                                                   max_steps=args.steps, max_age=120, mode="tool-play"))))
         else:
-            registry.approved_source(args.id, args.image)
-            tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
-            action = tool.propose(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
-            print(json.dumps(dict(key=action.key if action else None)))
+            if args.capabilities:
+                caps = parse_scope(read_json(args.capabilities))
+                registry.approval(args.id, args.image, caps)
+                tool = ApprovedActionTool(registry, args.id, ActionSandbox(args.image), caps)
+                action = tool.propose_action(load_frame(args.frame), caps)
+                print(json.dumps(dict(action=action_dict(action) if action else None)))
+            else:
+                registry.approved_source(args.id, args.image)
+                tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
+                action = tool.propose(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
+                print(json.dumps(dict(key=action.key if action else None)))
     elif args.command.startswith("experiment"):
         store = ExperimentStore(profile)
         if args.command == "experiment-queue":
@@ -207,7 +243,7 @@ def main(argv=None):
             if len(payload) > 65536:
                 parser.error("Experiment specification too large")
             spec = Experiment.parse(json.loads(payload.decode("utf-8")))
-            if spec.environment not in games:
+            if spec.environment not in ("stages", "gates"):
                 parser.error("Only resettable reference environments are supported by this CLI")
             if spec.environment == "gates" and default_profile:
                 parser.error("Specify a separate --profile for gates")
