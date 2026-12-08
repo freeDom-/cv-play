@@ -45,6 +45,14 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    skill_refine=sub.add_parser("skill-refine-train",help="Bounded autonomous declarative skill refinement")
+    skill_refine.add_argument("--rounds",type=int,default=2)
+    skill_refine.add_argument("--steps",type=int,default=12)
+    skill_refine.add_argument("--endpoint")
+    skill_refine.add_argument("--model")
+    skill_refine.add_argument("--authorize-model",action="store_true")
+    skill_eval=sub.add_parser("skill-refine-evaluate",help="Frozen skill refinement holdout evaluation")
+    skill_eval.add_argument("id")
     iterative = sub.add_parser("iterative-train",help="Bounded shared DQN learner with isolated rollout workers")
     iterative.add_argument("--rounds",type=int,default=2)
     iterative.add_argument("--episodes",type=int,default=8)
@@ -504,6 +512,27 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command in ("skill-refine-train","skill-refine-evaluate"):
+        from .skill_refinement import train_refinement,evaluate_refinement
+        if default_profile:
+            parser.error("Specify a separate profile for skill refinement")
+        try:
+            if args.command=="skill-refine-train":
+                if bool(args.endpoint or args.model)!=args.authorize_model:
+                    parser.error("Endpoint/model and explicit authorization must be paired")
+                model=None
+                if args.authorize_model:
+                    from .skill_refinement import _limits
+                    _limits(args.rounds,args.steps)
+                    model=configured_model(None,args,max_calls=args.rounds*8*args.steps)
+                report=train_refinement(args.profile,rounds=args.rounds,max_steps=args.steps,
+                                        model=model,authorize_model=args.authorize_model)
+            else:
+                report=evaluate_refinement(args.profile,args.id)
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command=="iterative-train":
         if default_profile:
             parser.error("Specify a separate new profile for iterative learning")
