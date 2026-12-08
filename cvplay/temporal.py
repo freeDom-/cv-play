@@ -158,6 +158,9 @@ def analyze_temporal(root, session):
     active = None
     last_elapsed = -1
     last_kind = None
+    initialized = False
+    terminal = False
+    ended = False
 
     def finish():
         nonlocal active
@@ -173,11 +176,21 @@ def analyze_temporal(root, session):
         if elapsed < last_elapsed:
             raise ValueError("Recording timestamps out of order")
         last_elapsed, last_kind = elapsed, kind
+        if ended:
+            raise ValueError("Events after recording end")
+        if kind in ("session_end", "session_error"):
+            ended = True
         if kind == "initial_observation":
+            if initialized or pending is not None or rows:
+                raise ValueError("Duplicate or misplaced initial observation")
+            initialized = True
+            terminal = event.get("terminal", False)
+            if type(terminal) is not bool:
+                raise ValueError("Invalid terminal flag")
             history.append(elapsed, scene(event["frame"]))
         elif kind == "action_request":
             finish()
-            if pending is not None or len(rows) >= MAX_STEPS:
+            if not initialized or terminal or pending is not None or len(rows) >= MAX_STEPS:
                 raise ValueError("Invalid or oversized temporal action sequence")
             if type(event.get("step")) is not int or event["step"] != len(rows):
                 raise ValueError("Unexpected action step")
@@ -185,7 +198,7 @@ def analyze_temporal(root, session):
                 raise ValueError("Invalid recorded action")
             pending = event
         elif kind == "action_result":
-            if pending is None or event.get("step") != pending["step"]:
+            if pending is None or type(event.get("step")) is not int or event["step"] != pending["step"]:
                 raise ValueError("Unpaired action result")
             before = scene(pending["before"])
             after = scene(event["after"])
@@ -198,19 +211,24 @@ def analyze_temporal(root, session):
             if reward is not None and (type(reward) not in (int,float) or
                                        not -1e100 <= reward <= 1e100):
                 raise ValueError("Invalid recorded reward")
+            terminal = event.get("terminal", False)
+            if type(terminal) is not bool:
+                raise ValueError("Invalid terminal flag")
             row = dict(step=pending["step"], key=pending["key"], reward=reward,
-                       reward_source=source, sample_elapsed=[elapsed])
+                       reward_source=source, terminal=terminal, request_elapsed=pending["elapsed"],
+                       sample_elapsed=[elapsed-pending["elapsed"]])
             active = (row, before, [after])
             pending = None
         elif kind == "temporal_sample":
-            if active is None or event.get("step") != active[0]["step"] or len(active[2]) >= 5:
+            if (active is None or terminal or type(event.get("step")) is not int or
+                    event["step"] != active[0]["step"] or len(active[2]) >= 5):
                 raise ValueError("Unpaired or oversized passive sample")
             after = scene(event["frame"])
             history.append(elapsed, after)
             active[2].append(after)
-            active[0]["sample_elapsed"].append(elapsed)
+            active[0]["sample_elapsed"].append(elapsed-active[0]["request_elapsed"])
     finish()
-    return dict(schema_version=1, session=session, complete=last_kind == "session_end" and pending is None,
+    return dict(schema_version=1, session=session, complete=initialized and last_kind == "session_end" and pending is None,
                 transitions=rows, counts=dict(Counter(row["status"] for row in rows)),
                 history_size=len(history.samples), frame_bytes=MAX_DATA_BYTES-budget,
                 causal=False, promotion=False)
