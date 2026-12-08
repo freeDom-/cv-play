@@ -272,7 +272,8 @@ def train_credit(profile, game, *, episodes=16, max_steps=40, external=False, au
     seeds = SPLIT_SEEDS["train"]
     for _ in range(episodes):
         seed = seeds[revision % len(seeds)]
-        policy = CreditPolicy(values, revision+1000, training=True)
+        from .algorithms import create_algorithm
+        policy = create_algorithm("credit-v1", values=values, seed=revision+1000, training=True)
         result = _episode(factory,profile,policy,seed,goal,caps,max_steps,True)
         accepted = store.commit(revision,seed,result,policy.trials)
         rows.append(dict(session=result.session,seed=seed,steps=result.steps,reward=result.reward,
@@ -299,7 +300,8 @@ def evaluate_credit(profile, game, *, split="holdout", max_steps=40, external=Fa
         for index,seed in enumerate(SPLIT_SEEDS[split]):
             order = tuple(arms) if index%2==0 else tuple(reversed(arms))
             for name in order:
-                policy = CreditPolicy(arms[name], seed)
+                from .algorithms import create_algorithm
+                policy = create_algorithm("credit-v1", values=arms[name], seed=seed)
                 result = _episode(factory,scratch,policy,seed,goal,caps,max_steps,False)
                 row = asdict(result)
                 del row["session"]
