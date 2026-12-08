@@ -182,8 +182,10 @@ class OpenAIModel:
             headers["Authorization"] = "Bearer " + self.api_key
         return headers
 
-    def check(self):
-        """Probe authentication/model listing and a synthetic vision request."""
+    def check(self, *, include_timings=False):
+        """Probe authentication/model listing and synthetic vision; optional wall-clock timings."""
+        if type(include_timings) is not bool:
+            raise ValueError("Invalid timing option")
         from PIL import Image
         started = time.monotonic()
         listed = None
@@ -201,15 +203,21 @@ class OpenAIModel:
             listing_error = str(exc)
         except (ValueError, KeyError, TypeError, RecursionError):
             listing_error = "Invalid model listing response"
+        listing_ms = (time.monotonic()-started)*1000
         probes = []
+        probe_ms = []
         for color in ("red", "blue"):
             frame = Observation.from_image(Image.new("RGB", (32, 32), color))
+            probe_start = time.monotonic()
             result = self._chat(frame, {}, "Identify the image color. Return JSON with field color.", 100)
+            probe_ms.append(round((time.monotonic()-probe_start)*1000,3))
             probes.append(result == {"color": color})
         return dict(model=self.model, endpoint=self.endpoint_label, listed=listed,
                     listing_error=listing_error, vision_probe_passed=all(probes), vision_probes=probes,
                     structured_json_requested=self.structured_json, requests=self.calls,
-                    elapsed_seconds=round(time.monotonic()-started, 3))
+                    elapsed_seconds=round(time.monotonic()-started, 3),
+                    **({"latency":dict(listing_ms=round(listing_ms,3),vision_request_ms=probe_ms,
+                                      includes_network_and_retries=True)} if include_timings else {}))
 
     def _chat(self, obs, context, system, max_tokens):
         self.decisions += 1
