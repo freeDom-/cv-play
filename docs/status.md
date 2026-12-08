@@ -142,3 +142,9 @@ Review: require a pending step with matching observation geometry/hash and exact
 ## Benchmark-gated policy selection — after PR #17
 
 Baseline PR #17 merged at `e4926e2`, reviewed CI 217 regular tests and all five Docker cases passed. Add immutable selected-policy versions and audit runs spanning frozen skills, plans and already-approved tool snapshots. Evaluate on paired native-reward seeds, preserve incumbent on ties, require terminal completion and no per-seed regression. Recheck tool approvals at selection/playback; no automatic approval or live execution. Explicit manual reset to declarative champion is available. New CI required.
+
+Review of PR #18: rotate benchmark arms per seed, filter discovery by runtime image, record scope and protect concurrent promotion and approval-generation changes.
+
+## Offline reward discovery — after PR #18
+
+Baseline PR #18 merged at `2b8f1c9`, reviewed CI 221 regular tests and all five Docker cases passed. Add native-labeled offline transition classification, development-only fitting, disjoint holdout validation and immutable visual-proxy reports. No automatic objective activation, terminal inference or reward-driven promotion. New CI required.

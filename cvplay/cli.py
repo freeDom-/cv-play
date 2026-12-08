@@ -113,6 +113,16 @@ def _main(argv=None):
     policy_reset.add_argument("--game", choices=game_choices, required=True)
     policy_reset.add_argument("--confirm", action="store_true", required=True)
     sub.add_parser("policy-list", help="Inspect selected policy versions and benchmarks")
+    reward = sub.add_parser("reward-discover", help="Fit and validate an offline visual reward proxy")
+    reward.add_argument("--development", action="append", required=True)
+    reward.add_argument("--holdout", action="append", required=True)
+    sub.add_parser("reward-list", help="List recent reward validation reports")
+    reward_show = sub.add_parser("reward-show", help="Inspect a reward validation report")
+    reward_show.add_argument("id")
+    reward_predict = sub.add_parser("reward-predict", help="Apply a validated proxy to two local PNG files")
+    reward_predict.add_argument("id")
+    reward_predict.add_argument("before", type=Path)
+    reward_predict.add_argument("after", type=Path)
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
@@ -354,6 +364,18 @@ def _main(argv=None):
                 tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
                 action = tool.propose(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
                 print(json.dumps(dict(key=action.key if action else None)))
+    elif args.command.startswith("reward-"):
+        from .rewards import RewardStore
+        store = RewardStore(profile)
+        if args.command == "reward-discover":
+            result = store.discover(args.development, args.holdout)
+        elif args.command == "reward-list":
+            result = store.list()
+        elif args.command == "reward-show":
+            result = store.get(args.id)
+        else:
+            result = store.predict(args.id, args.before, args.after)
+        print(json.dumps(result, indent=2))
     elif args.command.startswith("policy-"):
         from .policies import PolicyStore
         from .plans import Plan
