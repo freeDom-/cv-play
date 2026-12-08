@@ -89,7 +89,10 @@ class Profile:
                 return current
             current = requested if requested is not None else default
             # Existing profiles have unknown historical training/experiment seed usage.
-            if requested is not None and requested != default and db.execute("SELECT 1 FROM evidence LIMIT 1").fetchone():
+            if requested is not None and requested != default and (
+                    db.execute("SELECT 1 FROM evidence LIMIT 1").fetchone() or
+                    db.execute("SELECT 1 FROM versions LIMIT 1").fetchone() or
+                    (self.root / "experiments.sqlite3").exists()):
                 raise ValueError("Custom evaluation seeds require a fresh profile")
             db.execute("INSERT INTO metadata VALUES ('evaluation_seeds',?)", (canonical(current),))
             return current

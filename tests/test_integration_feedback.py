@@ -95,3 +95,31 @@ def test_training_reuses_no_seed_ranges(tmp_path):
     second = train_iteration(DemoGame,Profile(tmp_path),ExplorationModel(),"test",episodes=4)
     assert not set(first["training_seeds"]) & set(second["training_seeds"])
     assert first["evaluation_seeds"] == second["evaluation_seeds"]
+
+
+def test_freshness_renewal_is_training_only(tmp_path):
+    import time
+    from cvplay.core import Decision
+    from cvplay.engine import run_episode
+
+    class SlowModel:
+        def decide(self, obs, keys, history, goal):
+            object.__setattr__(obs, "captured_at", time.monotonic()-60)
+            return Decision(Action("s"))
+
+    result = run_episode(DemoGame(), Profile(tmp_path / "train"), SlowModel(), "test",
+                         max_steps=1, mode="train", refresh_unchanged=True)
+    assert result.steps == 1
+    with pytest.raises(RuntimeError, match="Stale observation"):
+        run_episode(DemoGame(), Profile(tmp_path / "live"), SlowModel(), "test", max_steps=1)
+
+
+def test_custom_seeds_rejected_by_experiments(tmp_path):
+    from cvplay.experiments import Experiment, ExperimentStore
+    profile = Profile(tmp_path)
+    profile.evaluation_seeds(EVALUATION_SEEDS, (50,51))
+    store = ExperimentStore(profile)
+    skill = Skill(.5,.5,(0,0,0),0,Action("a"))
+    spec = Experiment("stages","test",skill,"positive_reward",49,3)
+    with pytest.raises(ValueError, match="overlap"):
+        store.enqueue(spec)

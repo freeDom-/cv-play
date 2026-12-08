@@ -7,6 +7,8 @@ import random
 import re
 import time
 from urllib.error import HTTPError, URLError
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
@@ -111,7 +113,11 @@ class OpenAIModel:
                 try:
                     retry_after = max(0.0, float(exc.headers.get("Retry-After", "0")))
                 except (TypeError, ValueError, AttributeError):
-                    retry_after = 0.0
+                    try:
+                        retry_after = max(0.0, (parsedate_to_datetime(exc.headers.get("Retry-After", "")) -
+                                               datetime.now(timezone.utc)).total_seconds())
+                    except (TypeError, ValueError, AttributeError, OverflowError):
+                        retry_after = 0.0
                 finally:
                     exc.close()
             except (URLError, TimeoutError, ConnectionError) as exc:

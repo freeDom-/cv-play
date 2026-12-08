@@ -12,9 +12,17 @@ from .experiments import Experiment, ExperimentStore
 from .engine import run_episode, train_iteration
 from .storage import Profile
 from .model_config import register_model, configured_model
+from .models import ModelRequestError
 
 
 def main(argv=None):
+    try:
+        return _main(argv)
+    except ModelRequestError as exc:
+        raise SystemExit(str(exc)) from None
+
+
+def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
