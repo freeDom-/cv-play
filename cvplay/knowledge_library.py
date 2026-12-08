@@ -23,7 +23,10 @@ def environments():
     from .demo import DemoGame
     from .puzzle import GatePuzzle
     from .targets import TargetPuzzle
-    from .cli import MarkerPuzzle,AnchorPuzzle,MovingPuzzle,TicTacToe
+    from .markers import MarkerPuzzle
+    from .anchor_game import AnchorPuzzle
+    from .moving import MovingPuzzle
+    from .tictactoe import TicTacToe
     from .benchmark_games import TimingPlatformer,ResourceWorkshop
     return {"stages":DemoGame,"gates":GatePuzzle,"targets":TargetPuzzle,
             "platformer":TimingPlatformer,"workshop":ResourceWorkshop,
