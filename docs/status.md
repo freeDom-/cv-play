@@ -256,3 +256,7 @@ One bounded asynchronous reasoning callback and a fast local skill path share im
 ## PR #54 — Supervised sequences and bounded controller contract
 
 A trusted operator can supply up to sixteen fixed visual skills, all pre-authorized; each step requires two fresh identical captures and a matching predicate. Cancellation, deadline, terminal and changed geometry stop execution. Separate controller command and scope contracts bound buttons, normalized analog axes and pulse duration; a trusted driver must check focus and authorization, and neutralization is attempted after every injection. No native controller driver, model-generated sequences, or automatic learning is enabled. Hardware and native desktop validation remain outstanding.
+
+## PR #55 — Independent cooperative stop watchdog
+
+A spawned process monitors owner-written heartbeats in a private temporary directory and latches an existing stop-sentinel contract on timeout, parent exit or failure. A dead monitor fails closed in the owner. `cv-play watchdog-demo --timeout-ms 500` performs fault injection without input. The watchdog has no OS input authority and cannot guarantee key release after a hard process kill; native adapter integration and interactive validation remain separate.
