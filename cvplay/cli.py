@@ -77,6 +77,13 @@ def _main(argv=None):
     check.add_argument("--endpoint")
     check.add_argument("--model")
     check.add_argument("--authorize", action="store_true", required=True)
+    perceive = sub.add_parser("perceive", help="Describe a selected local screenshot")
+    perceive.add_argument("frame", type=Path)
+    perceive.add_argument("--compare", type=Path)
+    perceive.add_argument("--ignore-color", action="store_true")
+    perceive.add_argument("--endpoint")
+    perceive.add_argument("--model")
+    perceive.add_argument("--authorize", action="store_true")
     sub.add_parser("versions", help="Inspect champion history")
     rollback = sub.add_parser("rollback", help="Restore a historical champion as a new version")
     rollback.add_argument("version", type=int)
@@ -253,7 +260,7 @@ def _main(argv=None):
     sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
     workflow = sub.add_parser("tool-workflow", help="Inspect a tool workflow audit record")
     workflow.add_argument("id")
-    for model_parser in (demo, live, generate, refine, register, check, planner):
+    for model_parser in (demo, live, generate, refine, register, check, planner, perceive):
         model_parser.add_argument("--timeout", type=float, default=None)
         model_parser.add_argument("--deadline", type=float, default=None)
         model_parser.add_argument("--retries", type=int, default=None)
@@ -263,6 +270,32 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command == "perceive":
+        from .sandbox import load_frame
+        from .perception import LocalPerception, similarity
+        from .models import OpenAIModel
+        import os
+        if bool(args.endpoint) != bool(args.model):
+            parser.error("--endpoint and --model must be supplied together")
+        if bool(args.endpoint) != args.authorize:
+            parser.error("Remote perception requires an explicit endpoint, model and --authorize")
+        detector = LocalPerception()
+        if args.endpoint:
+            detector = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""),
+                                   max_calls=6, timeout=args.timeout if args.timeout is not None else 30,
+                                   deadline=args.deadline if args.deadline is not None else 60,
+                                   retries=args.retries if args.retries is not None else 2,
+                                   structured_json=bool(args.structured_json))
+        frames = [load_frame(args.frame)]
+        if args.compare:
+            frames.append(load_frame(args.compare))
+        scenes = [detector.perceive(frame) for frame in frames]
+        result = dict(scene=scenes[0].describe())
+        if len(scenes) == 2:
+            result.update(comparison=scenes[1].describe(),
+                          similarity=similarity(*scenes, ignore_color=args.ignore_color))
+        print(json.dumps(result, indent=2))
+        return
     if args.command == "profile-health":
         from .integration import profile_health
         if not 1 <= args.quota_mib <= 1024**2:
