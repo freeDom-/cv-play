@@ -74,12 +74,13 @@ class RecoveryRunner(HierarchyRunner):
         old = self.active.index
         self.active.advance(before, action, after, outcome, reward_source)
         self.executed += 1
+        if reward_source != "native" or outcome.reward is None:
+            self.reason = "unknown or proxy outcome; recovery refused"
+            return
         self.index += self.active.index-old
         if self.active.reason:
             if outcome.terminal:
                 self.reason = self.active.reason
-            elif reward_source != "native" or outcome.reward is None:
-                self.reason = "unknown or proxy outcome; recovery refused"
             elif outcome.reward < 0:
                 self.reason = "negative native outcome; recovery refused"
             else:
@@ -107,6 +108,8 @@ def run_recovery(profile, environment, factory, goal, plan, *, seed=0, max_steps
         raise ValueError("Invalid recovery seed")
     if type(max_steps) is not int or not 1 <= max_steps <= MAX_EXECUTED_STEPS:
         raise ValueError("Invalid recovery action budget")
+    if type(max_recoveries) is not int or not 0 <= max_recoveries <= MAX_RECOVERIES:
+        raise ValueError("Invalid recovery budget")
     caps = capabilities_for(factory)
     plan = Hierarchy.parse(plan.to_dict())
     plan.validate_scope(caps)
@@ -120,3 +123,55 @@ def run_recovery(profile, environment, factory, goal, plan, *, seed=0, max_steps
         raise
     return run_episode(env, profile, None, goal, plan=plan, recovery_budget=max_recoveries,
                        max_steps=max_steps, mode="recovery-play", expected_capabilities=caps)
+
+
+def benchmark_recovery(profile, environment, factory, goal, plan, *, max_steps=32, max_recoveries=3):
+    """Compare original hierarchy and guarded recovery, without promotion."""
+    from .actions import capabilities_for
+    from .engine import EVALUATION_SEEDS, run_episode
+    from .storage import Profile
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    if type(max_steps) is not int or not 1 <= max_steps <= MAX_EXECUTED_STEPS:
+        raise ValueError("Invalid recovery action budget")
+    caps = capabilities_for(factory)
+    plan = Hierarchy.parse(plan.to_dict())
+    RecoveryRunner(plan, caps, max_recoveries=max_recoveries)
+    profile.check_environment(environment)
+    # Use the pinned seeds if present, without creating a setting in the source.
+    seeds = profile.setting("evaluation_seeds")
+    if seeds is None:
+        seeds = EVALUATION_SEEDS
+    if (not isinstance(seeds, (list, tuple)) or not 1 <= len(seeds) <= 64 or
+            any(type(s) is not int or not 0 <= s <= 10**9 for s in seeds) or len(set(seeds)) != len(seeds)):
+        raise ValueError("Invalid evaluation seeds")
+    pairs = []
+    with TemporaryDirectory(prefix="cv-play-recovery-") as root:
+        scratch = Profile(Path(root))
+        for index, seed in enumerate(seeds):
+            arms = {}
+            order = ("baseline", "candidate") if index % 2 == 0 else ("candidate", "baseline")
+            for arm in order:
+                env = factory()
+                try:
+                    env.reset(seed)
+                except BaseException:
+                    env.close()
+                    raise
+                arms[arm] = run_episode(env, scratch, None, goal, plan=plan, max_steps=max_steps,
+                                        expected_capabilities=caps,
+                                        mode="recovery-play" if arm == "candidate" else "hierarchy-benchmark",
+                                        recovery_budget=max_recoveries if arm == "candidate" else None)
+            old, new = arms["baseline"], arms["candidate"]
+            if old.initial_frame != new.initial_frame or old.unknown_rewards or new.unknown_rewards:
+                raise ValueError("Recovery benchmark requires paired observations and known native outcomes")
+            pairs.append(dict(seed=seed, baseline=old.reward or 0, candidate=new.reward or 0,
+                              terminal=new.terminal, complete=new.plan_completed, recoveries=new.recoveries,
+                              baseline_steps=old.steps, candidate_steps=new.steps))
+    baseline = sum(p["baseline"] for p in pairs)/len(pairs)
+    candidate = sum(p["candidate"] for p in pairs)/len(pairs)
+    no_regression = all(p["candidate"] >= p["baseline"] for p in pairs)
+    complete = all(p["terminal"] and p["complete"] for p in pairs)
+    return dict(baseline=baseline, candidate=candidate, pairs=pairs, no_regression=no_regression,
+                all_complete=complete, meets_reference_gate=candidate > baseline and no_regression and complete,
+                promotion=False)
