@@ -10,7 +10,8 @@ from .engine import EVALUATION_SEEDS, run_episode
 from .sandbox import IMAGE_ID, RUNTIME_POLICY, checked_source
 from .storage import canonical
 from .tools import ApprovedTool, evaluate_fixtures, fixture_descriptions
-from .action_tools import KEY_CONTRACT, ApprovedActionTool
+from .action_tools import (KEY_CONTRACT, ACTION_CONTRACT, ACTION_POLICY, ApprovedActionTool,
+                           scope_dict, describe_fixtures, evaluate_action_fixtures)
 
 
 class WorkflowStore:
@@ -67,7 +68,7 @@ class WorkflowStore:
         return [dict(id=i, kind=k, state=s) for i,k,s in rows]
 
 
-def refine_tool(registry, sandbox, model, initial_id, name, development, holdout, goal, *, max_repairs=3):
+def refine_tool(registry, sandbox, model, initial_id, name, development, holdout, goal, *, max_repairs=3, capabilities=None):
     """Repair behavioral mismatches and classified candidate errors using development cases only.
 
     Unclassified execution errors stop the run, since they may signal lost isolation. The
@@ -82,10 +83,16 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
         raise ValueError("Invalid runtime image")
     if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 1000:
         raise ValueError("Invalid repair goal")
-    if registry.contract(initial_id) != KEY_CONTRACT:
-        raise ValueError("Refinement currently supports only key-v1 tools")
+    contract = registry.contract(initial_id)
+    extended = contract == ACTION_CONTRACT
+    if extended != (capabilities is not None):
+        raise ValueError("Refinement requires an explicit action-v2 scope; key-v1 does not accept a scope")
     development, holdout = tuple(development), tuple(holdout)
-    dev, held = fixture_descriptions(development), fixture_descriptions(holdout)
+    scope = scope_dict(capabilities) if extended else None
+    if extended:
+        dev, held = (describe_fixtures(cases, capabilities) for cases in (development, holdout))
+    else:
+        dev, held = fixture_descriptions(development), fixture_descriptions(holdout)
     if {d["pixels"] for d in dev} & {d["pixels"] for d in held}:
         raise ValueError("Development and holdout decoded frames overlap")
     source = registry.get(initial_id)
@@ -93,17 +100,19 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
     seen = {source}
     store = WorkflowStore(registry)
     run = store.start("refinement", dict(initial_tool=initial_id, name=name, image=sandbox.image,
-                      runtime_policy=RUNTIME_POLICY, max_repairs=max_repairs, development=dev, holdout=held, goal=goal))
+                      runtime_policy=ACTION_POLICY if extended else RUNTIME_POLICY, contract=contract, scope=scope,
+                      max_repairs=max_repairs, development=dev, holdout=held, goal=goal))
     try:
         for attempt in range(max_repairs + 1):
             store.event(run, dict(stage="development_started", attempt=attempt, tool=ident))
-            results = evaluate_fixtures(source, development, sandbox)
+            results = (evaluate_action_fixtures(source, development, sandbox, capabilities) if extended
+                       else evaluate_fixtures(source, development, sandbox))
             store.event(run, dict(stage="development", attempt=attempt, tool=ident, results=results))
             if any("error" in r for r in results):
                 return store.finish(run, "failed", dict(reason="execution_error", candidate=ident, repairs=attempt))
             if len(results) == len(development) and all(r["passed"] for r in results):
                 store.event(run, dict(stage="holdout_started", tool=ident))
-                report = registry.validate(ident, holdout, sandbox, require_unapproved=True)
+                report = registry.validate(ident, holdout, sandbox, require_unapproved=True, capabilities=capabilities)
                 store.event(run, dict(stage="holdout", tool=ident, validation=report["id"], passed=report["passed"]))
                 return store.finish(run, "complete" if report["passed"] else "failed",
                                     dict(reason="holdout_passed" if report["passed"] else "holdout_failed",
@@ -112,15 +121,21 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
                 return store.finish(run, "failed", dict(reason="repair_budget", candidate=ident, repairs=attempt))
             failed = next(i for i,r in enumerate(results) if not r["passed"])
             # Only development labels and one development screenshot are sent.
-            feedback = dict(example=failed, cases=[dict(expected=d["expected"], keys=d["keys"], **r)
-                                                    for d,r in zip(dev,results)])
-            replacement = checked_source(model.repair_tool(development[failed].frame, development[failed].keys,
-                                                           source, feedback, goal))
+            if extended:
+                feedback = dict(example=failed, cases=[dict(expected=d["expected"], **r)
+                                                        for d,r in zip(dev,results)])
+                replacement = checked_source(model.repair_action_tool(development[failed].frame, capabilities,
+                                                                      source, feedback, goal))
+            else:
+                feedback = dict(example=failed, cases=[dict(expected=d["expected"], keys=d["keys"], **r)
+                                                        for d,r in zip(dev,results)])
+                replacement = checked_source(model.repair_tool(development[failed].frame, development[failed].keys,
+                                                               source, feedback, goal))
             if replacement in seen:
                 return store.finish(run, "failed", dict(reason="repeated_source", candidate=ident, repairs=attempt+1))
             seen.add(replacement)
             parent = ident
-            ident = registry.stage(name, replacement)
+            ident = registry.stage(name, replacement, contract=contract)
             source = replacement
             store.event(run, dict(stage="repair", parent=parent, tool=ident, attempt=attempt+1))
     except BaseException as exc:

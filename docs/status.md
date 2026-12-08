@@ -1,4 +1,4 @@
-# Development status — after PR #5
+# Development status — after PR #6
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
@@ -18,7 +18,7 @@ Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`
 
 ## Remaining priorities
 
-1. Finish M3: interactive Windows validation, action sequences with explicit re-observation/cancellation, controller support, extended declarative skills and action-v2 refinement, stronger isolation and external cleanup. Composable tools and benchmark-gated promotion remain open.
+1. Finish M3: interactive Windows validation, action sequences with explicit re-observation/cancellation, controller support, extended declarative skills, stronger isolation and external cleanup. Composable tools and benchmark-gated promotion remain open.
 2. M4: model-driven experiments, automatic reward discovery and validation, curricula, durable resumable training jobs, rollback and global artifact quotas.
 3. M5: endpoint capability negotiation, UI, hierarchical planning and independent real-game benchmarks.
 4. M6: validated simulation, RL, imitation/self-play, transfer learning, reactive inference and isolated workers.
@@ -46,3 +46,13 @@ All three fixtures are small and deterministic. Different image hashes or seeds 
 - Original PR #6 CI passed all five jobs, including the dedicated real Docker integration job. After review: 103 local tests passed, four Docker tests skipped without a daemon. Updated CI remains to be verified.
 - Require representative fixture coverage for every enabled extended action kind and every authorized click/drag button pair before starting validation. Previously approved action-v2 tools lacking this coverage require revalidation; sufficiently covered action-v2 approvals and current key-v1 approvals are retained. Historical source and reports are preserved.
 - Enforce the approved capability scope in both paired benchmark arms and check approval after the final capability read before dispatch. Four new regression tests cover these changes. Scope coverage is not exhaustive and real model/native Windows testing remain outstanding.
+
+## PR #7 — action-v2 refinement
+
+Baseline: PR #6 merged into `main` at `8bf3b9de7762c34d6810e6210f354683a0dc8e35`; reviewed PR CI passed. The merged tree was verified locally, with 103 tests passed and four Docker tests skipped. Merged push CI was not yet reported at the initial check.
+
+- Extend the shared bounded refinement loop to action-v2 with an immutable contract and exact capability scope. Both development and holdout fixtures must independently cover the scope and have disjoint decoded frames. Development feedback only; final holdout failure stops the run, and existing approvals cannot be invalidated by refinement.
+- Reuse the same audit, repair limits, repeated-source detection and fail-closed execution behavior for both contracts. Action-v2 repair requests include structured action examples and the scope; replacements remain unapproved until explicit independent validation and approval. No schema or runtime policy changes.
+- `tool-refine --capabilities scope.json` selects the extended-action runtime; existing key-v1 commands remain compatible.
+- Local regression suite: 112 passed, five Docker tests skipped without a daemon. The new end-to-end mocked-runtime regression repairs a candidate, validates it, explicitly approves it and benchmarks 3/3 objectives across all reserved seeds. A new real Docker test begins with a syntax error and exercises refinement and playback; updated CI must verify it. Actual LLM and native Windows behavior remain unverified. Synthetic fixture variants do not establish unseen-game generalization.
+- Next: extended declarative skills, tool composition, benchmark-gated promotion and persistent training jobs. Interactive Windows testing and stronger isolation remain priorities before enabling live Python tools.
