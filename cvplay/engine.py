@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import time
+import re
 
 from .actions import action_dict, capabilities_for, action_authorized
 from .action_tools import ApprovedActionTool
@@ -50,7 +51,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
                 objective: VisualObjective | None = None, tool=None, refresh_unchanged=False, expected_capabilities=None,
                 plan: Plan | Hierarchy | None = None, temporal_samples: int = 0,
-                recovery_budget: int | None = None) -> Result:
+                recovery_budget: int | None = None, demonstration=None) -> Result:
     rec = None
     try:
         if type(max_steps) is not int or not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
@@ -64,6 +65,15 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 raise ValueError("Temporal sampling requires bounded direct gameplay without a visual objective proxy")
         if refresh_unchanged and (mode not in ("train", "evaluate") or tool is not None):
             raise ValueError("Freshness renewal is limited to resettable training/evaluation")
+        if demonstration is not None or mode in ("demonstration-train","demonstration-development"):
+            if (not isinstance(demonstration,dict) or set(demonstration)!={"game","seed","source","source_id","split"} or
+                    demonstration["game"] not in ("neural-chain","actor-challenge") or
+                    demonstration["split"] not in ("train","development") or mode!="demonstration-"+demonstration["split"] or
+                    type(demonstration["seed"]) is not int or not 0<=demonstration["seed"]<=10**9 or
+                    demonstration["source"] not in ("operator-sequence","frozen-agent") or
+                    not isinstance(demonstration["source_id"],str) or not re.fullmatch(r"[a-f0-9]{64}",demonstration["source_id"]) or
+                    learn is not True or objective is not None or tool is not None or plan is not None or skills or temporal_samples):
+                raise ValueError("Invalid demonstration recording context")
         request_start = _http_requests(model)
         caps = capabilities_for(env)
         if isinstance(model, PersistentExplorer):
@@ -101,6 +111,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                   temporal_samples=temporal_samples, recovery_budget=recovery_budget,
                   objective=objective.describe() if objective else None,
                   tool=tool.describe() if tool else None, action_capabilities=caps.describe(),
+                  **({"demonstration":dict(demonstration)} if demonstration is not None else {}),
                   **({"plan": runner.plan.to_dict()} if runner is not None else {}))
         total, known, terminal, calls, steps, unknown = 0.0, False, False, 0, 0, 0
         tool_calls = 0
