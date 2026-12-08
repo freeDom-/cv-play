@@ -17,6 +17,8 @@ A game-independent framework for learning rules, controls and strategies from ob
 | `demo` | Isolated visual reference environment and generic grid-based offline exploration policy |
 | `puzzle` | Independent four-gate reference fixture with off-center visual cues |
 | `experiments` | Declarative trials, atomic claims, checkpoints and recorded verdicts |
+| `sandbox` | Experimental local Linux Docker screenshot-to-key execution and bounded IPC |
+| `tools` | Immutable source versions, independent validation reports, explicit approval and revocation |
 | `windows` | Experimental foreground window capture and keyboard adapter |
 | `cli` | User-facing local commands |
 
@@ -38,11 +40,15 @@ A successful visual rule is eligible for evaluation when its proposed predicate 
 
 An experiment binds an environment identifier, hypothesis, visual precondition/action (`Skill`), predicted native reward sign or frame change, initial seed and bounded trial count. The canonical specification hash is its identifier. `ExperimentStore` persists claims and trial outcomes in a separate SQLite database and uses the existing frozen-policy episode loop for one action per fresh reset. Nonmatching conditions and unknown reward predictions are inconclusive. The outcome is descriptive, not calibrated causal proof. Experiment sessions do not write learning evidence; a completed experiment is not an authorization to promote tools. A crashed claim needs explicit recovery after the worker stops; only committed trials are checkpoints. New CLI profiles bind to an environment identifier when a valid operation is accepted; legacy profiles require the user to select their original environment. The default stages profile is protected against path aliases. Real Windows games still require separate user-selected profiles.
 
+## Python tool contract (v1)
+
+Model generation returns source only. The registry content-addresses `(name, source, contract)`, records pending or completed independent fixture validations, and requires explicit approval of the latest passing report for a specific immutable image. Each run receives bounded raw RGB and a key allowlist via JSON stdin. The trusted broker validates the JSON result; generated code has no access to the environment object. Approved tools can be selected explicitly for a reference episode; normal freshness checks and action authorization still apply. The session records the tool ID, image and distinct tool-call count. No automatic champion promotion or live-tool activation exists. Runtime isolation requires a trusted local Linux Docker daemon; see security limitations.
+
 ## ADRs
 
 1. Python modular monolith and CLI initially; introduce HTTP/UI after lifecycle and authentication contracts are stable.
 2. Visual-first environment API; use discrete keyboard actions as the minimum viable control surface.
-3. Declarative tools before arbitrary code. No generated Python execution until enforceable isolation and dependency controls exist.
+3. Declarative tools remain the default. Generated Python is staged and only executed inside the explicitly selected, restricted local Docker runtime; no unrestricted host fallback or automatic dependency installation.
 4. Local SQLite plus per-session artifacts; no cloud dependency for the offline reference workflow.
 5. Separate inference roles in future; initial provider abstraction supports a single decision role with multimodal inputs.
 6. Freeze candidate and champion skills during evaluation. No training on evaluation events.

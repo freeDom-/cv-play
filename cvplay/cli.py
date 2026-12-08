@@ -55,6 +55,41 @@ def main(argv=None):
     recover = sub.add_parser("experiment-recover", help="Recover an abandoned trial claim")
     recover.add_argument("id")
     recover.add_argument("--confirm-worker-stopped", action="store_true", required=True)
+    stage = sub.add_parser("tool-stage", help="Register an unapproved Python source version")
+    stage.add_argument("name")
+    stage.add_argument("source", type=Path)
+    generate = sub.add_parser("tool-generate", help="Ask a vision model for an unapproved Python source version")
+    generate.add_argument("name")
+    generate.add_argument("frame", type=Path)
+    generate.add_argument("--keys", required=True)
+    generate.add_argument("--goal", required=True)
+    generate.add_argument("--endpoint", required=True)
+    generate.add_argument("--model", required=True)
+    generate.add_argument("--authorize", action="store_true", required=True)
+    sub.add_parser("tools", help="List tool versions and approvals")
+    inspect = sub.add_parser("tool-inspect", help="Inspect tool source and validation reports")
+    inspect.add_argument("id")
+    validate = sub.add_parser("tool-validate", help="Run independent screenshot fixtures in Docker")
+    validate.add_argument("id")
+    validate.add_argument("fixtures", type=Path)
+    validate.add_argument("--image", required=True)
+    approve = sub.add_parser("tool-approve", help="Approve a specific successful validation")
+    approve.add_argument("id")
+    approve.add_argument("validation")
+    approve.add_argument("--confirm", action="store_true", required=True)
+    revoke = sub.add_parser("tool-revoke", help="Revoke tool approval")
+    revoke.add_argument("id")
+    invoke = sub.add_parser("tool-run", help="Return an approved tool's proposed key without executing game input")
+    invoke.add_argument("id")
+    invoke.add_argument("frame", type=Path)
+    invoke.add_argument("--keys", required=True)
+    invoke.add_argument("--image", required=True)
+    toolplay = sub.add_parser("tool-play-demo", help="Use an approved Python tool in a resettable reference game")
+    toolplay.add_argument("id")
+    toolplay.add_argument("--game", choices=("stages", "gates"), required=True)
+    toolplay.add_argument("--seed", type=int, default=0)
+    toolplay.add_argument("--steps", type=int, default=10)
+    toolplay.add_argument("--image", required=True)
     args = parser.parse_args(argv)
     games = {"stages": (DemoGame, "Complete three stages"), "gates": (GatePuzzle, "Open four gates")}
     game = getattr(args, "game", None)
@@ -74,7 +109,53 @@ def main(argv=None):
     profile = Profile(args.profile)
     if game:
         profile.check_environment(game)
-    if args.command.startswith("experiment"):
+    if args.command.startswith("tool"):
+        from .sandbox import DockerSandbox, MAX_SOURCE, checked_keys, load_frame
+        from .tools import ApprovedTool, ToolRegistry, load_fixtures
+        registry = ToolRegistry(profile)
+        if args.command == "tool-stage":
+            with args.source.open("rb") as fp:
+                data = fp.read(MAX_SOURCE + 1)
+            if len(data) > MAX_SOURCE:
+                parser.error("Tool source exceeds size limit")
+            print(registry.stage(args.name, data.decode("utf-8")))
+        elif args.command == "tool-generate":
+            model = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=1)
+            source = model.generate_tool(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))), profile.history(), args.goal)
+            print(registry.stage(args.name, source))
+        elif args.command == "tools":
+            print(json.dumps(registry.list(), indent=2))
+        elif args.command == "tool-inspect":
+            print(json.dumps(dict(source=registry.get(args.id), validations=registry.reports(args.id)), indent=2))
+        elif args.command == "tool-validate":
+            fixtures = load_fixtures(args.fixtures)
+            report = registry.validate(args.id, fixtures, DockerSandbox(args.image))
+            print(json.dumps(report, indent=2))
+            if not report["passed"]:
+                raise SystemExit(1)
+        elif args.command == "tool-approve":
+            registry.approve(args.id, args.validation)
+        elif args.command == "tool-revoke":
+            registry.revoke(args.id)
+        elif args.command == "tool-play-demo":
+            if not 1 <= args.steps <= 30:
+                parser.error("Invalid tool episode step limit")
+            registry.approved_source(args.id, args.image)
+            tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
+            profile.bind_environment(game)
+            env = games[game][0]()
+            try:
+                env.reset(args.seed)
+            except BaseException:
+                env.close()
+                raise
+            print(json.dumps(asdict(run_episode(env, profile, None, games[game][1], tool=tool,
+                                                  max_steps=args.steps, max_age=120, mode="tool-play"))))
+        else:
+            source = registry.approved_source(args.id, args.image)
+            action = DockerSandbox(args.image).propose(source, load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
+            print(json.dumps(dict(key=action.key if action else None)))
+    elif args.command.startswith("experiment"):
         store = ExperimentStore(profile)
         if args.command == "experiment-queue":
             with args.spec.open("rb") as fp:

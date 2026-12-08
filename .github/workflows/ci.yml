@@ -16,3 +16,18 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
+  docker-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -e ".[dev]"
+      - name: Prepare trusted Python test image
+        run: |
+          docker pull python:3.12-slim
+          echo "CVPLAY_TEST_IMAGE=$(docker image inspect --format '{{.Id}}' python:3.12-slim)" >> "$GITHUB_ENV"
+      - name: Test real isolation and approved-tool playback
+        run: python -m pytest -q tests/test_tools.py -k real_docker
