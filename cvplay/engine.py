@@ -22,7 +22,7 @@ def _http_requests(model):
     return value if type(value) is int and value >= 0 and type(decisions) is int else 0
 
 
-# Four seeds cover every starting state of the current reference fixtures.
+# Fixed default paired reference seeds; not exhaustive for randomized games.
 EVALUATION_SEEDS = (10001, 10002, 10003, 10004)
 
 

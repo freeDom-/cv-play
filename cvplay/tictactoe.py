@@ -69,8 +69,11 @@ class TicTacToe:
         self.action_capabilities.authorize(action)
         if self.terminal:
             raise RuntimeError("Board game is already terminal")
-        x, y = action.point
-        cell = min(2, int(y*3))*3 + min(2, int(x*3))
+        # Use the same normalized-to-pixel convention as Observation.pixels.
+        x, y = (round(v*299) for v in action.point)
+        if any(abs(v-line) <= 2 for v in (x, y) for line in (100, 200)):
+            return Outcome(-1, False)
+        cell = (y//100)*3 + x//100
         if self.board[cell] is not None:
             return Outcome(-1, False)
         self.board[cell] = "X"

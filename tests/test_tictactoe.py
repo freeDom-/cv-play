@@ -83,3 +83,13 @@ def test_board_cli(tmp_path, capsys):
           "--offline", "--iterations", "1", "--episodes", "2"])
     result = json.loads(capsys.readouterr().out)
     assert len(result["training_sessions"]) == 2
+
+
+def test_rendered_grid_lines_are_not_legal_moves():
+    env = TicTacToe()
+    before = env.observe().digest
+    for point in ([100/299, .5], [.5, 200/299], [98/299, .5]):
+        action = ExtendedAction.parse(dict(kind="click", point=point, button="left"))
+        assert env.act(action) == Outcome(-1, False)
+        assert env.observe().digest == before
+    assert env.act(click(4)) == Outcome(0, False)
