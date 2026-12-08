@@ -236,3 +236,7 @@ Validate capability-compatible source candidates in an independent transfer refe
 ## PR #48 — Isolated parallel rollout workers
 
 Spawn bounded independent processes for deterministic native training rollouts in the neural chain fixture. Every episode owns its profile; the parent verifies recorded frames, seed assignments, action sequence and native provenance. An atomic completion manifest is emitted only after all workers exit successfully. Serial/parallel benchmarking measures actual elapsed time with identical seeded action sequences, without a speedup guarantee. No shared learner or automatic profile merge.
+
+## PR #49 — Shared batched neural inference
+
+A single frozen scoped neural checkpoint serves up to four spawned offline environment workers through bounded synchronous requests and microbatches. Parent verifies served action/frame identities and deterministic native outcomes; each episode owns its profile. Report batch sizes, queue time, inference time, throughput and exact single-vs-batch action trajectory equivalence. CPU/CUDA selection is explicit; actual GPU throughput remains unverified. No optimizer updates or live inference.

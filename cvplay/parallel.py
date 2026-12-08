@@ -35,7 +35,7 @@ def _episode_path(root,index):
     return Path(root)/f"episode-{index:04d}"
 
 
-def _collect(root,index,seed,policy_seed):
+def _collect(root,index,seed,policy_seed,*,model=None):
     path=_episode_path(root,index)
     path.mkdir(exist_ok=False)
     profile=Profile(path)
@@ -46,7 +46,7 @@ def _collect(root,index,seed,policy_seed):
     except BaseException:
         env.close()
         raise
-    result=run_episode(env,profile,RandomPolicy(policy_seed),"Explore the visible game",learn=True,
+    result=run_episode(env,profile,RandomPolicy(policy_seed) if model is None else model,"Explore the visible game",learn=True,
                        mode="train",max_steps=2,expected_capabilities=CAPS)
     if not result.terminal or result.unknown_rewards or result.http_requests:
         raise ValueError("Incomplete native worker trajectory")
@@ -83,7 +83,7 @@ class _ReadOnlyProfile:
         return db
 
 
-def _verify(root,row,expected):
+def _verify(root,row,expected,*,served=None):
     index,seed,policy_seed=expected
     if not isinstance(row,dict) or set(row)!={"index","seed","policy_seed","session"} or any(type(row[k]) is not int for k in ("index","seed","policy_seed")) or (row["index"],row["seed"],row["policy_seed"])!=expected or not isinstance(row["session"],str) or not SESSION.fullmatch(row["session"]):
         raise ValueError("Worker identity differs")
@@ -98,8 +98,13 @@ def _verify(root,row,expected):
         if env.observe().png!=transitions[0].before:
             raise ValueError("Worker initial frame differs from assigned seed")
         rng=random.Random(policy_seed)
-        for t in transitions:
-            if t.action!=rng.choice(CAPS.keys) or env.observe().png!=t.before:
+        if served is not None and len(served)!=len(transitions):
+            raise ValueError("Worker inference count differs")
+        for step,t in enumerate(transitions):
+            expected_key=rng.choice(CAPS.keys) if served is None else served[step][1]
+            if served is not None and served[step][0]!=t.describe()["before"]:
+                raise ValueError("Worker inference frame differs")
+            if t.action!=expected_key or env.observe().png!=t.before:
                 raise ValueError("Worker action or frame differs from seeded policy")
             outcome=env.act(Action(t.action))
             if outcome.reward!=t.reward or outcome.terminal is not t.terminal or env.observe().png!=t.after:

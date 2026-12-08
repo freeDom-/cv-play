@@ -45,6 +45,14 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("batch-collect","batch-benchmark"):
+        batch=sub.add_parser(command,help="Frozen shared neural inference across isolated workers")
+        batch.add_argument("--source",type=Path,required=True)
+        batch.add_argument("checkpoint")
+        batch.add_argument("--workers",type=int,default=2)
+        batch.add_argument("--episodes",type=int,default=8)
+        batch.add_argument("--batch-size",type=int,default=2)
+        batch.add_argument("--device",choices=("cpu","cuda"),default="cpu")
     for command in ("parallel-collect","parallel-benchmark"):
         parallel=sub.add_parser(command,help="Bounded isolated offline rollout workers")
         parallel.add_argument("--workers",type=int,default=2)
@@ -450,6 +458,22 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command in ("batch-collect","batch-benchmark"):
+        from .batched_inference import collect_batched,benchmark_batched
+        if args.command=="batch-collect" and default_profile:
+            parser.error("Specify a separate new --profile for batch collection")
+        try:
+            options=dict(workers=args.workers,episodes=args.episodes,batch_size=args.batch_size,device=args.device)
+            report=(collect_batched(args.profile,args.source,args.checkpoint,**options) if args.command=="batch-collect"
+                    else benchmark_batched(args.source,args.checkpoint,**options))
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for batched inference")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command in ("parallel-collect","parallel-benchmark"):
         from .parallel import collect_parallel,benchmark_parallel
         if args.command=="parallel-collect" and default_profile:
