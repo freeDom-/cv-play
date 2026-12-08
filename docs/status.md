@@ -270,3 +270,7 @@ Opt-in native Windows hybrid playback uses the existing foreground/identity/leas
 A dedicated SQLite run pins algorithm, fixture, episode budget, seed and device. Trusted relative relay, DQN and actor-critic adapters train in isolated candidate profiles. Separate atomic phase claims run training, development and explicitly authorized holdout; a rejected candidate cannot advance to holdout. The existing relative training may create its internal champion, but the orchestrator never promotes across profiles. Interrupted or failed claims are not silently retried. No arbitrary game or native desktop training, cross-game score comparisons or exact optimizer resume.
 
 Example: `cv-play --profile .cv-play/run learning-create --algorithm relative --episodes 8`, then `learning-advance` twice, `learning-status`, and only if accepted `learning-advance --holdout`.
+
+## PR #58 — Numeric DQN optimizer recovery foundation
+
+Content-addressed canonical JSON bytes capture online/target weights, Adam moments and step, learning rate, action scope, seed, update count and local sampling RNG. Restore verifies checksum, pinned CPU runtime, bounds, parameter names/shapes and exact roundtrip; no pickle. Tests compare uninterrupted and resumed optimizer updates across target synchronization. CPU update-boundary equivalence only: caller must supply identical subsequent verified replay batches; durable episode cursor, disk persistence integration, actor optimizer and CUDA equivalence remain future work.
