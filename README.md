@@ -284,3 +284,7 @@ Repeated discovery returns newly scheduled hypothesis IDs only, scanning the lat
 ## Independent turn-based reference game
 
 `tictactoe` is a visual board-game adapter with alternating turns, illegal-move penalties, native win/loss/draw outcomes and seeded random/tactical opponents. The learner receives the normal screenshot/action interface only; rules and opponent logic stay in the adapter. Use a separate profile with `train-demo --game tictactoe --offline --explorer adaptive`. This is an integration and adversarial-reward benchmark, not a demonstration of learned optimal strategy. Neutral legal moves and delayed rewards expose the need for credit assignment and planning. Seeds vary opponent behavior even when initial screenshots are identical.
+
+## Composable declarative plans
+
+A plan JSON contains `schema_version: 1`, a name and up to 16 ordered steps, each with a v1–v4 `skill` and an `expect` of `positive_reward` or `screen_changed`. The entire capability scope is validated before execution; every step resolves from the latest observation and goes through the normal guarded broker. Missing preconditions, failed postconditions or negative rewards stop the plan. `plan-play-demo PLAN.json --game GAME` executes it on a resettable reference game; `plan-benchmark PLAN.json --game GAME` compares frozen plan and champion on paired seeds without promotion. A screen change is not native reward evidence. No loops, live plan activation or unrestricted sequences are introduced.

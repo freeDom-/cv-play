@@ -12,6 +12,7 @@ from .relative import RelativeSkill, regions
 from .exploration_memory import PersistentExplorer
 from .analysis import analyze_session
 from .objectives import VisualObjective
+from .plans import Plan, PlanRunner
 
 
 def _http_requests(model):
@@ -37,12 +38,16 @@ class Result:
     tool_calls: int = 0
     http_requests: int = 0
     initial_frame: str | None = None
+    plan_completed: bool | None = None
+    plan_steps: int = 0
+    plan_stop: str | None = None
 
 
 def run_episode(env: Environment, profile: Profile, model: Model | None, goal: str, *,
                 skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
                 max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
-                objective: VisualObjective | None = None, tool=None, refresh_unchanged=False, expected_capabilities=None) -> Result:
+                objective: VisualObjective | None = None, tool=None, refresh_unchanged=False, expected_capabilities=None,
+                plan: Plan | None = None) -> Result:
     rec = None
     try:
         if type(max_steps) is not int or not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
@@ -60,13 +65,19 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 raise ValueError("Environment action scope differs from approved scope")
             tool.check_approval()
         skills = list(skills or [])
+        runner = None
+        if plan is not None:
+            if not isinstance(plan, Plan) or model is not None or tool is not None or skills or learn:
+                raise ValueError("Plan execution must use an exclusive frozen plan")
+            runner = PlanRunner(plan, caps)
         eligible = [s for s in skills if action_authorized(caps, s.action)]
         calls = 0
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
                   max_steps=max_steps, max_age=max_age, refresh_unchanged=refresh_unchanged,
                   objective=objective.describe() if objective else None,
-                  tool=tool.describe() if tool else None, action_capabilities=caps.describe())
+                  tool=tool.describe() if tool else None, action_capabilities=caps.describe(),
+                  **({"plan": runner.plan.to_dict()} if runner is not None else {}))
         total, known, terminal, calls, steps, unknown = 0.0, False, False, 0, 0, 0
         tool_calls = 0
         history = profile.history() if learn else []
@@ -85,7 +96,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 actions.update(a for s in relative
                                if (a := s.resolve(obs, visible=visible)) is not None
                                and action_authorized(caps, a))
-            if len(actions) == 1:
+            if runner is not None:
+                decision = Decision(runner.propose(obs, caps))
+                source = "plan"
+            elif len(actions) == 1:
                 decision = Decision(next(iter(actions)))
                 source = "skill"
             elif tool is not None:
@@ -108,7 +122,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 rec.event("stop", reason="no unambiguous skill")
                 break
             if decision.action is None:
-                rec.event("stop", reason="agent stopped")
+                rec.event("stop", reason=runner.reason or "plan complete" if runner is not None else "agent stopped")
                 break
             caps.authorize(decision.action)
             if not refresh_unchanged and time.monotonic() - obs.captured_at > max_age:
@@ -173,12 +187,20 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 feedback = getattr(model, hook, None)
                 if feedback is not None:
                     feedback(obs, decision.action, outcome, reward_source)
+            if runner is not None:
+                runner.advance(obs, after, outcome, reward_source)
+                rec.event("plan_progress", completed_steps=runner.index, complete=runner.complete, reason=runner.reason)
             obs = after
-            if terminal:
+            if terminal or (runner is not None and (runner.complete or runner.reason)):
                 break
         requests = max(0, _http_requests(model) - request_start)
-        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls, requests, initial_frame)
-        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls, http_requests=requests)
+        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls, requests, initial_frame,
+                        runner.complete if runner is not None else None, runner.index if runner is not None else 0,
+                        (runner.reason or (None if runner.complete else "episode ended before plan completed"))
+                        if runner is not None else None)
+        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls, http_requests=requests,
+                  **({"plan_completed": result.plan_completed, "plan_steps": result.plan_steps, "plan_stop": result.plan_stop}
+                     if runner is not None else {}))
         return result
     except BaseException as exc:
         try:
