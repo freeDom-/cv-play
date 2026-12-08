@@ -10,6 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
 import random
+import json
+import sqlite3
 
 from PIL import Image, ImageDraw
 
@@ -113,7 +115,8 @@ def train_v2(root, *, max_steps=MAX_STEPS):
     version, skills = profile.champion()
     manifest = dict(suite=SUITE, schema_version=2, algorithm="relative-v1",
                     training_seeds=list(SEEDS["train"]), development_seeds=list(SEEDS["development"]),
-                    champion_version=version, policy_sha256=_digest(skills), max_steps=max_steps)
+                    champion_version=version, policy_sha256=_digest(skills), max_steps=max_steps,
+                    capabilities=VisualRelay.action_capabilities.describe())
     profile.set_setting("benchmark_v2_manifest", manifest)
     return dict(report, manifest=manifest, holdout_evaluated=False)
 
@@ -136,7 +139,11 @@ def evaluate_frozen_v2(skills, *, split="holdout", max_steps=MAX_STEPS):
             shift = index % len(names)
             for name in names[shift:]+names[:shift]:
                 env = VisualRelay()
-                env.reset(seed)
+                try:
+                    env.reset(seed)
+                except BaseException:
+                    env.close()
+                    raise
                 result = run_episode(env,scratch,RandomBaseline(seed) if name=="random" else None,
                                      GOAL,skills=frozen if name=="candidate" else [],
                                      max_steps=max_steps,mode="benchmark-v2",expected_capabilities=caps)
@@ -156,9 +163,11 @@ def evaluate_frozen_v2(skills, *, split="holdout", max_steps=MAX_STEPS):
                     native_reward_episodes=sum(row["reward"] is not None for row in rows),
                     http_requests=sum(row["http_requests"] for row in rows))
     summary = {name:summarize(rows) for name,rows in results.items()}
-    paired = [dict(seed=a["seed"],reward_delta=(b["reward"] or 0)-(a["reward"] or 0)
-                   if not a["unknown_rewards"] and not b["unknown_rewards"] else None,
-                   step_delta=b["steps"]-a["steps"]) for a,b in zip(results["empty"],results["candidate"])]
+    def delta(a,b):
+        return (b["reward"] or 0)-(a["reward"] or 0) if not a["unknown_rewards"] and not b["unknown_rewards"] else None
+    paired = [dict(seed=a["seed"],reward_delta=delta(a,b),step_delta=b["steps"]-a["steps"],
+                   random_reward_delta=delta(r,b),random_step_delta=b["steps"]-r["steps"])
+              for a,b,r in zip(results["empty"],results["candidate"],results["random"])]
     return dict(schema_version=2,suite=SUITE,split=split,seeds=list(SEEDS[split]),max_steps=max_steps,
                 policy_sha256=_digest(frozen),mechanic="two-stage-relay" if split=="holdout" else "single-target",
                 summary=summary,paired=paired,results=results,promotion=False,
@@ -167,15 +176,31 @@ def evaluate_frozen_v2(skills, *, split="holdout", max_steps=MAX_STEPS):
 
 def evaluate_v2(root, *, split="holdout", max_steps=MAX_STEPS):
     _limits(max_steps)
+    if split not in ("development","holdout"):
+        raise ValueError("Invalid evaluation split")
     root = Path(root)
-    if not (root/"knowledge.sqlite3").is_file():
+    path = root/"knowledge.sqlite3"
+    if not path.is_file() or path.is_symlink() or root.is_symlink():
         raise ValueError("Benchmark v2 requires a completed training profile")
-    profile = Profile(root)
-    profile.check_environment(SCOPE)
-    manifest = profile.setting("benchmark_v2_manifest")
-    version, skills = profile.champion()
+    # Read the environment, manifest and frozen champion from one consistent
+    # SQLite snapshot; no initialization or schema migration on evaluation.
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=10)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        scope = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
+        row = db.execute("SELECT value FROM metadata WHERE key='benchmark_v2_manifest' AND length(value)<=16384").fetchone()
+        champion = db.execute("SELECT id,CASE WHEN length(skills)<=1048576 THEN skills END FROM versions ORDER BY id DESC LIMIT 1").fetchone()
+        if scope != (SCOPE,) or row is None:
+            raise ValueError("Benchmark v2 requires a completed training profile")
+        manifest = json.loads(row[0])
+        version = champion[0] if champion else None
+        raw = json.loads(champion[1]) if champion and champion[1] is not None else []
+        if champion and champion[1] is None or not isinstance(raw,list) or len(raw)>100:
+            raise ValueError("Invalid frozen policy")
+        skills = [Skill.parse(s) for s in raw]
     if not isinstance(manifest,dict) or manifest != dict(suite=SUITE,schema_version=2,algorithm="relative-v1",
             training_seeds=list(SEEDS["train"]),development_seeds=list(SEEDS["development"]),
-            champion_version=version,policy_sha256=_digest(skills),max_steps=max_steps):
+            champion_version=version,policy_sha256=_digest(skills),max_steps=max_steps,
+            capabilities=VisualRelay.action_capabilities.describe()):
         raise ValueError("Benchmark v2 manifest or frozen policy differs; use the original training step budget")
     return dict(evaluate_frozen_v2(skills,split=split,max_steps=max_steps),manifest=manifest)
