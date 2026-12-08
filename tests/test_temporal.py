@@ -68,3 +68,37 @@ def test_legacy_immediate_recording(tmp_path):
     row, = analyze_temporal(tmp_path,rec.id)["transitions"]
     assert row["status"] == "changed_through_window"
     assert row["reward"] is None and row["reward_source"] == "visual_proxy"
+
+
+def test_passive_sampling_in_episode(tmp_path, monkeypatch):
+    from cvplay.core import Action, Decision, Outcome
+    from cvplay.engine import run_episode
+    from cvplay.storage import Profile
+
+    class Env:
+        allowed_keys = ("a",)
+        def __init__(self):
+            self.acted = False
+            self.after_observations = 0
+            self.closed = False
+        def observe(self):
+            if self.acted:
+                self.after_observations += 1
+            return frame(80 if self.after_observations > 1 else 20)
+        def act(self, action):
+            self.acted = True
+            return Outcome(0,False)
+        def close(self):
+            self.closed = True
+
+    class Model:
+        def decide(self, obs, allowed_keys, history, goal):
+            return Decision(Action("a"))
+
+    env = Env()
+    monkeypatch.setattr("cvplay.engine.time.sleep", lambda _: None)
+    result = run_episode(env, Profile(tmp_path), Model(), "test",
+                         max_steps=1, temporal_samples=2)
+    assert env.closed and result.reward == 0 and result.steps == 1
+    row, = analyze_temporal(tmp_path, result.session)["transitions"]
+    assert row["status"] == "delayed" and len(row["samples"]) == 3
