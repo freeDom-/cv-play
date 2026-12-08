@@ -101,7 +101,7 @@ def _samples(profile,result,seed,sequence,split):
         _action(key,CAPS)
         a=features(_frame(path,request.get("before"),before))
         b=features(_frame(path,outcome.get("after"),after))
-        samples.append(Sample(seed,sequence,i,a,b,before,after,key,reward,outcome["terminal"]))
+        samples.append(Sample(seed,sequence[:i+1],i,a,b,before,after,key,reward,outcome["terminal"]))
     if sum(s.reward for s in samples)!=result.reward or events[-1].get("reward")!=result.reward:
         raise ValueError("Reasoning reward totals differ")
     return samples
@@ -110,7 +110,7 @@ def _samples(profile,result,seed,sequence,split):
 def collect_split(split):
     if split not in SPLIT_SEEDS:
         raise ValueError("Invalid reasoning data split")
-    samples=[]
+    samples={}
     with TemporaryDirectory(prefix="cv-play-reasoning-") as root:
         profile=Profile(Path(root))
         profile.bind_environment(GAME)
@@ -124,9 +124,14 @@ def collect_split(split):
                     raise
                 result=run_episode(env,profile,SequencePolicy(sequence),GOAL,learn=True,mode="reasoning-"+split,
                                    max_steps=MAX_STEPS,refresh_unchanged=True,expected_capabilities=CAPS)
-                samples.extend(_samples(profile,result,seed,sequence,split))
+                for sample in _samples(profile,result,seed,sequence,split):
+                    identity=(sample.seed,sample.sequence)
+                    if identity in samples and samples[identity]!=sample:
+                        raise ValueError("Repeated reasoning prefix differs on paired reset")
+                    samples[identity]=sample
                 if len(samples)>MAX_TRANSITIONS:
                     raise ValueError("Reasoning transition budget exceeded")
+    samples=tuple(samples.values())
     if len(canonical([s.describe() for s in samples]).encode())>MAX_FEATURE_BYTES:
         raise ValueError("Reasoning feature budget exceeded")
     return tuple(samples)
