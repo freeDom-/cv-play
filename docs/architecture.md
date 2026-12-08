@@ -78,3 +78,5 @@ New environment adapters must implement observe/act/reset/close and expose allow
 ## Testing
 
 Use deterministic reference environments, mocked API responses, recorded frames and adversarial inputs. CI must never require paid APIs. Test actual Windows input and graphics separately on an authorized interactive Windows session; headless CI cannot validate it.
+
+Both refinement contracts use the shared profile-configured model gateway. Audit events distinguish logical repair attempts from physical HTTP requests, including retries. Reference benchmarks retain the profile's persistent evaluation seeds and reject differing paired initial frames.

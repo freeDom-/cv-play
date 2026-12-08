@@ -413,13 +413,21 @@ def test_action_repair_model_response(monkeypatch):
         model.repair_action_tool(frame, CAPS, SOURCE, feedback, "goal")
 
 
-def test_action_refinement_cli(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("saved_model", [False, True])
+def test_action_refinement_cli(tmp_path, monkeypatch, capsys, saved_model):
     import cvplay.cli as cli
     import cvplay.action_tools as action_tools
+    import cvplay.model_config as model_config
 
     registry, ident, sandbox, model = refinement_setup(tmp_path / "profile")
     monkeypatch.setattr(action_tools, "ActionSandbox", lambda image: sandbox)
-    monkeypatch.setattr(cli, "OpenAIModel", lambda *a, **k: model)
+    constructor = Mock(return_value=model)
+    monkeypatch.setattr(model_config, "OpenAIModel", constructor)
+    monkeypatch.delenv("CV_PLAY_API_KEY", raising=False)
+    if saved_model:
+        registry.profile.set_setting("model_config", dict(
+            endpoint="http://localhost:8080/v1", model="test", key_env="CV_PLAY_API_KEY",
+            timeout=42, deadline=90, retries=1, structured_json=True))
     scope = tmp_path / "scope.json"
     scope.write_text(json.dumps(scope_dict(CAPS)), encoding="utf-8")
     manifests = []
@@ -433,11 +441,17 @@ def test_action_refinement_cli(tmp_path, monkeypatch, capsys):
         manifest.write_text(json.dumps(entries), encoding="utf-8")
         manifests.append(str(manifest))
     args = ["--profile", str(registry.profile.root), "tool-refine", ident, "repaired", *manifests,
-            "--image", IMAGE, "--endpoint", "http://localhost:8080/v1", "--model", "test", "--goal", "goal", "--authorize"]
+            "--image", IMAGE, "--goal", "goal", "--authorize"]
+    if not saved_model:
+        args += ["--endpoint", "http://localhost:8080/v1", "--model", "test"]
     with pytest.raises(SystemExit):
         cli.main(args)
+    constructor.assert_not_called()
     cli.main(args + ["--capabilities", str(scope)])
     assert json.loads(capsys.readouterr().out)["state"] == "complete"
+    assert constructor.call_args.args[:2] == ("http://localhost:8080/v1", "test")
+    assert constructor.call_args.kwargs["max_calls"] == 18
+    assert constructor.call_args.kwargs["retries"] == (1 if saved_model else 2)
 
 
 @pytest.mark.skipif(not os.environ.get("CVPLAY_TEST_IMAGE"), reason="Docker integration requires explicit test image")
@@ -455,3 +469,68 @@ def test_real_docker_action_refinement(tmp_path):
     result = run_episode(TargetPuzzle(), registry.profile, None, "goal", max_age=120,
                          tool=ApprovedActionTool(registry, candidate, sandbox, CAPS))
     assert result.reward == 3 and result.terminal and result.model_calls == 0
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_action_refinement_audits_physical_http_attempts(tmp_path, monkeypatch, fail):
+    from io import BytesIO
+    from urllib.error import HTTPError
+    from cvplay.models import ModelRequestError
+    from cvplay.tool_workflow import WorkflowStore
+
+    registry, ident, sandbox, _ = refinement_setup(tmp_path)
+    model = OpenAIModel("http://localhost:8080/v1", "test", max_calls=3, retries=2)
+    monkeypatch.setattr("cvplay.models.time.sleep", lambda _: None)
+    response = BytesIO(json.dumps({"choices": [{"message": {
+        "content": json.dumps({"source": SOURCE})}}]}).encode())
+    responses = [HTTPError(model.url, 429, "", {}, BytesIO()),
+                 HTTPError(model.url, 401, "", {}, BytesIO()) if fail else response]
+    requests = []
+
+    def open_request(req, **kwargs):
+        requests.append(json.loads(req.data))
+        value = responses.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr(model.opener, "open", open_request)
+    dev, held = refinement_cases(1), refinement_cases(2)
+
+    def run():
+        return refine_tool(registry, sandbox, model, ident, "repaired", dev, held, "goal",
+                           capabilities=CAPS, max_repairs=1)
+
+    if fail:
+        with pytest.raises(ModelRequestError, match="HTTP 401"):
+            run()
+        store = WorkflowStore(registry)
+        report = store.get(store.list()[0]["id"])
+        assert report["state"] == "failed"
+        assert not any(e.get("stage") == "holdout_started" for e in report["events"])
+    else:
+        report = run()
+        assert report["state"] == "complete" and report["summary"]["repairs"] == 1
+    assert model.calls == 2 and model.decisions == 1
+    assert [e for e in report["events"] if e.get("stage") == "model_request"] == [
+        {"stage": "model_request", "attempt": 1, "http_requests": 2}]
+    assert len(requests) == 2 and requests[0] == requests[1]
+    import base64
+    image_url = requests[0]["messages"][1]["content"][1]["image_url"]["url"]
+    assert base64.b64decode(image_url.split(",", 1)[1]) == dev[0].frame.png
+    assert not any(f.frame.digest in json.dumps(requests) for f in held)
+    assert all(t["approved_validation"] is None for t in registry.list())
+
+
+def test_action_benchmark_uses_persistent_seed_configuration(tmp_path):
+    registry, ident, sandbox = setup(tmp_path)
+    report = registry.validate(ident, cases(), sandbox, capabilities=CAPS)
+    registry.approve(ident, report["id"])
+    seeds = (50, 51, 52)
+    registry.profile.evaluation_seeds(EVALUATION_SEEDS, seeds)
+    run = benchmark_tool(registry, sandbox, ident, "targets", TargetPuzzle, "goal",
+                         capabilities=CAPS)
+    assert run["parameters"]["seeds"] == list(seeds)
+    assert [pair["seed"] for pair in run["summary"]["pairs"]] == list(seeds)
+    assert run["summary"]["candidate"]["terminal"] == len(seeds)
+    assert all(event["http_requests"] == 0 for event in run["events"])
