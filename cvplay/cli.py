@@ -55,6 +55,8 @@ def _main(argv=None):
             external.add_argument("--episodes", type=int, default=100)
         else:
             external.add_argument("--split", choices=("development","holdout"), default="holdout")
+    external_report = sub.add_parser("external-report", help="Inspect a persisted external evaluation audit")
+    external_report.add_argument("id")
     credit_train = sub.add_parser("credit-train", help="Learn from complete native reward trajectories")
     credit_train.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
     credit_train.add_argument("--episodes", type=int, default=16)
@@ -469,6 +471,9 @@ def _main(argv=None):
         print(json.dumps(result, indent=2))
         if not result["vision_probe_passed"]:
             raise SystemExit(1)
+    elif args.command == "external-report":
+        from .external_games import external_report
+        print(json.dumps(external_report(profile,args.id),indent=2))
     elif args.command in ("external-train", "external-evaluate"):
         from .external_games import train_external, evaluate_external
         if args.command == "external-train":
