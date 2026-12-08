@@ -274,3 +274,9 @@ cv-play --profile .cv-play/moving training-show JOB_ID
 ```
 
 Jobs pin their environment, capability scope, explorer, iteration settings and benchmark seeds. Completed iterations and session references are durable. Pause/cancel requests take effect at iteration boundaries; run again to resume a paused job. Recover an abandoned claim with `training-recover JOB_ID --confirm` only after its worker has stopped. An interrupted iteration may already have committed evidence or promoted a champion; recovery reruns an iteration with fresh training seeds, not an exact mid-episode replay. Jobs are synchronous; one claimed job per profile. Do not mix other training writers with a running job.
+
+## Automated hypothesis tests
+
+`hypothesis-discover --game GAME` schedules bounded one-action experiments for recorded visual hypotheses, including unverified and contradicted proposals. `hypothesis-run --game GAME --discover --limit 6` discovers and executes pending trials; `hypothesis-list` reports pending, testing, paused, supported, contradicted, mixed or inconclusive evidence. Two positive native trials with no contradiction are required for supported status. Missing preconditions and unknown rewards remain inconclusive. Experiments do not change training evidence or champions; paused claims use the existing experiment recovery commands. No new model requests are made.
+
+Repeated discovery returns newly scheduled hypothesis IDs only, scanning the latest 100 distinct proposed skills and skipping already-known experiments. The hypothesis listing is bounded to the latest 100 records by default.

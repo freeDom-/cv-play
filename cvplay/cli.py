@@ -99,6 +99,15 @@ def _main(argv=None):
     queue.add_argument("spec", type=Path)
     propose = sub.add_parser("experiment-propose", help="Queue trials for existing native candidate skills")
     propose.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors", "moving"), required=True)
+    hypotheses = sub.add_parser("hypothesis-discover", help="Schedule tests for recorded visual hypotheses")
+    hypotheses.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors", "moving"), required=True)
+    hypotheses.add_argument("--limit", type=int, default=20)
+    hypotheses.add_argument("--trials", type=int, default=6)
+    hypothesis_run = sub.add_parser("hypothesis-run", help="Run pending controlled hypothesis trials")
+    hypothesis_run.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors", "moving"), required=True)
+    hypothesis_run.add_argument("--limit", type=int, default=1)
+    hypothesis_run.add_argument("--discover", action="store_true")
+    sub.add_parser("hypothesis-list", help="Inspect hypothesis lifecycle and evidence")
     sub.add_parser("experiments", help="List experiment status and trial results")
     run = sub.add_parser("experiment-run", help="Run or resume a resettable reference experiment")
     run.add_argument("id")
@@ -340,6 +349,19 @@ def _main(argv=None):
             store.recover(args.id)
         else:
             store.request(args.id, "pause" if args.command == "training-pause" else "cancel")
+    elif args.command.startswith("hypothesis-"):
+        from .hypotheses import HypothesisScheduler
+        scheduler = HypothesisScheduler(profile)
+        if args.command == "hypothesis-discover":
+            print(json.dumps(scheduler.discover(game, games[game][0], limit=args.limit, trials=args.trials)))
+        elif args.command == "hypothesis-run":
+            if not 1 <= args.limit <= 100:
+                parser.error("Invalid hypothesis trial limit")
+            if args.discover:
+                scheduler.discover(game, games[game][0])
+            print(json.dumps(scheduler.run(game, games[game][0], limit=args.limit), indent=2))
+        else:
+            print(json.dumps(scheduler.list(), indent=2))
     elif args.command.startswith("experiment"):
         store = ExperimentStore(profile)
         if args.command == "experiment-queue":
