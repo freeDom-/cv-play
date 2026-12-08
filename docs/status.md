@@ -240,3 +240,7 @@ Spawn bounded independent processes for deterministic native training rollouts i
 ## PR #49 — Shared batched neural inference
 
 A single frozen scoped neural checkpoint serves up to four spawned offline environment workers through bounded synchronous requests and microbatches. Parent verifies served action/frame identities and deterministic native outcomes; each episode owns its profile. Report batch sizes, queue time, inference time, throughput and exact single-vs-batch action trajectory equivalence. CPU/CUDA selection is explicit; actual GPU throughput remains unverified. No optimizer updates or live inference.
+
+## PR #50 — Bounded algorithm and hyperparameter tuning
+
+Collect one verified native training dataset using isolated workers, then fit four frozen neural candidates: native-positive supervised warm start and DQN, each at two fixed learning rates with equal optimizer-step budgets. Select only on paired development performance, requiring strict improvement over both initialized and random controls; ties use step count and fixed config order. Revalidate stored development results and dataset/checkpoint lineage before evaluating only the selected policy on public holdout. A failed gate does not promote or fall back to another holdout candidate. Search is bounded and not a universal optimizer; exact optimizer recovery and hardware-specific scaling remain open.
