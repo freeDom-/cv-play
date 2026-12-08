@@ -22,6 +22,7 @@ from .neural import ENCODER, NeuralPolicy, validate_seed, resolve_device
 from .puzzle import GatePuzzle
 from .neural_benchmark import NeuralChain
 from .actor_benchmark import ActorChallenge
+from .selfplay_game import TakeawayDuel,GAME as SELFPLAY_GAME
 from .actor_critic import ActorCriticPolicy, action_catalog
 from .actions import action_dict
 import random
@@ -61,14 +62,14 @@ class ReadOnlyNeuralProfile:
 
 
 def game_scope(profile, game):
-    if game not in GAMES:
-        raise ValueError("Neural v1 supports registered offline key-only games")
+    if game not in GAMES and game!=SELFPLAY_GAME:
+        raise ValueError("Neural policies require a registered offline environment")
     with closing(profile.connect()) as db:
         row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
     if row != (game,):
         raise ValueError("Neural policy requires a matching bound profile")
-    caps = capabilities_for(GAMES[game][0])
-    if game=="actor-challenge":
+    caps = capabilities_for(TakeawayDuel if game==SELFPLAY_GAME else GAMES[game][0])
+    if game in ("actor-challenge",SELFPLAY_GAME):
         return dict(schema_version=1,algorithm="actor-critic-v1",encoder=ENCODER,
                     environment=game,capabilities=caps.describe(),
                     catalog=[action_dict(a) for a in action_catalog(caps)]),caps
@@ -184,6 +185,8 @@ def fit_replay(profile,game,*,seed=0,epochs=30,batch=32,device="cpu"):
 
 
 def evaluate_neural(profile,game,ident,*,split="holdout",max_steps=12,device="cpu"):
+    if game==SELFPLAY_GAME:
+        raise ValueError("Use the role-balanced self-play evaluator")
     if split not in ("development","holdout") or type(max_steps) is not int or not 1<=max_steps<=64:
         raise ValueError("Invalid neural evaluation specification")
     scope,caps = game_scope(profile,game)

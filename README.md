@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. This is the initial experimental vertical slice (0.1.0), not a universal game-playing solution yet.
+Visual-first game learning and playing framework. Version 0.3.0 adds optional neural learning and frozen-generation self-play to the experimental framework; it is not a universal game-playing solution yet.
 
 ## Quick start
 
@@ -340,3 +340,7 @@ Run `cv-play --profile .cv-play/actor-challenge actor-train --episodes 512 --see
 ## Demonstration imitation learning
 
 Use a separate profile with `demonstration-record --game neural-chain --split train --seed 100 --operator-actions actions.json` (a JSON list of keys), or replace the sequence option with `--teacher-profile PATH --teacher-checkpoint ID` to record a frozen neural teacher. For actor-challenge, use structured authorized action objects from its catalog. Use reserved development seeds 100000100–100000107 for separate validation demonstrations and training seeds 100–107 for training. Each action is executed only in the offline reference fixture, and failed/negative-feedback demonstrations are rejected from the dataset. Record both splits, inspect `demonstration-list --game GAME`, then run `imitation-train --game GAME` and `imitation-evaluate ID --game GAME --split holdout`. All commands use the same explicit demonstration profile. Live human input capture and verification of a teacher's historical training data are not included.
+
+## Frozen-generation self-play
+
+Run `cv-play --profile .cv-play/selfplay selfplay-train --generations 2 --matches 256 --seed 0` on a fresh profile. Candidates learn from both roles against frozen prior promoted checkpoints. Each promotion requires positive role-balanced head-to-head score against the current champion and no aggregate regression against the same seeded random opponent on development seeds. Inspect `selfplay-list` and run `selfplay-evaluate --split holdout` using the same profile. Holdout results never promote. The reference game is a small two-player visual take-away fixture, not arbitrary commercial-game self-play; public seed sets can share visual starting states.

@@ -64,7 +64,7 @@ See the linked [status](status.md) and [external integration guide](external-gam
 | #34 | Independent benchmarks v2 | Held-out mechanics/layouts, split isolation and paired metrics |
 | #35 | Integration validation | Operator-run Windows and real endpoint checks, capture/inference/dispatch latency reports |
 
-Neural learning, arbitrary plugin loading and real desktop validation are not established by #31. Release version remains unchanged pending explicit release decision.
+Neural learning, arbitrary plugin loading and real desktop validation are not established by #31. Release 0.2.0 marks the #35 milestone.
 
 ## Advanced learning increments #36–40
 
@@ -77,3 +77,13 @@ Neural learning, arbitrary plugin loading and real desktop validation are not es
 | #40 | Self-play | Frozen opponents, role-balanced paired matches and benchmark-gated policy improvement |
 
 Keep PyTorch optional and legacy learning methods unchanged. GPU support requires operator validation; synthetic tests do not establish arbitrary-game mastery. Releases remain explicit decisions.
+
+### Advanced-learning milestone limits
+
+PRs #36–40 target bounded offline neural warm start, native replay DQN, finite parameterized actor-critic, recorded demonstration behavior cloning and frozen-generation two-player self-play. Continuous action optimization, live human recording, exact neural optimizer resume, general world models, transfer and real desktop validation remain future increments. Public reference benchmarks do not prove universal learning. The 0.3.0 release covers PRs #1–40, including the completed advanced-learning increment.
+
+## Release milestones
+
+- 0.1.0: initial framework, PRs #1–30.
+- 0.2.0: learning infrastructure, PRs #31–35.
+- 0.3.0: advanced neural learning, PRs #36–40.
