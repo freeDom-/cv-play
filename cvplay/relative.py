@@ -152,11 +152,11 @@ class RelativeSkill:
         return self.resolve(obs) is not None
 
     @classmethod
-    def from_action(cls, obs, action):
+    def from_action(cls, obs, action, *, visible=None):
         """Propose an anchor only when the executed action equals its resolution."""
         if not isinstance(action, ExtendedAction) or action.kind not in ("click", "drag"):
             return None
-        visible = regions(obs)
+        visible = regions(obs) if visible is None else visible
         def anchor(point):
             match = next((r for r in visible if r.point == point), None)
             if match is None:

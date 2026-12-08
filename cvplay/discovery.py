@@ -180,15 +180,74 @@ class AdaptiveActionModel:
 
 
 class RelativeActionModel(AdaptiveActionModel):
-    """Opt-in reference learner that proposes relative skills for region actions.
+    """Use bounded outcome memory across relocated region layouts.
 
-    Only actual native outcomes qualify the proposal through the existing
-    evidence and frozen benchmark gates.
+    The color multiset is a heuristic context, not a proof of equivalent game
+    state. Native qualification and frozen evaluation remain authoritative.
     """
+    def __init__(self):
+        super().__init__()
+        self.relative_attempts = {}
+        self._visible_digest = None
+        self._visible_regions = ()
+
+    def _visible(self, obs):
+        from .relative import regions
+        digest = obs.digest
+        if digest != self._visible_digest:
+            self._visible_regions = regions(obs)
+            self._visible_digest = digest
+        return self._visible_regions
+
+    @staticmethod
+    def _context(visible):
+        return tuple(sorted(r.color for r in visible))
+
     def decide_action(self, obs, capabilities, history, goal):
         from .relative import RelativeSkill
-        decision = super().decide_action(obs, capabilities, history, goal)
-        skill = RelativeSkill.from_action(obs, decision.action)
-        if skill is not None:
-            return Decision(decision.action, decision.hypothesis, skill)
-        return decision
+        visible = self._visible(obs)
+        context = self._context(visible)
+        if context not in self.relative_attempts:
+            if len(self.relative_attempts) >= MAX_STATES:
+                return Decision(None, "Relative context budget exhausted")
+            self.relative_attempts[context] = {}
+        relative = self.relative_attempts[context]
+        for skill, reward in relative.items():
+            if reward is not None and reward > 0:
+                action = skill.resolve(obs, visible=visible)
+                if action is not None and action_authorized(capabilities, action):
+                    return Decision(action, "Replay successful relative action", skill)
+        signature = self._signature(obs)
+        if signature not in self.attempts and len(self.attempts) >= MAX_STATES:
+            return Decision(None, "Visual state budget exhausted")
+        absolute = self.attempts.setdefault(signature, {})
+        for action, reward in absolute.items():
+            if reward is not None and reward > 0 and action_authorized(capabilities, action):
+                skill = RelativeSkill.from_action(obs, action, visible=visible)
+                if skill is None:
+                    return Decision(action, "Replay successful fixed action", self._skill(signature, action))
+        fallback = None
+        for action in proposals(obs, capabilities, regions=tuple(p for p, _ in signature[1])):
+            if action in absolute:
+                continue
+            skill = RelativeSkill.from_action(obs, action, visible=visible)
+            if skill is not None:
+                if skill not in relative and len(relative) < MAX_PROPOSALS:
+                    return Decision(action, "Test untried relative action", skill)
+            elif fallback is None:
+                fallback = action
+        if fallback is not None and len(absolute) < MAX_PROPOSALS:
+            return Decision(fallback, "Test untried fixed action")
+        return Decision(None, "No untested authorized proposal")
+
+    def observe_outcome(self, obs, action, outcome, reward_source):
+        from .relative import RelativeSkill
+        super().observe_outcome(obs, action, outcome, reward_source)
+        visible = self._visible(obs)
+        context = self._context(visible)
+        memory = self.relative_attempts.get(context)
+        skill = RelativeSkill.from_action(obs, action, visible=visible)
+        if memory is not None and skill is not None and (skill in memory or len(memory) < MAX_PROPOSALS):
+            memory[skill] = outcome.reward if reward_source == "native" else None
+
+    observe_action_outcome = observe_outcome
