@@ -114,3 +114,7 @@ Review: reuse the already-detected regions for relative signature computation, e
 Baseline PR #12 merged at `ffece10`, reviewed CI 187 regular tests and all five Docker cases passed. Add opt-in persistent adaptive/relative trial memory with exact scope isolation, strict bounded JSON reconstruction and atomic evidence+trial writes. No pickle or executable state, no automatic live use; full episode/job recovery remains next. New CI required.
 
 Review: bind a successfully restored explorer to its selected environment, reject a different profile or capability scope before observation, bound stored row sizes before decoding, and verify that a failed memory write rolls back its evidence transaction. Add three regression cases.
+
+## Durable training jobs — after PR #13
+
+Baseline PR #13 merged at `1d1ba14`, reviewed CI 194 regular tests and all five Docker cases passed. Add synchronous offline training jobs with pinned config, exclusive claims, persistent iteration checkpoints, pause/cancel and explicit recovery. Committed outcomes survive restart; an interrupted iteration retries with fresh seeds and retains prior evidence/promotion. This is iteration-level recovery, not exact mid-episode resume or parallel workers. New CI required.

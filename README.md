@@ -264,3 +264,13 @@ cv-play --profile .cv-play/anchors play-demo --game anchors --seed 48
 The `moving` fixture extends this to multiple objectives, distractors and target relocation after attempts. Use a separate profile with `train-demo --game moving --offline --episodes 8 --iterations 1`. The relative explorer shares bounded trial outcomes across layouts with the same detected color multiset; frozen promotion still uses native feedback and reserved seeds.
 
 Use `--resume-explorer` with offline adaptive or relative training to keep completed trial memory across invocations. Memory is versioned by explorer, environment and exact capability scope, bounded by the existing state/proposal limits and committed in the same SQLite transaction as evidence. Existing profiles remain valid; earlier trials before enabling this option are not backfilled. A process killed before committing an action result may retry that uncommitted action; this is not yet a full resumable training job.
+
+## Durable offline training jobs
+
+```bash
+cv-play --profile .cv-play/moving training-create --game moving --iterations 10 --episodes 8
+cv-play --profile .cv-play/moving training-run JOB_ID --game moving --limit 2
+cv-play --profile .cv-play/moving training-show JOB_ID
+```
+
+Jobs pin their environment, capability scope, explorer, iteration settings and benchmark seeds. Completed iterations and session references are durable. Pause/cancel requests take effect at iteration boundaries; run again to resume a paused job. Recover an abandoned claim with `training-recover JOB_ID --confirm` only after its worker has stopped. An interrupted iteration may already have committed evidence or promoted a champion; recovery reruns an iteration with fresh training seeds, not an exact mid-episode replay. Jobs are synchronous; one claimed job per profile. Do not mix other training writers with a running job.
