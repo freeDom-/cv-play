@@ -49,6 +49,9 @@ def test_select_approved_tool_and_pin_approval(tmp_path):
     registry.revoke(ident)
     with pytest.raises(ValueError, match="approved"):
         restarted.play("stages", DemoGame, "goal", runtime=sandbox)
+    registry.approve(ident, registry.reports(ident)[0]["id"])
+    with pytest.raises(ValueError, match="approval or runtime changed"):
+        restarted.play("stages", DemoGame, "goal", runtime=sandbox)
     assert restarted.reset("stages", DemoGame)["reason"] == "manual_reset"
 
 
@@ -78,3 +81,26 @@ def test_unapproved_explicit_tool_is_not_executed(tmp_path):
     with pytest.raises(ValueError, match="approved"):
         PolicyStore(profile).select("stages", DemoGame, "goal", runtime=sandbox, tool_ids=(ident,))
     sandbox.propose.assert_not_called()
+
+
+def test_concurrent_champion_change_aborts_selection(tmp_path, monkeypatch):
+    from cvplay import policies
+    profile = Profile(tmp_path)
+    _, _, sandbox = approved_demo_tool(profile)
+    store = PolicyStore(profile)
+    original = policies.run_episode
+    changed = False
+
+    def concurrent(*args, **kwargs):
+        nonlocal changed
+        result = original(*args, **kwargs)
+        if not changed:
+            changed = True
+            profile.promote([Skill(.5, .5, DemoGame.colors[0], 0, Action("s"))], 1, 0)
+        return result
+
+    monkeypatch.setattr(policies, "run_episode", concurrent)
+    with pytest.raises(RuntimeError, match="Champion changed"):
+        store.select("stages", DemoGame, "goal", runtime=sandbox)
+    assert store.current() is None
+    assert store.list()["runs"] == []

@@ -370,6 +370,9 @@ def _main(argv=None):
             runtime = ((ActionSandbox(args.image) if caps.extended else DockerSandbox(args.image))
                        if args.image else None)
             if args.command == "policy-select":
+                from .policies import MAX_CANDIDATES
+                if len(args.tool) + len(args.plan) >= MAX_CANDIDATES:
+                    raise ValueError("Too many policy candidates")
                 print(json.dumps(store.select(game, games[game][0], games[game][1], runtime=runtime,
                                               tool_ids=args.tool, plans=[Plan.load(p) for p in args.plan],
                                               max_steps=args.steps), indent=2))

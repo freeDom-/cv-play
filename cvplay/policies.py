@@ -130,8 +130,10 @@ class PolicyStore:
             contract = ACTION_CONTRACT if caps.extended else KEY_CONTRACT
             with closing(registry.connect()) as db:
                 tool_ids = tuple(row[0] for row in db.execute("""SELECT t.id FROM tools t JOIN approvals a
-                    ON a.tool=t.id WHERE t.contract=? ORDER BY t.created,t.id LIMIT ?""",
-                    (contract, MAX_CANDIDATES-len(candidates))))
+                    ON a.tool=t.id JOIN validations v ON v.id=a.validation AND v.tool=t.id
+                    WHERE t.contract=? AND v.image=? AND v.passed=1
+                    ORDER BY t.created,t.id LIMIT ?""",
+                    (contract, runtime.image, MAX_CANDIDATES-len(candidates))))
             explicit = False
         else:
             explicit = True
@@ -155,9 +157,13 @@ class PolicyStore:
         materialized = [materialize(raw, registry, runtime, caps) for raw in [baseline]+candidates]
         self.profile.bind_environment(environment)
 
-        def evaluate(arguments):
-            results = []
-            for seed in seeds:
+        # Pair every candidate with the same baseline on each seed. Rotate
+        # execution order to reduce systematic first/last-arm advantages.
+        arms = [[] for _ in materialized]
+        for offset, seed in enumerate(seeds):
+            order = list(range(len(materialized)))
+            shift = offset % len(order)
+            for index in order[shift:] + order[:shift]:
                 env = factory()
                 try:
                     env.reset(seed)
@@ -165,19 +171,17 @@ class PolicyStore:
                     env.close()
                     raise
                 result = run_episode(env, self.profile, None, goal, max_steps=max_steps, max_age=120,
-                                     mode="policy-evaluate", expected_capabilities=caps, **arguments)
+                                     mode="policy-evaluate", expected_capabilities=caps, **materialized[index])
                 if result.unknown_rewards:
                     raise ValueError("Policy evaluation requires known native rewards")
-                results.append(result)
-            return results
+                arms[index].append(result)
 
-        base = evaluate(materialized[0])
+        base = arms[0]
         base_score = sum(r.reward or 0 for r in base)/len(base)
         reports = []
         winning = None
         best_rank = None
-        for candidate, arguments in zip(candidates, materialized[1:]):
-            results = evaluate(arguments)
+        for candidate, results in zip(candidates, arms[1:]):
             if any(old.initial_frame != new.initial_frame for old, new in zip(base, results)):
                 raise ValueError("Policy evaluation initial frames differ")
             score = sum(r.reward or 0 for r in results)/len(results)
@@ -195,6 +199,7 @@ class PolicyStore:
             if "tool" in arguments:
                 arguments["tool"].check_approval()
         report = dict(reason="benchmark", environment=environment, seeds=list(seeds), max_steps=max_steps,
+                      scope=caps.describe(), baseline_version=current["id"] if current else None,
                       baseline=baseline, baseline_score=base_score, baseline_sessions=[r.session for r in base],
                       baseline_per_seed=[r.reward or 0 for r in base], candidates=reports, skipped=skipped,
                       selected=winning if winning is not None else baseline)
