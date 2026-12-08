@@ -287,12 +287,22 @@ def train_credit(profile, game, *, episodes=16, max_steps=40, external=False, au
                 accepted=sum(row["accepted"] for row in rows),promotion=False)
 
 
-def evaluate_credit(profile, game, *, split="holdout", max_steps=40, external=False, authorize_external=False):
+def evaluate_credit(profile, game, *, split="holdout", max_steps=40, external=False, authorize_external=False, checkpoint=None):
     from .benchmark_games import SPLIT_SEEDS
     if split not in ("development","holdout"):
         raise ValueError("Invalid credit evaluation split")
     factory,goal,caps,provider = _settings(game,max_steps,external,authorize_external)
-    revision,values = CreditStore(profile,game,caps,create=False,provider=provider).snapshot()
+    if checkpoint is None:
+        revision,values = CreditStore(profile,game,caps,create=False,provider=provider).snapshot()
+    else:
+        if external:
+            raise ValueError("Checkpoints v1 support built-in credit environments only")
+        from .checkpoints import CheckpointStore
+        store = CheckpointStore(profile,game)
+        if checkpoint == "selected":
+            checkpoint,revision,values = store.load_selected()
+        else:
+            revision,values = store.load(checkpoint)
     arms = {"baseline":{}, "candidate":values}
     rows = {name:[] for name in arms}
     with TemporaryDirectory(prefix="cv-play-credit-") as root:
@@ -318,4 +328,5 @@ def evaluate_credit(profile, game, *, split="holdout", max_steps=40, external=Fa
     improved = (baseline["mean_reward"] is not None and candidate["mean_reward"] is not None and
                 candidate["mean_reward"] > baseline["mean_reward"])
     return dict(game=game,revision=revision,split=split,results=rows,baseline=baseline,
-                candidate=candidate,improved=improved,promotion=False)
+                candidate=candidate,improved=improved,promotion=False,
+                **({"checkpoint":checkpoint} if checkpoint is not None else {}))
