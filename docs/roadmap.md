@@ -87,6 +87,7 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 - 0.1.0: initial framework, PRs #1–30.
 - 0.2.0: learning infrastructure, PRs #31–35.
 - 0.3.0: advanced neural learning, PRs #36–40.
+- 0.4.0: autonomous reasoning, PRs #41–45.
 
 ## Autonomous reasoning increments #41–45
 
@@ -98,4 +99,4 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 | #44 | Simulator generation | Generate bounded declarative simulators from learned transitions; validate against reserved observed trajectories, no executable imports |
 | #45 | Dynamic planning/curriculum | Bounded planning with learned models, real feedback, recovery and adaptive task selection; independent native evaluation |
 
-Retain the action broker and native reward authority. Predictions and simulations are not native game evidence. Proposed next release: 0.4.0 after #45, subject to explicit release decision.
+Retain the action broker and native reward authority. Predictions and simulations are not native game evidence. Release 0.4.0 covers the autonomous reasoning increment. Next priorities: cross-game transfer and isolated parallel learning.

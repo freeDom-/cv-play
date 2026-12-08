@@ -220,3 +220,7 @@ Learn action-conditioned categorical transition, reward and terminal distributio
 ## PR #44 — Generated declarative simulator
 
 Compile a frozen learned world model into a reachable, bounded finite transition graph with explicit support/confidence, simulated reward provenance and abstention on unknown edges. Validate individual predictions and multi-step simulated trajectories against actual reserved native observations. A separate public holdout run measures independent layout transfer; development is reused for world and simulator gates. No executable imports, live game inputs, native Outcome objects or automatic policy promotion.
+
+## PR #45 — Receding-horizon planning and curriculum
+
+Bounded positive-terminal search over validated simulator edges; recompute plans on actual visual state, compare native action feedback with predicted consequences, block failed edges and recover only within a fixed budget. A two-level curriculum schedules an observed intermediate subgoal then a complete task, advancing or regressing from actual native returns and observed outcomes. Development and holdout compare real native performance with paired random controls. The finite reference fixture does not establish general strategic planning; curriculum scheduling does not update neural weights and no simulated reward enters native training or champion promotion.

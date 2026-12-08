@@ -263,6 +263,9 @@ def _main(argv=None):
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
+    for command in ("planning-train","planning-evaluate"):
+        planning = sub.add_parser(command,help="Train a native-feedback curriculum or evaluate a frozen simulator planner")
+        planning.add_argument("id")
     for command in ("simulator-generate","simulator-evaluate"):
         sim = sub.add_parser(command,help="Generate or validate a bounded learned transition simulator")
         sim.add_argument("id")
@@ -504,6 +507,17 @@ def _main(argv=None):
             result.update(comparison=scenes[1].describe(),
                           similarity=similarity(*scenes, ignore_color=args.ignore_color))
         print(json.dumps(result, indent=2))
+        return
+    if args.command in ("planning-train","planning-evaluate"):
+        from .dynamic_planning import train_planner,evaluate_planner
+        if default_profile:
+            parser.error("Specify the existing world --profile")
+        try:
+            result = (train_planner(args.profile,args.id) if args.command=="planning-train"
+                      else evaluate_planner(args.profile,args.id))
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result,indent=2))
         return
     if args.command in ("simulator-generate","simulator-evaluate"):
         from .generated_simulator import generate_simulator,evaluate_simulator
