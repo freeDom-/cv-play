@@ -156,3 +156,11 @@ Review: enforce cumulative frame-read limits, leave terminal status unknown, and
 Baseline PR #19 merged at `325ab16`, reviewed CI 229 regular tests and all five Docker cases passed. Add bounded hierarchical subgoals with mutually exclusive observation-selected alternatives, catalog-only model plan proposals, immutable snapshots, guarded replay, benchmark and policy selection. No arbitrary model-defined actions, live activation, recursive planning or automatic recovery after a failed action. New CI required.
 
 Review: enforce roundtrippable expanded JSON size and pinned capabilities; align selected-policy evaluation/playback with 32-step hierarchy budget. Add regressions for missing branches, partial failure, full-length benchmark, and explicit generation authorization without action execution.
+
+## Roadmap increments #21–29
+
+Reviewed and merged baselines: #21 `be3449d` integration diagnostics; #22 `d049818` independent benchmarks; #23 `9196b2e` visual perception; #24 `9e3935f` temporal analysis; #25 `18e293b` trajectory learning; #26 `2452a67` multi-action experiments; #27 `881a561` recovery; #28 `fd63c77` autonomous training; #29 `8f1fdf1` reactive scheduling. Each passed its five-job reviewed CI matrix. See [roadmap](roadmap.md) for individual acceptance gaps.
+
+## External environment integration — PR #30
+
+Optional pinned Gymnasium library with three whitelisted offline tasks, pixel-only adapter, scoped credit policy persistence and paired independent seed evaluation. Dedicated actual-dependency CI must pass before merge, including improvement on deterministic FrozenLake. Taxi and MountainCar are smoke-tested only. No desktop automation result, generalization to unseen maps, or automatic champion promotion is claimed. Native interactive desktop and actual model quality require operator validation. See [external games](external-games.md).
