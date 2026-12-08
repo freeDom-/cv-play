@@ -164,3 +164,7 @@ Reviewed and merged baselines: #21 `be3449d` integration diagnostics; #22 `d0498
 ## External environment integration — PR #30
 
 Optional pinned Gymnasium library with three whitelisted offline tasks, pixel-only adapter, scoped credit policy persistence and paired independent seed evaluation. Dedicated actual-dependency CI must pass before merge, including improvement on deterministic FrozenLake. Taxi and MountainCar are smoke-tested only. No desktop automation result, generalization to unseen maps, or automatic champion promotion is claimed. Native interactive desktop and actual model quality require operator validation. See [external games](external-games.md).
+
+## PR #31 — Versioned learning algorithm registry
+
+Introduce trusted built-in versioned algorithm descriptors and typed decision/feedback protocols. Route CLI exploration, persistent exploration construction and trajectory-credit construction through the registry without changing existing storage IDs, CLI selection, broker, promotion or native reward semantics. Registry entries are not executable plugins; no user-controlled imports. Add factory and compatibility regression tests. Final reviewed CI is required; external vision and interactive Windows validation remain open.

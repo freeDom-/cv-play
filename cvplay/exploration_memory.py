@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 import math
 
+from .algorithms import create_algorithm
 from .actions import ActionCapabilities, ExtendedAction, action_dict
 from .core import Action
 from .demo import PROBES
@@ -98,7 +99,7 @@ class PersistentExplorer:
         self.policy = policy + "-v1"
         self.capabilities = capabilities
         self.scope = canonical(dict(environment=environment, capabilities=capabilities.describe()))
-        self.model = RelativeActionModel() if policy == "relative" else AdaptiveActionModel()
+        self.model = create_algorithm(self.policy)
         with closing(profile.connect()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS explorer_trials (
                        id INTEGER PRIMARY KEY, policy TEXT NOT NULL, scope TEXT NOT NULL,
