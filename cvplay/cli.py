@@ -45,6 +45,14 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    credit_train = sub.add_parser("credit-train", help="Learn from complete native reward trajectories")
+    credit_train.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
+    credit_train.add_argument("--episodes", type=int, default=16)
+    credit_train.add_argument("--steps", type=int, default=40)
+    credit_eval = sub.add_parser("credit-evaluate", help="Evaluate a frozen credit policy")
+    credit_eval.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
+    credit_eval.add_argument("--split", choices=("development", "holdout"), default="holdout")
+    credit_eval.add_argument("--steps", type=int, default=40)
     reserved = sub.add_parser("benchmark-train", help="Train on reserved seeds in a new profile")
     reserved.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
     reserved.add_argument("--steps", type=int, default=40)
@@ -363,6 +371,13 @@ def _main(argv=None):
         print(json.dumps(result, indent=2))
         if not result["vision_probe_passed"]:
             raise SystemExit(1)
+    elif args.command in ("credit-train", "credit-evaluate"):
+        from .credit import train_credit, evaluate_credit
+        if args.command == "credit-train":
+            report = train_credit(profile, game, episodes=args.episodes, max_steps=args.steps)
+        else:
+            report = evaluate_credit(profile, game, split=args.split, max_steps=args.steps)
+        print(json.dumps(report, indent=2))
     elif args.command == "benchmark-suite":
         from .benchmarks import evaluate_frozen
         version, skills = profile.champion()
