@@ -2,15 +2,14 @@ import json
 import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from contextlib import closing
 
 from cvplay.integration import profile_health, stop_requested
 from cvplay.models import OpenAIModel
 
 
 def test_profile_health_read_only(tmp_path):
-    with closing(sqlite3.connect(tmp_path / "knowledge.sqlite3")) as db, db:
-        db.execute("CREATE TABLE sample (n INTEGER)")
+    from cvplay.storage import Profile
+    Profile(tmp_path)
     (tmp_path / "sessions").mkdir()
     (tmp_path / "sessions" / "sample").write_bytes(b"abc")
     result = profile_health(tmp_path, 10**6)
@@ -78,3 +77,36 @@ def test_health_cli_does_not_create_profile(tmp_path, capsys):
     assert exc.value.code == 1
     assert not list(tmp_path.iterdir())
     assert json.loads(capsys.readouterr().out)["passed"] is False
+
+
+def test_wrong_schema_fails(tmp_path):
+    with sqlite3.connect(tmp_path / "knowledge.sqlite3") as db:
+        db.execute("CREATE TABLE sample (n INTEGER)")
+    db.close()
+    assert not profile_health(tmp_path, 10**6)["passed"]
+
+
+def test_external_stop_latches(tmp_path):
+    import pytest
+    from cvplay.windows import WindowsGame
+    game = WindowsGame.__new__(WindowsGame)
+    game._closed = threading.Event()
+    game._stopped = threading.Event()
+    game._owner_thread = threading.get_ident()
+    game._stop_file = tmp_path / "stop"
+    game._stop_file.touch()
+    with pytest.raises(InterruptedError, match="External stop"):
+        game._check()
+    game._stop_file.unlink()
+    with pytest.raises(InterruptedError, match="stopped"):
+        game._check()
+
+
+def test_missing_profile_cli(tmp_path):
+    import pytest
+    from cvplay.cli import main
+    path = tmp_path / "missing"
+    with pytest.raises(SystemExit) as exc:
+        main(["--profile", str(path), "profile-health"])
+    assert exc.value.code == 2
+    assert not path.exists()
