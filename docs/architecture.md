@@ -19,6 +19,7 @@ A game-independent framework for learning rules, controls and strategies from ob
 | `experiments` | Declarative trials, atomic claims, checkpoints and recorded verdicts |
 | `sandbox` | Experimental local Linux Docker screenshot-to-key execution and bounded IPC |
 | `tools` | Immutable source versions, independent validation reports, explicit approval and revocation |
+| `tool_workflow` | Bounded development-only repair, final holdout validation and pinned reference benchmarks |
 | `windows` | Experimental foreground window capture and keyboard adapter |
 | `cli` | User-facing local commands |
 
@@ -43,6 +44,12 @@ An experiment binds an environment identifier, hypothesis, visual precondition/a
 ## Python tool contract (v1)
 
 Model generation returns source only. The registry content-addresses `(name, source, contract)`, records pending or completed independent fixture validations, and requires explicit approval of the latest passing report for a specific immutable image and current runtime policy. Validation compares decoded frame identity and rejects duplicate or contradictory inputs; the original observation hashes remain in the report. Each run receives bounded raw RGB and a key allowlist via JSON stdin. The trusted broker validates the JSON result; generated code has no access to the environment object. Approved tools can be selected explicitly for a reference episode; normal freshness checks and action authorization still apply. Each session pins the approval generation and validation ID, rejects changes to that approval before and after a proposal and checks again before dispatch. The session records the tool ID, image, runtime policy, validation, approval generation and distinct tool-call count. No automatic champion promotion or live-tool activation exists. Runtime isolation requires a trusted local Linux Docker daemon; see security limitations.
+
+## Tool refinement and benchmarking
+
+`refine_tool` validates both fixture sets before any execution, separates their decoded pixels, and records each development attempt and replacement in a durable workflow audit. It sends a failing development image and structured development outcomes to the repair model, never holdout data. A classified candidate syntax error, ordinary Python exception or invalid proposal is repairable only after successful container exit and confirmed cleanup; only a fixed error code reaches the model. Unclassified execution and infrastructure errors abort rather than risking further launches after a sandbox failure. The runtime contract is pinned to v3; older approvals are invalidated. A passing development candidate gets exactly one independent holdout validation eligible for explicit approval; no development result is an approval record. The final validation transaction refuses to invalidate an existing approval. Source IDs remain immutable, and lineage is recorded in repair events.
+
+`benchmark_tool` freezes the existing declarative champion and the selected tool's approval, executes paired episodes on the reserved seeds with alternating arm order, records session identifiers and per-seed score deltas, and rejects unknown native rewards. A separate reference gate requires higher average score, terminal completion in every candidate episode and no per-seed score regression. It is not a promotion authorization. No model or training writes are used, and no champion is promoted. The workflow audit is persisted in the tool registry database; completed records reject further events and terminal-state changes. Goals are stored locally for reproducibility. An interrupted run is inspectable but not automatically resumed. Synthetic fixture variants and fixed seeds do not establish unseen-game generalization.
 
 ## ADRs
 

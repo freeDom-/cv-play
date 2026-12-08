@@ -90,6 +90,25 @@ def main(argv=None):
     toolplay.add_argument("--seed", type=int, default=0)
     toolplay.add_argument("--steps", type=int, default=10)
     toolplay.add_argument("--image", required=True)
+    refine = sub.add_parser("tool-refine", help="Repair a candidate on development fixtures, then validate on a separate holdout")
+    refine.add_argument("id")
+    refine.add_argument("name")
+    refine.add_argument("development", type=Path)
+    refine.add_argument("holdout", type=Path)
+    refine.add_argument("--image", required=True)
+    refine.add_argument("--goal", required=True)
+    refine.add_argument("--endpoint", required=True)
+    refine.add_argument("--model", required=True)
+    refine.add_argument("--max-repairs", type=int, default=3)
+    refine.add_argument("--authorize", action="store_true", required=True)
+    benchmark = sub.add_parser("tool-benchmark", help="Benchmark an approved tool against the frozen declarative champion")
+    benchmark.add_argument("id")
+    benchmark.add_argument("--game", choices=("stages", "gates"), required=True)
+    benchmark.add_argument("--image", required=True)
+    benchmark.add_argument("--steps", type=int, default=10)
+    sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
+    workflow = sub.add_parser("tool-workflow", help="Inspect a tool workflow audit record")
+    workflow.add_argument("id")
     args = parser.parse_args(argv)
     games = {"stages": (DemoGame, "Complete three stages"), "gates": (GatePuzzle, "Open four gates")}
     game = getattr(args, "game", None)
@@ -113,7 +132,29 @@ def main(argv=None):
         from .sandbox import DockerSandbox, MAX_SOURCE, checked_keys, load_frame
         from .tools import ApprovedTool, ToolRegistry, load_fixtures
         registry = ToolRegistry(profile)
-        if args.command == "tool-stage":
+        if args.command in ("tool-refine", "tool-benchmark", "tool-workflows", "tool-workflow"):
+            from .tool_workflow import WorkflowStore, benchmark_tool, refine_tool
+            if args.command == "tool-refine":
+                if not 1 <= args.max_repairs <= 5:
+                    parser.error("Expected 1–5 repair requests")
+                development, holdout = load_fixtures(args.development), load_fixtures(args.holdout)
+                model = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=args.max_repairs)
+                result = refine_tool(registry, DockerSandbox(args.image), model, args.id, args.name,
+                                     development, holdout, args.goal, max_repairs=args.max_repairs)
+            elif args.command == "tool-benchmark":
+                if not 1 <= args.steps <= 30:
+                    parser.error("Invalid benchmark step limit")
+                registry.approved_source(args.id, args.image)
+                result = benchmark_tool(registry, DockerSandbox(args.image), args.id, game, games[game][0],
+                                        games[game][1], max_steps=args.steps)
+            elif args.command == "tool-workflow":
+                result = WorkflowStore(registry).get(args.id)
+            else:
+                result = WorkflowStore(registry).list()
+            print(json.dumps(result, indent=2))
+            if args.command == "tool-refine" and result["state"] != "complete":
+                raise SystemExit(1)
+        elif args.command == "tool-stage":
             with args.source.open("rb") as fp:
                 data = fp.read(MAX_SOURCE + 1)
             if len(data) > MAX_SOURCE:

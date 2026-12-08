@@ -399,3 +399,48 @@ def test_uncertain_create_and_cleanup_fail_closed(monkeypatch):
         sandbox.propose(SOURCE, frame, ("s",))
     assert control.call_count == count
     attach.assert_not_called()
+
+
+def test_candidate_error_requires_successful_exit_and_cleanup(monkeypatch):
+    from cvplay.sandbox import CandidateError
+    import cvplay.sandbox as runtime
+
+    sandbox = DockerSandbox.__new__(DockerSandbox)
+    sandbox.image = IMAGE
+    sandbox._poisoned = False
+    sandbox.command = ["docker"]
+    sandbox.env = {}
+    sandbox.timeout = 1
+    frame = fixtures()[0].frame
+    monkeypatch.setattr(runtime, "bounded_process", Mock(return_value=b'{"candidate_error":"syntax"}'))
+    sandbox._control = Mock(side_effect=[b"", b"0", b""])
+    with pytest.raises(CandidateError, match="syntax"):
+        sandbox.propose(SOURCE, frame, ("s",))
+    assert sandbox._control.call_args.args[:2] == ("rm", "-f")
+    sandbox._control = Mock(side_effect=[b"", b"1", b""])
+    with pytest.raises(RuntimeError, match="container failed") as exc:
+        sandbox.propose(SOURCE, frame, ("s",))
+    assert not isinstance(exc.value, CandidateError)
+    sandbox._control = Mock(side_effect=[b"", b"0", RuntimeError("daemon down")])
+    with pytest.raises(RuntimeError, match="cleanup uncertain") as exc:
+        sandbox.propose(SOURCE, frame, ("s",))
+    assert not isinstance(exc.value, CandidateError) and sandbox._poisoned
+
+
+def test_v2_approval_is_invalidated_but_history_preserved(tmp_path):
+    registry = ToolRegistry(Profile(tmp_path))
+    ident = registry.stage("sample", SOURCE)
+    cases = fixtures()
+    sandbox = fake_sandbox({f.frame.digest: f.expected for f in cases})
+    report = registry.validate(ident, cases, sandbox)
+    registry.approve(ident, report["id"])
+    with closing(registry.connect()) as db, db:
+        row = json.loads(db.execute("SELECT report FROM validations WHERE id=?", (report["id"],)).fetchone()[0])
+        row["runtime_policy"] = "docker-screenshot-key-v2"
+        db.execute("UPDATE validations SET report=? WHERE id=?", (json.dumps(row), report["id"]))
+    registry = ToolRegistry(Profile(tmp_path))
+    assert registry.list()[0]["approved_validation"] is None
+    assert registry.get(ident) == SOURCE
+    assert registry.reports(ident)[0]["runtime_policy"] == "docker-screenshot-key-v2"
+    with pytest.raises(ValueError, match="current runtime policy"):
+        registry.approve(ident, report["id"])

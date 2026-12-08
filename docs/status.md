@@ -1,26 +1,30 @@
-# Development status — after PR #2
+# Development status — after PR #3
 
-Baseline: PR #2 merged into `main` at `ea807c000af38041b47175d6a8a21d5a63946a58`; push CI succeeded. All 35 baseline tests passed locally. The two synthetic environments support persistent discovery, declarative skills, champion evaluation, controlled trial recovery, and direct native action-outcome feedback. The project is still an experimental CLI, not a universal gaming agent.
+Baseline: PR #3 merged into `main` at `4d929d8eeaea2d4d05040e4ad6d9d10b39b0afae`. The original PR #3 CI passed all five jobs including Docker isolation. The merged push CI was in progress at the initial check. Baseline local suite: 53 passed, two Docker tests skipped (no local daemon).
 
-## M3 — executable intelligence (first increment)
+## Milestones
 
-- Stage Python source manually or through a configured multimodal model; immutable content-addressed tool versions are inspectable.
-- Independently authored screenshot fixtures, persisted validation reports, explicit approval of the latest successful validation for an exact local image, revocation, and integrity checks.
-- Experimental Linux/WSL Docker isolation with no native fallback, restricted container resources and capabilities, bounded screenshot input/output, explicit cleanup and verified action proposals. The trusted host daemon and image remain part of the trust boundary.
-- Approved screenshot-to-key tools can be invoked offline or selected in a reference-game episode through the existing action broker; tool calls are recorded separately from LLM calls. No live Windows execution or automatic tool promotion.
-- Initial PR #3 CI passed all five jobs, including the dedicated Linux Docker integration job. After review: 53 local tests passed, 2 real Docker tests skipped because Docker is unavailable locally; the updated CI must be checked separately. This is not a completed security audit or commercial-game validation.
+- M1 and M2 merged: persistent visual learning, controlled experiments, two synthetic reference environments, declarative champion evaluation, recording and recovery of experiment trials.
+- M3 in progress: staged generated Python, immutable tool registry, explicit fixture approval, local Docker isolation, approval generations and policy pinning. This increment adds bounded development-only repair, nonoverlapping holdout validation, persistent workflow audit and paired reference benchmarks against a frozen declarative champion. Neither the repair workflow nor benchmarks approve or promote a tool.
+- M4–M6 planned: automated learning management, practical gameplay/UI and advanced learning.
 
-## PR #3 review fixes
+## This increment
 
-- Isolate Docker CLI configuration and HOME as well as environment variables; never inherit client-configured proxies. Attempt removal even after an uncertain create, and disable the runtime instance if cleanup fails.
-- Pin runtime policy, validation ID and approval generation; prevent revoke/reapprove from silently reviving a pinned session. Recheck standalone proposals and gameplay before dispatch. Old approvals require revalidation; source and historical reports remain intact.
-- Reject duplicate or contradictory decoded-frame/key-list fixtures, including differently encoded PNGs, and validate programmatic fixture expectations.
-- Add seven regression tests for these cases, including profile migration, late revocation and cleanup failure. Native Windows integration, stronger isolation and process-external cleanup remain outstanding.
+- The model sees only development feedback, source and one failing development screenshot at a time; the final holdout is used once per workflow. Development outcomes cannot authorize execution. Repeated source, budget exhaustion and unclassified execution errors stop refinement; classified candidate errors are repairable after clean container exit and cleanup.
+- Reference benchmarks require pinned approvals and complete native action rewards, with four paired seed runs, score, terminal counts and session references. No learning writes, model requests or promotion.
+- Original PR #4 CI passed all five jobs, including the three real Docker integration tests. After review: 67 local tests passed, three real Docker tests skipped without a daemon. The revised Docker integration test starts from an actual syntax error and uses a deterministic mocked repair endpoint; updated CI remains to be verified. No paid API is required.
+
+## PR #4 review fixes
+
+- Classify repairable candidate errors only after successful container exit and confirmed cleanup. Pin v3 runtime policy, invalidate older approvals, preserve history, and test fail-closed cleanup.
+- Alternate benchmark arm order; report per-seed deltas and a conservative reference gate separately from the existing score-only improvement metric. No automatic promotion.
+- Reject audit events and state changes after workflow completion; persist the goal for reproducibility. Five additional local regression tests cover these changes.
 
 ## Remaining priorities
 
-1. Finish M3: verify updated Docker CI, stronger isolation and process-external cleanup, extend keyboard/mouse actions, independent native Windows validation.
-2. P3/P4: model-driven experiment scheduling, automated tool repair, composable skills, visual reward discovery, curricula, and safe live experiments.
-3. P6: full training-job checkpoints, profile rollback, stronger held-out benchmarks and global artifact quotas.
-4. P2/P5/P11: endpoint capability negotiation, hierarchical gameplay, local web UI and monitoring.
-5. P7–P10: simulation, learning algorithms, real-time execution, transfer learning and isolated workers.
+1. M3: richer versioned keyboard/mouse actions, interactive Windows validation, stronger isolation and external cleanup. Richer diagnostics, composable tools and automated promotion remain open. No live generated Python tools.
+2. M4: model-driven experiments, automatic reward discovery and validation, curricula, durable resumable training jobs, rollback and global artifact quotas.
+3. M5: endpoint capability negotiation, UI, hierarchical planning and independent real-game benchmarks.
+4. M6: validated simulation, RL, imitation/self-play, transfer learning, reactive inference and isolated workers.
+
+Both fixtures are small and deterministic. Different image hashes or seeds do not demonstrate statistically independent game behavior. The application remains an experimental CLI, not a universal game-playing system.

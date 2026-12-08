@@ -79,7 +79,24 @@ Review staged source and prepare independently authored fixtures (2–16 PNGs wi
 ]
 ```
 
-Approval is tied to the latest successful validation, exact image ID, current sandbox policy and a unique approval generation. Revalidation or revocation invalidates the pinned approval of an active session; approve again after inspecting the report, and start a new session. Tools validated before the sandbox policy update require revalidation and explicit approval; source versions and historical reports are preserved. Source and reports are stored in `tools.sqlite3`. The registry only validates screenshot-to-key behavior on supplied fixtures, not arbitrary future states. `tool-run` proposes a key without sending input; `tool-play-demo` executes through the existing guarded loop in synthetic reference environments only, records tool calls separately, and does not promote a champion. Use a separate profile per game. See [security](docs/security.md) for limitations before executing untrusted code.
+Approval is tied to the latest successful validation, exact image ID, current sandbox policy and a unique approval generation. Revalidation or revocation invalidates the pinned approval of an active session; approve again after inspecting the report, and start a new session. Tools validated under an older sandbox policy (including v2) require revalidation and explicit approval under v3; source versions and historical reports are preserved. Restart old application processes before using the updated runtime. Source and reports are stored in `tools.sqlite3`. The registry only validates screenshot-to-key behavior on supplied fixtures, not arbitrary future states. `tool-run` proposes a key without sending input; `tool-play-demo` executes through the existing guarded loop in synthetic reference environments only, records tool calls separately, and does not promote a champion. Use a separate profile per game. See [security](docs/security.md) for limitations before executing untrusted code.
+
+### Automated candidate refinement and gameplay benchmarking
+
+Prepare two independently authored manifests using the fixture schema above: `development.json` and `holdout.json`. Their decoded image contents must not overlap. Supply only authorized game screenshots; the repair endpoint receives the source, development labels, observed mismatches and one failing development screenshot per request. Holdout screenshots and labels never enter the repair request.
+
+```sh
+cv-play --profile .cv-play/tools-demo tool-refine TOOL_ID my-policy development.json holdout.json --image "$IMAGE" --goal 'Choose the next move' --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL --max-repairs 3 --authorize
+cv-play --profile .cv-play/tools-demo tool-workflows
+cv-play --profile .cv-play/tools-demo tool-workflow WORKFLOW_ID
+# Only after inspecting a successful holdout report:
+cv-play --profile .cv-play/tools-demo tool-approve CANDIDATE_ID VALIDATION_ID --confirm
+cv-play --profile .cv-play/tools-demo tool-benchmark CANDIDATE_ID --game stages --image "$IMAGE"
+```
+
+Refinement validates behavior on development examples, asks the model for a new immutable version on mismatches or classified candidate errors, and stops on repeated source, exhausted request budget (1–5 requests), unclassified execution errors or a single final holdout failure. A syntax error, ordinary Python exception or invalid proposal may be repaired only after successful container exit and confirmed cleanup. The model receives a fixed error category, not raw diagnostic output. Timeouts, resource failures, unexpected diagnostic output and uncertain cleanup still abort. Development results cannot authorize execution. The final holdout validation is eligible for explicit approval; refinement refuses to invalidate any existing approval. Do not reuse a failed holdout as an independent test; replace it if its results inform future changes. Different pixels do not guarantee statistically independent cases.
+
+The benchmark runs the pinned approved tool alone and the frozen declarative champion (or empty baseline) on the same four reserved reference seeds, with no model requests or learning writes. It alternates arm order by seed and reports scores, terminal counts, steps, tool calls, session IDs and paired per-seed deltas. It requires known native rewards for all executed actions. Zero-action nonterminal episodes score zero; `improves_baseline` remains a score-only metric. `meets_reference_gate` additionally requires terminal completion on all candidate episodes and no per-seed score regression. This is a conservative reference-game gate, not a promotion authorization. It never changes the champion or approves a tool. Workflow events are persisted in `tools.sqlite3` and remain inspectable after interruption; automatic workflow resume is not implemented.
 
 ## Experimental Windows gameplay
 
@@ -117,4 +134,4 @@ Use the same `--profile` as the original session. Logs may contain sensitive scr
 
 ## Architecture and status
 
-See [architecture](docs/architecture.md), [security](docs/security.md), [roadmap](docs/roadmap.md), and [development status](docs/status.md). The CLI is the first interface. The full web UI, full Python tool automation, reward discovery, real-time play, neural training and cross-game transfer remain planned. See the roadmap for precise limitations.
+See [architecture](docs/architecture.md), [security](docs/security.md), [roadmap](docs/roadmap.md), and [development status](docs/status.md). The CLI is the first interface. The full web UI, fully autonomous tool deployment, reward discovery, real-time play, neural training and cross-game transfer remain planned. See the roadmap for precise limitations.
