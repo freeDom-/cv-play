@@ -115,6 +115,8 @@ class Skill:
 
     @classmethod
     def parse(cls, raw: dict) -> Skill:
+        if isinstance(raw, dict) and raw.get("schema_version") == 3:
+            return ExtendedSkill.parse(raw)
         if isinstance(raw, dict) and set(raw) == {"schema_version", "all", "key"}:
             if type(raw["schema_version"]) is not int or raw["schema_version"] != 2:
                 raise ValueError("Unsupported skill schema")
@@ -131,6 +133,49 @@ class Skill:
         if not isinstance(raw["rgb"], list):
             raise ValueError("Expected RGB array")
         return cls(raw["x"], raw["y"], tuple(raw["rgb"]), raw["tolerance"], Action(raw["key"]))
+
+
+@dataclass(frozen=True)
+class ExtendedSkill(Skill):
+    """Version 3: bounded visual conjunction plus one structured action.
+
+    Legacy Skill construction and serialization remain unchanged.
+    """
+    action: ExtendedAction
+
+    def __post_init__(self):
+        from .actions import ExtendedAction
+        if not isinstance(self.action, ExtendedAction) or ExtendedAction.parse(self.action.to_dict()) != self.action:
+            raise ValueError("Extended skill requires a valid extended action")
+        # Reuse the legacy predicate validation without granting key-tap semantics.
+        Skill(self.x, self.y, self.rgb, self.tolerance, Action("a"))
+        if (type(self.additional) is not tuple or len(self.additional) > 15 or
+                any(not isinstance(p, ExtendedSkill) or p.additional or p.action != self.action
+                    for p in self.additional)):
+            raise ValueError("Invalid composite predicates")
+
+    def to_dict(self):
+        return {"schema_version": 3, "all": [
+            {"x": p.x, "y": p.y, "rgb": list(p.rgb), "tolerance": p.tolerance}
+            for p in (self,) + self.additional], "action": self.action.to_dict()}
+
+    @classmethod
+    def parse(cls, raw):
+        from .actions import ExtendedAction
+        if (not isinstance(raw, dict) or set(raw) != {"schema_version", "all", "action"}
+                or type(raw["schema_version"]) is not int or raw["schema_version"] != 3):
+            raise ValueError("Invalid extended skill fields")
+        predicates = raw["all"]
+        if not isinstance(predicates, list) or not 1 <= len(predicates) <= 16:
+            raise ValueError("Expected 1–16 predicates")
+        action = ExtendedAction.parse(raw["action"])
+        parts = []
+        for predicate in predicates:
+            if not isinstance(predicate, dict) or set(predicate) != {"x", "y", "rgb", "tolerance"} or not isinstance(predicate["rgb"], list):
+                raise ValueError("Invalid pixel predicate")
+            parts.append(cls(predicate["x"], predicate["y"], tuple(predicate["rgb"]), predicate["tolerance"], action))
+        first = parts[0]
+        return cls(first.x, first.y, first.rgb, first.tolerance, action, tuple(parts[1:]))
 
 
 def matching_skills(obs: Observation, skills: list[Skill]) -> list[Skill]:
@@ -170,7 +215,7 @@ class Decision:
         if action and action.key not in allowed_keys:
             raise ValueError("Key not authorized")
         skill = Skill.parse(raw["skill"]) if raw.get("skill") is not None else None
-        if skill and skill.action != action:
+        if skill and (not isinstance(skill.action, Action) or skill.action != action):
             raise ValueError("Skill must use proposed action")
         return cls(action, hypothesis, skill)
 

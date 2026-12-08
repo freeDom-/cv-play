@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
-from .actions import action_dict, capabilities_for
+from .actions import action_dict, capabilities_for, action_authorized
 from .action_tools import ApprovedActionTool
 from .core import Action, Decision, Environment, Model, Skill, matching_skills, compact_skills
 from .storage import Profile, Recording
@@ -56,6 +56,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 raise ValueError("Environment action scope differs from approved scope")
             tool.check_approval()
         skills = list(skills or [])
+        eligible = [s for s in skills if action_authorized(caps, s.action)]
         calls = 0
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
@@ -72,10 +73,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                   terminal_source="visual_proxy" if objective else "unknown", geometry=obs.geometry)
         for step in range(0 if terminal else max_steps):
             before = rec.frame(obs)
-            matches = matching_skills(obs, [s for s in skills if s.action.key in env.allowed_keys])
-            keys = {s.action.key for s in matches}
-            if len(keys) == 1:
-                decision = Decision(Action(next(iter(keys))))
+            matches = matching_skills(obs, eligible)
+            actions = {s.action for s in matches}
+            if len(actions) == 1:
+                decision = Decision(next(iter(actions)))
                 source = "skill"
             elif tool is not None:
                 tool_calls += 1
@@ -113,7 +114,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 obs = fresh
             if time.monotonic() - obs.captured_at > max_age:
                 raise RuntimeError("Stale observation; refusing action")
-            skill = decision.skill if isinstance(decision.action, Action) and decision.skill and decision.skill.matches(obs) and decision.skill.action == decision.action else None
+            skill = decision.skill if isinstance(decision.skill, Skill) and decision.skill.action == decision.action and decision.skill.matches(obs) else None
             rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
                       hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None,
                       action=action_dict(decision.action), geometry=obs.geometry)
@@ -140,6 +141,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             else:
                 unknown += 1
             evidence = {"before": obs.digest, "after": after.digest, "key": decision.action.key,
+                        "action": action_dict(decision.action),
                         "hypothesis": decision.hypothesis, "reward": outcome.reward, "reward_source": reward_source}
             history.append(evidence)
             rec.event("action_result", step=step, after=after_file, reward=outcome.reward, terminal=terminal, reward_source=reward_source, geometry=after.geometry)
@@ -148,8 +150,9 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                                decision.hypothesis, outcome.reward, skill, reward_source=reward_source)
             # Optional feedback hook: only the outcome of this model decision,
             # after it was recorded, never a guess based on historical frame hashes.
-            if learn and source == "model" and isinstance(decision.action, Action):
-                feedback = getattr(model, "observe_outcome", None)
+            if learn and source == "model":
+                hook = "observe_outcome" if isinstance(decision.action, Action) else "observe_action_outcome"
+                feedback = getattr(model, hook, None)
                 if feedback is not None:
                     feedback(obs, decision.action, outcome, reward_source)
             obs = after

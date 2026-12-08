@@ -209,3 +209,26 @@ cv-play --profile .cv-play/targets tool-refine TOOL_ID target-policy development
 ```
 
 Both manifests use the structured action fixture format above. On success, inspect the workflow and explicitly approve its candidate and final validation ID before playback or benchmarking. A failed holdout ends the workflow; do not reuse it as an independent test if its results inform future changes. Key-v1 refinement must not receive `--capabilities`. Both contracts accept the profile model configuration or explicit endpoint/model options, with the same retry/deadline settings. Each repair attempt records its physical HTTP request count, including failed attempts. `--max-repairs` bounds logical repair calls; the CLI caps physical requests at six times that budget.
+
+
+## Extended-action declarative skills
+
+The new skill schema v3 associates 1–16 pixel predicates (all must match) with one bounded structured action. For example, an extended model decision can propose:
+
+```json
+{"action":{"kind":"click","point":[0.25,0.25],"button":"left"},"hypothesis":"Red cue may require a click","skill":{"schema_version":3,"all":[{"x":0.5,"y":0.5,"rgb":[220,40,40],"tolerance":0}],"action":{"kind":"click","point":[0.25,0.25],"button":"left"}}}
+```
+
+The proposed skill must match the executed action and the observation; positive native evidence qualifies it as a candidate, not an automatic champion. Existing paired benchmark gates and rollback apply. Unauthorized stored skills are excluded from matching; conflicting authorized actions require the existing fallback or stop. Every action is still rechecked by the broker before dispatch. The existing single-pixel and composite key schemas remain unchanged. No Python tool or Docker approval changes are required.
+
+Train, inspect and replay the third synthetic game without Docker or a model endpoint:
+
+```sh
+cv-play --profile .cv-play/target-skills train-demo --game targets --offline
+cv-play --profile .cv-play/target-skills knowledge
+cv-play --profile .cv-play/target-skills play-demo --game targets --seed 2
+cv-play --profile .cv-play/target-skills experiment-propose --game targets
+cv-play --profile .cv-play/target-skills experiment-run EXPERIMENT_ID --game targets --limit 3
+```
+
+The offline reference learner uses a finite generic sample of allowed actions and native outcome feedback, not the game's hidden mapping. It does not optimize continuous coordinates, discover arbitrary controls, or guarantee mastery. Experiments on targets remain one-action resettable trials and do not promote skills. Real-game input still requires explicit authorization and interactive supervision; visual proxy rewards alone cannot qualify candidates. Back up profiles before downgrading: older readers cannot interpret v3 skills.

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import time
 
-from .demo import DemoGame, ExplorationModel
+from .demo import DemoGame, ExplorationModel, ActionExplorationModel
 from .puzzle import GatePuzzle
 from .experiments import Experiment, ExperimentStore
 from .engine import run_episode, train_iteration
@@ -27,7 +27,7 @@ def _main(argv=None):
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
     demo = sub.add_parser("train-demo", help="Train and benchmark using an offline visual test game")
-    demo.add_argument("--game", choices=("stages", "gates"), default="stages")
+    demo.add_argument("--game", choices=("stages", "gates", "targets"), default="stages")
     demo.add_argument("--iterations", type=int, default=2)
     demo.add_argument("--episodes", type=int, default=4)
     demo.add_argument("--endpoint", help="Optional real OpenAI-compatible vision endpoint")
@@ -53,7 +53,7 @@ def _main(argv=None):
     rollback.add_argument("version", type=int)
     rollback.add_argument("--confirm", action="store_true", required=True)
     play = sub.add_parser("play-demo", help="Play using the persisted champion without a model")
-    play.add_argument("--game", choices=("stages", "gates"), default="stages")
+    play.add_argument("--game", choices=("stages", "gates", "targets"), default="stages")
     play.add_argument("--seed", type=int, default=0)
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
@@ -74,11 +74,11 @@ def _main(argv=None):
     queue = sub.add_parser("experiment-queue", help="Queue a controlled experiment JSON")
     queue.add_argument("spec", type=Path)
     propose = sub.add_parser("experiment-propose", help="Queue trials for existing native candidate skills")
-    propose.add_argument("--game", choices=("stages", "gates"), required=True)
+    propose.add_argument("--game", choices=("stages", "gates", "targets"), required=True)
     sub.add_parser("experiments", help="List experiment status and trial results")
     run = sub.add_parser("experiment-run", help="Run or resume a resettable reference experiment")
     run.add_argument("id")
-    run.add_argument("--game", choices=("stages", "gates"), required=True)
+    run.add_argument("--game", choices=("stages", "gates", "targets"), required=True)
     run.add_argument("--limit", type=int, default=1)
     recover = sub.add_parser("experiment-recover", help="Recover an abandoned trial claim")
     recover.add_argument("id")
@@ -298,12 +298,15 @@ def _main(argv=None):
             if len(payload) > 65536:
                 parser.error("Experiment specification too large")
             spec = Experiment.parse(json.loads(payload.decode("utf-8")))
-            if spec.environment not in ("stages", "gates"):
+            if spec.environment not in games:
                 parser.error("Only resettable reference environments are supported by this CLI")
-            if spec.environment == "gates" and default_profile:
-                parser.error("Specify a separate --profile for gates")
-            if spec.skill.action.key not in games[spec.environment][0].allowed_keys:
-                parser.error("Experiment key not authorized for this environment")
+            if spec.environment in ("gates", "targets") and default_profile:
+                parser.error("Specify a separate --profile for this game")
+            from .actions import ActionCapabilities, action_authorized
+            factory = games[spec.environment][0]
+            caps = getattr(factory, "action_capabilities", ActionCapabilities(factory.allowed_keys))
+            if not action_authorized(caps, spec.skill.action):
+                parser.error("Experiment key or action not authorized for this environment")
             print(store.enqueue(spec))
         elif args.command == "experiment-propose":
             print(json.dumps(store.propose(game)))
@@ -338,7 +341,8 @@ def _main(argv=None):
         if stored and not (args.offline or args.authorize or args.endpoint):
             parser.error("Stored model: use --authorize to send screenshots or --offline")
         model = (configured_model(profile, args, max_calls=args.max_calls)
-                 if args.endpoint or (stored and args.authorize) else ExplorationModel())
+                 if args.endpoint or (stored and args.authorize) else
+                 ActionExplorationModel() if game == "targets" else ExplorationModel())
         profile.bind_environment(game)
         for i in range(args.iterations):
             print(json.dumps(train_iteration(games[game][0], profile, model, games[game][1],

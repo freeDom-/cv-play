@@ -80,3 +80,7 @@ New environment adapters must implement observe/act/reset/close and expose allow
 Use deterministic reference environments, mocked API responses, recorded frames and adversarial inputs. CI must never require paid APIs. Test actual Windows input and graphics separately on an authorized interactive Windows session; headless CI cannot validate it.
 
 Both refinement contracts use the shared profile-configured model gateway. Audit events distinguish logical repair attempts from physical HTTP requests, including retries. Reference benchmarks retain the profile's persistent evaluation seeds and reject differing paired initial frames.
+
+## Extended declarative skills (schema v3)
+
+`ExtendedSkill` reuses the bounded visual conjunction and batched pixel matching of the existing skill contract. Its payload is `schema_version: 3`, `all` (1–16 pixel predicates), and one structured `action`; key-only schemas are unchanged. Model proposals must associate the same action with the skill. The broker filters stored skills using the session capabilities and arbitrates distinct action objects, never coercing a hold or click into a key tap. Positive native outcomes feed the existing candidate/evaluation/version pipeline; v3 records use existing JSON fields and require no SQL migration. The offline action exploration policy samples a finite generic action catalog, receives direct native feedback and uses the existing visual probe grid. Resettable target experiments use the same capability checks. No executable Python contract changes.
