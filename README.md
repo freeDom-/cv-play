@@ -352,3 +352,7 @@ Run `cv-play --profile PROFILE track-session SESSION_ID` for a completed gamepla
 ## Visual objective discovery
 
 Run `cv-play --profile .cv-play/reasoning objective-discover` on a fresh directory, then `cv-play --profile .cv-play/reasoning objective-evaluate ID` using the returned artifact ID. This collects bounded real executions in a reserved offline reference fixture, discovers candidate visual associations with positive/negative native reward and termination, rejects weak candidates on development data, and evaluates accepted frozen candidates on public holdout layouts. It does not discover native reward from screenshots alone or enable proxy-based promotion. Artifacts are bounded canonical JSON in SQLite; no model requests or live input occur.
+
+## Learned visual mechanics and world model
+
+Run `cv-play --profile .cv-play/world world-train` on a new path and `cv-play --profile .cv-play/world world-evaluate ID` using the returned artifact ID. The finite world model estimates next descriptor-count state, reward and termination from actual native-labeled train transitions. It reports empirical support and confidence and abstains when a state/action is unknown or ambiguous. Development validation is separate from fitting; holdout is read-only and public. These predictions are not native feedback and cannot promote policies.

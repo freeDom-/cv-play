@@ -263,6 +263,9 @@ def _main(argv=None):
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
+    sub.add_parser("world-train",help="Learn a bounded visual transition model from reserved native observations")
+    world_eval = sub.add_parser("world-evaluate",help="Evaluate a frozen learned world model on reserved holdout data")
+    world_eval.add_argument("id")
     sub.add_parser("objective-discover",help="Discover candidate native-associated visual objectives on reserved offline data")
     obj_eval = sub.add_parser("objective-evaluate",help="Evaluate frozen objective cues on reserved holdout data")
     obj_eval.add_argument("id")
@@ -498,6 +501,16 @@ def _main(argv=None):
             result.update(comparison=scenes[1].describe(),
                           similarity=similarity(*scenes, ignore_color=args.ignore_color))
         print(json.dumps(result, indent=2))
+        return
+    if args.command in ("world-train","world-evaluate"):
+        from .world_model import train_world,evaluate_world
+        if default_profile:
+            parser.error("Specify a separate --profile for world learning")
+        try:
+            result = (train_world(args.profile) if args.command=="world-train" else evaluate_world(args.profile,args.id))
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result,indent=2))
         return
     if args.command in ("objective-discover","objective-evaluate"):
         from .objective_discovery import discover_objectives,evaluate_objectives

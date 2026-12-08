@@ -212,3 +212,7 @@ Conservative local or supplied semantic scene associations using label/color/are
 ## PR #42 — Autonomous visual objective candidate discovery
 
 Reserved offline reasoning relay explores bounded key sequences through the normal broker. Native-labeled verified screenshot transitions yield descriptor-count appearance/disappearance/presence candidates. Training-only selection and development-only acceptance measure precision, recall and specificity; frozen content-addressed artifacts evaluate on public holdout layouts. Confidence is empirical balanced accuracy, not a causal probability. No inferred cue replaces native reward or authorizes promotion.
+
+## PR #43 — Empirical visual world model
+
+Learn action-conditioned categorical transition, reward and terminal distributions over bounded descriptor-count state features from verified native training observations. Abstain on unknown, low-support or ambiguous consequences. Immutable scoped model artifacts and paired independent development/holdout metrics report coverage, joint/component accuracy, empirical confidence and reward error. Predictions are not native game rewards or action authority; finite state abstraction can alias hidden game state.
