@@ -5,10 +5,11 @@ from pathlib import Path
 import json
 import re
 import sqlite3
+from io import BytesIO
+from PIL import Image
 
 from .actions import capabilities_for
-from .core import Skill,Observation
-from .relative import RelativeSkill
+from .core import Skill,Observation,MAX_FRAME_BYTES,matching_skills
 from .replay import _caps
 from .storage import canonical
 
@@ -22,9 +23,11 @@ def environments():
     from .demo import DemoGame
     from .puzzle import GatePuzzle
     from .targets import TargetPuzzle
+    from .cli import MarkerPuzzle,AnchorPuzzle,MovingPuzzle,TicTacToe
     from .benchmark_games import TimingPlatformer,ResourceWorkshop
     return {"stages":DemoGame,"gates":GatePuzzle,"targets":TargetPuzzle,
-            "platformer":TimingPlatformer,"workshop":ResourceWorkshop}
+            "platformer":TimingPlatformer,"workshop":ResourceWorkshop,
+            "markers":MarkerPuzzle,"anchors":AnchorPuzzle,"moving":MovingPuzzle,"tictactoe":TicTacToe}
 
 
 def _scope(game):
@@ -60,6 +63,8 @@ class KnowledgeLibrary:
     def connect(self,write=False):
         if self.root.is_symlink() or self.path.is_symlink():
             raise ValueError("Invalid knowledge library path")
+        if any((p/"knowledge.sqlite3").exists() for p in (self.root,*self.root.resolve().parents)):
+            raise ValueError("Knowledge library must not be inside a game profile")
         if write:
             self.root.mkdir(parents=True,exist_ok=True)
             return sqlite3.connect(self.path,timeout=10)
@@ -122,8 +127,14 @@ class KnowledgeLibrary:
     def search(self,obs,target_game,*,limit=16):
         if type(limit) is not int or not 1<=limit<=32 or not isinstance(obs,Observation):
             raise ValueError("Invalid knowledge search")
+        if not isinstance(obs.png,bytes) or not 1<=len(obs.png)<=MAX_FRAME_BYTES:
+            raise ValueError("Invalid knowledge screenshot size")
+        with Image.open(BytesIO(obs.png)) as im:
+            if im.format!="PNG" or im.mode!="RGB" or not 1<=im.width<=1280 or not 1<=im.height<=960:
+                raise ValueError("Invalid knowledge screenshot format")
+            im.load()
         caps=_scope(target_game)
-        matches=[]
+        candidates=[]
         for entry in self.entries():
             if entry["game"]==target_game:
                 continue
@@ -132,9 +143,9 @@ class KnowledgeLibrary:
                 caps.authorize(skill.action)
             except ValueError:
                 continue
-            if skill.matches(obs):
-                matches.append(entry)
-        return matches[:limit]
+            candidates.append((entry,skill))
+        matched=matching_skills(obs,[skill for _,skill in candidates])
+        return [entry for entry,skill in candidates if skill in matched][:limit]
 
 
 def export_champion(source,library,game,version):
@@ -144,7 +155,7 @@ def export_champion(source,library,game,version):
     caps=_scope(game)
     source=Path(source)
     lib=KnowledgeLibrary(library)
-    if source.resolve()==lib.root.resolve():
+    if source.resolve()==lib.root.resolve() or source.resolve() in lib.root.resolve().parents:
         raise ValueError("Library must be separate from source profile")
     path=source/"knowledge.sqlite3"
     if source.is_symlink() or path.is_symlink() or not path.is_file():
