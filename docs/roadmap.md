@@ -100,3 +100,15 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 | #45 | Dynamic planning/curriculum | Bounded planning with learned models, real feedback, recovery and adaptive task selection; independent native evaluation |
 
 Retain the action broker and native reward authority. Predictions and simulations are not native game evidence. Release 0.4.0 covers the autonomous reasoning increment. Next priorities: cross-game transfer and isolated parallel learning.
+
+## Transfer and scaling increments #46–50
+
+| PR | Target | Acceptance criteria |
+|---|---|---|
+| #46 | Global game knowledge library | Bounded immutable declarative candidates, explicit source provenance, read-only search, no implicit promotion |
+| #47 | Cross-game transfer | Capability and visual applicability checks, target-native controlled validation, paired scratch baseline |
+| #48 | Isolated parallel environment workers | Independent offline profiles, bounded process concurrency, deterministic seed assignment, explicit failures |
+| #49 | Batched neural inference | Frozen scoped model, bounded batch/queue limits, equivalent decisions and measured throughput |
+| #50 | Automated algorithm/parameter tuning | Fixed search budget, development-only selection, frozen independent holdout comparison and no simulated promotion |
+
+Proposed release 0.5.0 after #50, subject to explicit release decision. Preserve all native-evidence and input-authorization boundaries.
