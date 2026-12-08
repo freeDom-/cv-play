@@ -10,13 +10,14 @@ from dataclasses import replace
 from PIL import ImageGrab
 from .core import Action, Observation, Outcome
 from .actions import ActionCapabilities
+from .integration import stop_requested
 
 SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
            "enter": 0x0D, "escape": 0x1B, "tab": 0x09, **{f"f{i}": 0x6F+i for i in range(1, 13)}}
 
 
 class WindowsGame:
-    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=()):
+    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None):
         if sys.platform != "win32":
             raise RuntimeError("Native Windows Python is required")
         if (not allowed_keys and not extended) or "f12" in allowed_keys:
@@ -40,6 +41,9 @@ class WindowsGame:
         self.user.GetAsyncKeyState.restype = ctypes.c_short
         self.user.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
         self.user.keybd_event.restype = None
+        self._stop_file = stop_file
+        if stop_requested(stop_file):
+            raise InterruptedError("External stop requested")
         self._stopped = threading.Event()
         self._closed = threading.Event()
         self._watcher = None
@@ -69,7 +73,7 @@ class WindowsGame:
     def _watch_stop(self):
         try:
             while not self._closed.wait(.02):
-                if self.user.GetAsyncKeyState(0x7B) & 0x8000:
+                if stop_requested(getattr(self, "_stop_file", None)) or self.user.GetAsyncKeyState(0x7B) & 0x8000:
                     self._stopped.set()
                     return
         except Exception:
@@ -90,6 +94,9 @@ class WindowsGame:
         if self._closed.is_set() or self._stopped.is_set():
             raise InterruptedError("Input session stopped")
         self._require_owner()
+        if stop_requested(getattr(self, "_stop_file", None)):
+            self._stopped.set()
+            raise InterruptedError("External stop requested")
         if self.user.GetAsyncKeyState(0x7B) & 0x8000:
             self._stopped.set()
             raise InterruptedError("F12 stop requested")
