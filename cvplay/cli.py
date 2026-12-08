@@ -263,6 +263,8 @@ def _main(argv=None):
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
+    tracking = sub.add_parser("track-session", help="Track uncertain local visual object identities in a completed recording")
+    tracking.add_argument("session")
     temporal = sub.add_parser("temporal-analyze", help="Analyze observation history and visual effects")
     temporal.add_argument("session")
     health = sub.add_parser("profile-health", help="Check an idle profile without creating it")
@@ -493,6 +495,13 @@ def _main(argv=None):
             result.update(comparison=scenes[1].describe(),
                           similarity=similarity(*scenes, ignore_color=args.ignore_color))
         print(json.dumps(result, indent=2))
+        return
+    if args.command == "track-session":
+        from .tracking import analyze_tracking
+        try:
+            print(json.dumps(analyze_tracking(args.profile,args.session),indent=2))
+        except (OSError,ValueError,KeyError) as exc:
+            parser.error(f"Cannot track recording: {exc}")
         return
     if args.command == "temporal-analyze":
         from .temporal import analyze_temporal

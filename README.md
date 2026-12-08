@@ -344,3 +344,7 @@ Use a separate profile with `demonstration-record --game neural-chain --split tr
 ## Frozen-generation self-play
 
 Run `cv-play --profile .cv-play/selfplay selfplay-train --generations 2 --matches 256 --seed 0` on a fresh profile. Candidates learn from both roles against frozen prior promoted checkpoints. Each promotion requires positive role-balanced head-to-head score against the current champion and no aggregate regression against the same seeded random opponent on development seeds. Inspect `selfplay-list` and run `selfplay-evaluate --split holdout` using the same profile. Holdout results never promote. The reference game is a small two-player visual take-away fixture, not arbitrary commercial-game self-play; public seed sets can share visual starting states.
+
+## Visual object tracking
+
+Run `cv-play --profile PROFILE track-session SESSION_ID` for a completed gameplay recording. The local tracker associates quantized-color regions across ordered frames, reports tentative or associated IDs, velocities, missed sightings and spatial relationships. It abstains on ambiguous matches; missing observations are not proof of occlusion or destruction. Tracking is read-only and local; no action dispatch, inferred rewards or champion promotion occurs. Python `ObjectTracker` also accepts validated scenes with unverified semantic labels from a separately authorized perception backend.
