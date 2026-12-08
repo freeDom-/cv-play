@@ -49,6 +49,38 @@ To queue an explicit hypothesis, save a JSON specification and run `cv-play --pr
 
 Seeds 10001–10004 are reserved for promotion benchmarks. If an experiment queued before this change uses seed 10004, queue a replacement with non-overlapping seeds; existing results remain inspectable. Predictions are `positive_reward`, `nonpositive_reward`, `screen_changed` or `screen_unchanged`. Each trial resets the environment and executes at most one matching, authorized action. A missing precondition or unknown reward is inconclusive; screen changes alone do not verify game progress. Experiment results live in `experiments.sqlite3` and link to normal session recordings. They do not automatically modify skills or promotion evidence. Only resettable reference games are exposed through this CLI; live Windows experiments are not supported.
 
+## Experimental Python tools (Linux / WSL)
+
+The first executable-tool contract is screenshot-to-key: source defines `decide(frame, allowed_keys)` and returns one authorized key or `None`. The frame contains `width`, `height`, and `rgb` (base64-encoded row-major RGB bytes). The tool gets no game adapter, API credentials, host mounts or network. A fresh restricted Docker container runs each invocation. Native Windows and environments without the required local Linux Docker daemon and resource controls fail closed; there is no native Python fallback.
+
+Use a trusted local standard-library Python image. Pulling it is a separate, explicit operation; execution only accepts its immutable local image ID:
+
+```sh
+docker pull python:3.12-slim
+IMAGE=$(docker image inspect --format '{{.Id}}' python:3.12-slim)
+cv-play --profile .cv-play/tools-demo tool-stage my-policy policy.py
+# Or request a candidate from a configured multimodal endpoint:
+cv-play --profile .cv-play/tools-demo tool-generate my-policy frame.png --keys a,s,d --goal 'Choose the next move' --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL --authorize
+cv-play --profile .cv-play/tools-demo tools
+cv-play --profile .cv-play/tools-demo tool-inspect TOOL_ID
+cv-play --profile .cv-play/tools-demo tool-validate TOOL_ID fixtures.json --image "$IMAGE"
+cv-play --profile .cv-play/tools-demo tool-approve TOOL_ID VALIDATION_ID --confirm
+cv-play --profile .cv-play/tools-demo tool-run TOOL_ID frame.png --keys a,s,d --image "$IMAGE"
+cv-play --profile .cv-play/tools-demo tool-play-demo TOOL_ID --game stages --image "$IMAGE"
+cv-play --profile .cv-play/tools-demo tool-revoke TOOL_ID
+```
+
+Review staged source and prepare independently authored fixtures (2–16 PNGs with distinct decoded frames and expected outputs, at most 1280×960 each). Duplicate or contradictory decoded-frame/key-list inputs are rejected, even when PNG metadata differs. Paths are relative to the manifest directory:
+
+```json
+[
+  {"frame":"red.png","keys":["a","s","d"],"expected":"s"},
+  {"frame":"green.png","keys":["a","s","d"],"expected":"d"}
+]
+```
+
+Approval is tied to the latest successful validation, exact image ID, current sandbox policy and a unique approval generation. Revalidation or revocation invalidates the pinned approval of an active session; approve again after inspecting the report, and start a new session. Tools validated before the sandbox policy update require revalidation and explicit approval; source versions and historical reports are preserved. Source and reports are stored in `tools.sqlite3`. The registry only validates screenshot-to-key behavior on supplied fixtures, not arbitrary future states. `tool-run` proposes a key without sending input; `tool-play-demo` executes through the existing guarded loop in synthetic reference environments only, records tool calls separately, and does not promote a champion. Use a separate profile per game. See [security](docs/security.md) for limitations before executing untrusted code.
+
 ## Experimental Windows gameplay
 
 Only use an offline game or an environment where automation is permitted. Start in a reversible, safe game state. Run from native Windows Python, not WSL. List windows:
@@ -85,4 +117,4 @@ Use the same `--profile` as the original session. Logs may contain sensitive scr
 
 ## Architecture and status
 
-See [architecture](docs/architecture.md), [security](docs/security.md), [roadmap](docs/roadmap.md), and [development status](docs/status.md). The CLI is the first interface. The full web UI, arbitrary generated Python sandbox, reward discovery, real-time play, neural training and cross-game transfer remain planned. See the roadmap for precise limitations.
+See [architecture](docs/architecture.md), [security](docs/security.md), [roadmap](docs/roadmap.md), and [development status](docs/status.md). The CLI is the first interface. The full web UI, full Python tool automation, reward discovery, real-time play, neural training and cross-game transfer remain planned. See the roadmap for precise limitations.

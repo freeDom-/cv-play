@@ -22,12 +22,13 @@ class Result:
     terminal: bool
     model_calls: int
     unknown_rewards: int = 0
+    tool_calls: int = 0
 
 
 def run_episode(env: Environment, profile: Profile, model: Model | None, goal: str, *,
                 skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
                 max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
-                objective: VisualObjective | None = None) -> Result:
+                objective: VisualObjective | None = None, tool=None) -> Result:
     rec = None
     try:
         if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
@@ -35,8 +36,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         skills = list(skills or [])
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
-                  max_steps=max_steps, objective=objective.describe() if objective else None)
+                  max_steps=max_steps, objective=objective.describe() if objective else None,
+                  tool=tool.describe() if tool else None)
         total, known, terminal, calls, steps, unknown = 0.0, False, False, 0, 0, 0
+        tool_calls = 0
         history = profile.history() if learn else []
         obs = env.observe()
         terminal = objective.initial_terminal(obs) if objective else False
@@ -49,6 +52,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             if len(keys) == 1:
                 decision = Decision(Action(next(iter(keys))))
                 source = "skill"
+            elif tool is not None:
+                tool_calls += 1
+                decision = Decision(tool.propose(obs, env.allowed_keys))
+                source = "tool"
             elif model is not None:
                 calls += 1
                 decision = model.decide(obs, env.allowed_keys, history[-20:], goal)
@@ -75,6 +82,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             skill = decision.skill if decision.skill and decision.skill.matches(obs) and decision.skill.action == decision.action else None
             rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
                       hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None)
+            if source == "tool":
+                tool.check_approval()
+                if time.monotonic() - obs.captured_at > max_age:
+                    raise RuntimeError("Stale observation; refusing action")
             outcome = env.act(decision.action)
             if settle:
                 time.sleep(settle)
@@ -107,8 +118,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             obs = after
             if terminal:
                 break
-        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown)
-        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown)
+        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls)
+        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls)
         return result
     except BaseException as exc:
         try:
