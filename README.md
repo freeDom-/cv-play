@@ -49,7 +49,7 @@ Live sessions record hypotheses; by default their rewards remain unknown. An opt
 {"progress":[{"x":0.5,"y":0.5,"rgb":[40,180,60],"tolerance":5}],"terminal":{"x":0.5,"y":0.5,"rgb":[40,80,220],"tolerance":5}}
 ```
 
-Coordinates are normalized within the captured frame. Each matching progress cue contributes one point; reward is the change in total points after an action. A matching terminal cue stops the session, including if present initially. Choose cues from observed screenshots; these example colors are illustrative only. Proxy rewards are labeled in logs and knowledge and cannot qualify skills for automatic promotion. `cv-play knowledge` includes grouped hypothesis outcome counts and native candidate skills. No live skills are automatically promoted. Current exact-frame checks are deliberately conservative and will stop on continuously animated games. No anti-cheat bypass or process-memory access is implemented.
+Coordinates are normalized within the captured frame. Each matching progress cue contributes one point; reward is the change in total points after an action. A matching terminal cue stops the session, including if present initially. Choose cues from observed screenshots; these example colors are illustrative only. Proxy rewards are labeled in logs, post-session analysis and knowledge and cannot qualify skills for automatic promotion. `cv-play knowledge` includes grouped hypothesis outcome counts and native candidate skills. No live skills are automatically promoted. Current exact-frame checks are deliberately conservative and will stop on continuously animated games. No anti-cheat bypass or process-memory access is implemented.
 
 ## Logs and analysis
 

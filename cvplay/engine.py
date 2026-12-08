@@ -36,6 +36,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         history = profile.history() if learn else []
         obs = env.observe()
         terminal = objective.initial_terminal(obs) if objective else False
+        rec.event("initial_observation", frame=rec.frame(obs), terminal=terminal,
+                  terminal_source="visual_proxy" if objective else "unknown")
         for step in range(0 if terminal else max_steps):
             before = rec.frame(obs)
             matches = [s for s in skills if s.action.key in env.allowed_keys and s.matches(obs)]

@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from cvplay.analysis import analyze_session
 from cvplay.core import Action, Outcome, Skill
 from cvplay.demo import DemoGame, ExplorationModel
 from cvplay.engine import run_episode, train_iteration
@@ -34,9 +35,16 @@ def test_objective_proxy_provenance(tmp_path):
     assert p.history()[0]["reward_source"] == "visual_proxy"
     assert p.hypotheses()[0]["positive"] == 1
     assert not p.candidates()
+    report = analyze_session(p.root, result.session)
+    assert report["reward_sources"] == {"visual_proxy": {"positive": 1}}
+    assert any(item["type"] == "validate_visual_objective" for item in report["improvements"])
     assert objective.assess(Unknown().observe(), Unknown().observe(), Outcome(5, True)) == Outcome(5, True)
     env = Unknown(); env.reset(1)
-    assert run_episode(env, p, None, "goal", objective=objective).steps == 0
+    initial = run_episode(env, p, None, "goal", objective=objective)
+    assert initial.steps == 0 and initial.terminal
+    report = analyze_session(p.root, initial.session)
+    assert report["terminal"] and report["complete_recording"]
+    assert list((p.root / "sessions" / initial.session).glob("*.png"))
     path.write_text(json.dumps({"progress": [cue((0,0,0))]*2, "terminal": cue((0,0,0))}))
     with pytest.raises(ValueError, match="Duplicate"):
         VisualObjective.load(path)
