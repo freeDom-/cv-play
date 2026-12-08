@@ -98,6 +98,25 @@ def test_frozen_generations_and_role_balanced_promotion(tmp_path,monkeypatch):
         store.commit(1,result["generations"][1]["checkpoint"],result["initial"])
     with pytest.raises(FileExistsError):
         train_selfplay(root,generations=1,matches=16)
+    # A recording from another generation must not be accepted, even when
+    # the seed, opponent and role happen to be identical.
+    _,training=checkpoints.load(result["generations"][1]["checkpoint"])
+    event_path=root/"sessions"/training["matches"][0]["session"]/"events.jsonl"
+    original=event_path.read_text(encoding="utf-8")
+    events=[json.loads(line) for line in original.splitlines()]
+    next(e for e in events if e["event"]=="configuration")["generation"]=2
+    event_path.write_text("".join(canonical(e)+"\n" for e in events),encoding="utf-8")
+    with pytest.raises(ValueError,match="recording scope"):
+        evaluate_selfplay(root)
+    event_path.write_text(original,encoding="utf-8")
+    # Promotion evidence belongs to the exact candidate and parent.
+    with closing(store.connect(write=True)) as db,db:
+        payload=db.execute("SELECT report FROM generations WHERE generation=1").fetchone()[0]
+        envelope=json.loads(payload)
+        envelope["checkpoint"]="0"*64
+        db.execute("UPDATE generations SET report=? WHERE generation=1",(canonical(envelope),))
+    with pytest.raises(ValueError,match="promotion identity"):
+        store.generations()
     with closing(store.connect(write=True)) as db,db:
         db.execute("UPDATE generations SET report='{}' WHERE generation=1")
     with pytest.raises(ValueError):
