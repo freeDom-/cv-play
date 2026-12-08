@@ -129,11 +129,12 @@ def _main(argv=None):
     refine.add_argument("name")
     refine.add_argument("development", type=Path)
     refine.add_argument("holdout", type=Path)
+    refine.add_argument("--capabilities", type=Path, help="Required exact scope for action-v2 tools")
     refine.add_argument("--image", required=True)
     refine.add_argument("--goal", required=True)
     refine.add_argument("--endpoint")
     refine.add_argument("--model")
-    refine.add_argument("--max-repairs", type=int, default=3)
+    refine.add_argument("--max-repairs", type=int, default=3, help="Maximum logical repair requests (1–5); HTTP retries are separately bounded")
     refine.add_argument("--authorize", action="store_true", required=True)
     benchmark = sub.add_parser("tool-benchmark", help="Benchmark an approved tool against the frozen declarative champion")
     benchmark.add_argument("id")
@@ -195,11 +196,19 @@ def _main(argv=None):
             from .tool_workflow import WorkflowStore, benchmark_tool, refine_tool
             if args.command == "tool-refine":
                 if not 1 <= args.max_repairs <= 5:
-                    parser.error("Expected 1–5 repair requests")
-                development, holdout = load_fixtures(args.development), load_fixtures(args.holdout)
+                    parser.error("Expected 1–5 logical repair requests")
+                extended = registry.contract(args.id) == ACTION_CONTRACT
+                if extended != bool(args.capabilities):
+                    parser.error("Action-v2 refinement requires --capabilities; key-v1 does not accept it")
+                caps = parse_scope(read_json(args.capabilities)) if extended else None
+                if extended:
+                    development, holdout = (load_action_fixtures(path, caps) for path in (args.development, args.holdout))
+                else:
+                    development, holdout = load_fixtures(args.development), load_fixtures(args.holdout)
                 model = configured_model(profile, args, max_calls=args.max_repairs * 6)
-                result = refine_tool(registry, DockerSandbox(args.image), model, args.id, args.name,
-                                     development, holdout, args.goal, max_repairs=args.max_repairs)
+                runtime = ActionSandbox(args.image) if extended else DockerSandbox(args.image)
+                result = refine_tool(registry, runtime, model, args.id, args.name,
+                                     development, holdout, args.goal, max_repairs=args.max_repairs, capabilities=caps)
             elif args.command == "tool-benchmark":
                 if not 1 <= args.steps <= 30:
                     parser.error("Invalid benchmark step limit")
