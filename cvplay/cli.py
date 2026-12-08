@@ -45,6 +45,14 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    learning = sub.add_parser("learning-create", help="Create a dedicated offline learning run")
+    learning.add_argument("--algorithm", choices=("relative","dqn","actor-critic"), required=True)
+    learning.add_argument("--episodes", type=int, required=True)
+    learning.add_argument("--seed", type=int, default=0)
+    learning.add_argument("--device", choices=("cpu","cuda"), default="cpu")
+    advance = sub.add_parser("learning-advance", help="Run the next bounded learning phase")
+    advance.add_argument("--holdout", action="store_true")
+    sub.add_parser("learning-status", help="Inspect a durable learning run")
     hybrid_live = sub.add_parser("hybrid-live", help="Supervised native hybrid gameplay (experimental)")
     hybrid_live.add_argument("--hwnd", type=int, required=True)
     hybrid_live.add_argument("--keys", required=True)
@@ -490,6 +498,25 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command in ("learning-create","learning-advance","learning-status"):
+        from .learning_run import LearningRun, LearningSpec
+        if default_profile:
+            parser.error("Specify a separate profile for a learning run")
+        try:
+            if args.command=="learning-create":
+                report=LearningRun.create(args.profile,LearningSpec(args.algorithm,args.episodes,args.seed,args.device)).status()
+            elif args.command=="learning-advance":
+                report=LearningRun(args.profile).advance(holdout=args.holdout)
+            else:
+                report=LearningRun(args.profile).status()
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for neural learning")
+            raise
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command == "hybrid-live":
         from .actions import ActionCapabilities
         from .native_hybrid import run_native_hybrid, supported

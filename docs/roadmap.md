@@ -125,3 +125,15 @@ Release 0.5.0 covers the transfer and scaling increment. Next priorities: asynch
 | #56 | Supervised native integration | Explicit authorization, endpoint and desktop validation, demonstrations and diagnostics |
 
 Native Windows input, actual endpoints and physical controllers require separate operator validation.
+
+## Unified autonomous learning increments #57–61
+
+| PR | Target | Acceptance |
+|---|---|---|
+| #57 | Common learning orchestration | Durable bounded train/development/holdout phases for trusted relative and neural algorithms |
+| #58 | Recoverable neural training | Numeric optimizer and RNG checkpoint integrity, deterministic resumed update equivalence |
+| #59 | Iterative distributed learning | Verified isolated native rollouts, shared learner and frozen evaluation |
+| #60 | Autonomous skill improvement | Bounded candidate proposal, validation, refinement and native benchmark gate |
+| #61 | Adaptive strategy | Development-only curriculum, transfer and algorithm decisions with independent frozen evaluation |
+
+Keep native provenance, no automatic approval of generated code, and no holdout-based selection. Version changes are explicit release decisions.
