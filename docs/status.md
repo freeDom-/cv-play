@@ -278,3 +278,7 @@ Content-addressed canonical JSON bytes capture online/target weights, Adam momen
 ## PR #59 — Iterative isolated rollouts and shared learner
 
 CPU DQN rounds collect verified native random trajectories and, after the first round, trajectories from the prior frozen checkpoint through shared batched inference. The parent replays and validates each manifest, retains bounded accumulated replay, updates one learner and saves a dataset-scoped durable optimizer boundary per round. Development-only selection uses paired native metrics; no holdout is used or promotion performed. `cv-play --profile .cv-play/iterative iterative-train --rounds 2 --episodes 8 --updates 16 --workers 2`. This is a bounded neural-chain reference implementation, not continuous live training, cross-game replay or automatic recovery of incomplete round collections.
+
+## PR #60 — Development-guided autonomous declarative skill refinement
+
+Run up to three independent bounded reference attempts, recording native training outcomes and deriving positive-only declarative candidates. An explicitly authorized vision model receives only training screenshots and development aggregate feedback; default local exploration needs no network. Frozen paired development metrics select one candidate; the separate read-only holdout command verifies lineage and does not call the model or refine. `cv-play --profile .cv-play/refine skill-refine-train`, then `skill-refine-evaluate ARTIFACT`. No Python tool approval, live learning, or promotion. Actual vision-provider quality remains unverified.
