@@ -1,4 +1,4 @@
-# Architecture (P0 baseline)
+# Architecture
 
 ## Goal and scope
 
@@ -23,6 +23,12 @@ A game-independent framework for learning rules, controls and strategies from ob
 | `tools` | Immutable source versions, independent validation reports, explicit approval and revocation |
 | `tool_workflow` | Bounded development-only repair, final holdout validation and pinned reference benchmarks |
 | `windows` | Experimental foreground window capture and keyboard adapter |
+| `actions`, `relative` | Extended action capabilities and object-relative declarative skills |
+| `exploration_memory`, `hypotheses` | Durable scoped trial memory and controlled hypothesis lifecycle |
+| `training` | Durable training jobs and iteration checkpoints |
+| `plans`, `hierarchy`, `policies` | Bounded plans, alternative selection and frozen policy benchmarking |
+| `rewards` | Offline native-labeled visual proxy validation |
+| `integration` | Read-only health checks, supervised capture probe and cooperative stop sentinel |
 | `cli` | User-facing local commands |
 
 ## Data flow
@@ -34,10 +40,10 @@ Environment -> Observation -> skill matcher / model -> validated Decision -> all
 - `Outcome`: optional independent scalar reward and terminal indicator; unknown reward is not zero.
 - `Decision`: optional action, unverified hypothesis, optional declarative skill.
 - `Skill`: normalized image coordinate, RGB value, tolerance, keyboard action. Ambiguous matches defer to the configured model or stop.
-- `Profile`: persistent evidence records and immutable version records in SQLite. Current champion is the latest promoted version; explicit rollback selection is not exposed yet.
+- `Profile`: persistent evidence records and immutable version records in SQLite. Current champion is the latest promoted version; rollback creates a new immutable champion version.
 - `Recording`: per-session JSONL events and content-addressed PNG files; action requests and results correlated by step.
 
-A successful visual rule is eligible for evaluation when its proposed predicate actually matches the observation and the independently supplied reward is positive. Contradictory non-positive observations exclude the exact candidate. The rule is not assumed to be a universally valid game mechanic. Candidate policies are evaluated without LLM assistance or training writes on fixed benchmark seeds; improvement, terminal success and complete reward observations are required for promotion. Promotion checks that the evaluated champion has not changed. Proxy rewards are recorded separately and excluded from candidate qualification; grouped hypothesis outcomes are descriptive, not calibrated truth. Four fixed benchmark seeds cover all initial states of the current synthetic fixtures. Because their states repeat modulo the seed, disjoint seed numbers do not imply unseen mechanics or states. The benchmark is small and must be replaced with robust held-out evaluation before production. The offline exploration policy receives direct native action-outcome feedback through an optional `observe_outcome` hook, including the final action of an episode; it does not infer feedback from historical frame hashes.
+A successful visual rule is eligible for evaluation when its proposed predicate actually matches the observation and the independently supplied reward is positive. Contradictory non-positive observations exclude the exact candidate. The rule is not assumed to be a universally valid game mechanic. Candidate policies are evaluated without LLM assistance or training writes on fixed benchmark seeds; improvement, terminal success and complete reward observations are required for promotion. Promotion checks that the evaluated champion has not changed. Proxy rewards are recorded separately and excluded from candidate qualification; grouped hypothesis outcomes are descriptive, not calibrated truth. Evaluation seeds are profile-scoped. Some fixtures repeat states modulo the seed; disjoint seed numbers alone do not imply unseen mechanics or states. The benchmark is small and must be replaced with robust held-out evaluation before production. The offline exploration policy receives direct native action-outcome feedback through an optional `observe_outcome` hook, including the final action of an episode; it does not infer feedback from historical frame hashes.
 
 ## Controlled experiment contract
 
