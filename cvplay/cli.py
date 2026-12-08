@@ -71,7 +71,7 @@ def _main(argv=None):
     credit_eval.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
     credit_eval.add_argument("--split", choices=("development", "holdout"), default="holdout")
     credit_eval.add_argument("--steps", type=int, default=40)
-    credit_eval.add_argument("--checkpoint", help="Evaluate a frozen checkpoint instead of current training state")
+    credit_eval.add_argument("--checkpoint", help="Evaluate a frozen checkpoint ID or selected instead of current training state")
     for command in ("checkpoint-save", "checkpoint-list", "checkpoint-select"):
         cp = sub.add_parser(command, help="Manage immutable offline credit-policy snapshots")
         cp.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
