@@ -123,3 +123,121 @@ def test_custom_seeds_rejected_by_experiments(tmp_path):
     spec = Experiment("stages","test",skill,"positive_reward",49,3)
     with pytest.raises(ValueError, match="overlap"):
         store.enqueue(spec)
+
+
+def test_http_request_counter_ignores_dynamic_mock(tmp_path):
+    from unittest.mock import Mock
+    from cvplay.core import Decision
+    from cvplay.engine import run_episode
+    model = Mock()
+    model.decide.return_value = Decision(Action("s"))
+    result = run_episode(DemoGame(), Profile(tmp_path), model, "test", max_steps=1)
+    assert result.model_calls == 1 and result.http_requests == 0
+
+
+def test_http_retry_budget_and_deadline(monkeypatch):
+    from urllib.error import URLError
+    model = OpenAIModel("http://localhost:1234/v1","test",max_calls=2,retries=5)
+    monkeypatch.setattr("cvplay.models.time.sleep", lambda _: None)
+    def fail(*args, **kwargs):
+        raise URLError("private credential")
+    monkeypatch.setattr(model.opener,"open",fail)
+    obs = Observation.from_image(Image.new("RGB",(2,2)))
+    with pytest.raises(ModelRequestError, match="connection error") as err:
+        model.decide(obs,("a",),[],"test")
+    assert model.calls == 2 and "private credential" not in str(err.value)
+    model = OpenAIModel("http://localhost:1234/v1","test",deadline=1)
+    def throttled(*args, **kwargs):
+        raise HTTPError(model.url,429,"",{"Retry-After":"60"},BytesIO())
+    monkeypatch.setattr(model.opener,"open",throttled)
+    with pytest.raises(ModelRequestError,match="retry exceeds deadline"):
+        model.decide(obs,("a",),[],"test")
+    assert model.calls == 1
+
+
+def test_real_local_http_contract():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+    import base64
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def respond(self,status,payload):
+            body=json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def do_GET(self):
+            if self.headers.get("Authorization") != "Bearer local-test":
+                self.respond(401,{})
+            else:
+                self.respond(200,{"data":[{"id":"test"}]})
+        def do_POST(self):
+            if self.headers.get("Authorization") != "Bearer local-test":
+                self.respond(401,{})
+                return
+            data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert data["response_format"] == {"type":"json_object"}
+            url=data["messages"][1]["content"][1]["image_url"]["url"]
+            with Image.open(BytesIO(base64.b64decode(url.split(",",1)[1]))) as image:
+                color="red" if image.getpixel((0,0)) == (255,0,0) else "blue"
+            self.respond(200,{"choices":[{"message":{"content":json.dumps({"color":color})}}]})
+
+    server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+    thread=Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        model=OpenAIModel(f"http://127.0.0.1:{server.server_port}/v1","test","local-test",
+                          structured_json=True,timeout=5,max_calls=3)
+        result=model.check()
+        assert result["listed"] and result["vision_probe_passed"] and result["requests"] == 3
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_composite_batch_matching_and_compaction():
+    from cvplay.core import matching_skills, compact_skills
+    a=Skill(0,0,(255,0,0),0,Action("a"))
+    b=Skill(1,1,(255,0,0),0,Action("a"))
+    composite=Skill(a.x,a.y,a.rgb,a.tolerance,a.action,(b,))
+    frame=Observation.from_image(Image.new("RGB",(2,2),"red"))
+    assert matching_skills(frame,[a,composite]) == [a,composite]
+    assert compact_skills([a,composite]) == [a]
+
+
+def test_opt_in_efficiency_promotion_end_to_end(tmp_path):
+    from cvplay.core import Decision
+    profile=Profile(tmp_path)
+    skills=[Skill(.5,.5,rgb,0,Action(key)) for rgb,key in zip(DemoGame.colors,("s","d","a"))]
+    first=skills[0]
+    extra=Skill(first.x,first.y,first.rgb,0,first.action,
+                (Skill(.25,.25,first.rgb,0,first.action),))
+    for i,skill in enumerate(skills+[extra]):
+        profile.record("session",i,"a","b",skill.action.key,"",1,skill)
+    version=profile.promote(skills+[extra],3,0)
+
+    class Stop:
+        def decide(self,*args):
+            return Decision(None)
+
+    result=train_iteration(DemoGame,profile,Stop(),"test",episodes=1,allow_efficient_ties=True)
+    assert result["baseline"] == result["candidate_score"] == 3
+    assert result["promoted"] > version
+    assert len(profile.champion()[1]) == 3
+
+
+def test_explicit_training_seed_advances_cursor(tmp_path):
+    profile=Profile(tmp_path)
+    assert profile.reserve_training_seeds(2,(100,),explicit=20) == 20
+    assert Profile(tmp_path).reserve_training_seeds(2,(100,)) == 22
+
+
+def test_json_rejects_overflow_and_nested_duplicates():
+    for text in ('{"x":1e999}', '{"skill":{"x":1,"x":2}}'):
+        with pytest.raises(ValueError):
+            parse_object(text)

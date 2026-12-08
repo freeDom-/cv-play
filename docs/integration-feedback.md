@@ -21,16 +21,16 @@ in a URL path or model name. `model-show` and `model-clear` inspect/remove the
 configuration. Registration does not send screenshots. Existing explicit
 train-demo endpoint flags remain an opt-in to synthetic screenshot requests;
 stored configurations require --authorize (or --offline). Live/tool commands
-retain explicit authorization. model-check sends only a synthetic red image;
+retain explicit authorization. model-check sends only two synthetic solid-color images;
 the probe is evidence, not proof of general vision support. Some gateways omit
 /models, so listing failures other than authentication do not prevent the probe.
 
 Timeout (default CLI 120s), retry count (2), and request deadline (300s) are
 configurable. Every physical attempt consumes the request budget. HTTP 408,
 429, 500, 502, 503, 504 and connection failures may retry; 401/403 do not.
-Numeric Retry-After is respected within the deadline. The urllib socket timeout
+Numeric and HTTP-date Retry-After are respected within the deadline. The urllib socket timeout
 is per blocking operation, not a hard wall-clock interrupt of DNS or a slow
-stream; the deadline is checked around attempts and reads. Structured JSON is
+stream; the deadline is checked around attempts and between bounded response chunks. Structured JSON is
 opt-in via --structured-json; strict, single fenced and unambiguous single-object
 responses are accepted, but every decision/source still requires schema and
 allowlist validation. Invalid responses fail closed, not retried automatically.
@@ -57,15 +57,19 @@ the pinned evaluation seeds. The default remains four seeds. Existing profiles
 cannot establish independent historical seed use; use a fresh profile for custom
 benchmarks. Different seed numbers do not imply independent mechanics; these
 fixtures remain deterministic. Full state-space/held-out mechanics evaluation
-is still needed. Explicit programmatic training seeds remain supported.
+is still needed. Explicit programmatic training seeds remain supported for intentional replay; they advance the persistent cursor. Upgraded legacy profiles with evidence but no cursor start at 1,000,000 to avoid the old CLI's small seed ranges. Historical programmatic seeds remain unknown.
 
 Promotion requires all candidate episodes terminal, no unknown rewards, and no
 per-seed score regression. Default tied candidates are retained as before.
 --allow-efficient-ties permits strictly fewer steps or skills without per-seed
-reward/step regression or increased skill count. `versions` lists history and
+reward/step regression or increased skill count. This opt-in also removes logically redundant same-action conjunctions without tuning against the benchmark. `versions` lists history and
 `rollback VERSION --confirm` appends an audited copy of a historical champion,
 rather than deleting or mutating previous versions.
 
 The user's local tic-tac-toe files were not provided; this change adds regression
 tests for generic composite recognition rather than reproducing those files.
 Native Windows and real Strata validation are still required.
+
+## Review corrections
+
+HTTP counters are optional for non-gateway models. Loopback requests bypass environment proxies; TLS errors fail without retries. Live model deadlines are capped at the existing 35-second freshness limit. Composite matching decodes each observation once per arbitration. A local HTTP server test exercises authentication, the image payload, and JSON mode without external credentials. Provider diagnostics use two distinct synthetic colors. The socket deadline remains cooperative (DNS and one blocking read are not forcibly cancelled).

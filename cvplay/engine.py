@@ -5,10 +5,18 @@ from dataclasses import dataclass
 import time
 
 from .actions import action_dict, capabilities_for
-from .core import Action, Decision, Environment, Model, Skill
+from .core import Action, Decision, Environment, Model, Skill, matching_skills, compact_skills
 from .storage import Profile, Recording
 from .analysis import analyze_session
 from .objectives import VisualObjective
+
+
+def _http_requests(model):
+    # The Model protocol does not require gateway counters. In particular,
+    # hasattr() is not sufficient for dynamic proxies or unittest.mock.Mock.
+    value = getattr(model, "calls", None)
+    decisions = getattr(model, "decisions", None)
+    return value if type(value) is int and value >= 0 and type(decisions) is int else 0
 
 
 # Four seeds cover every starting state of both current reference fixtures.
@@ -33,16 +41,17 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 objective: VisualObjective | None = None, tool=None, refresh_unchanged=False) -> Result:
     rec = None
     try:
-        if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
+        if type(max_steps) is not int or not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
             raise ValueError("Invalid execution limits")
         if refresh_unchanged and (mode not in ("train", "evaluate") or tool is not None):
             raise ValueError("Freshness renewal is limited to resettable training/evaluation")
-        request_start = getattr(model, "calls", 0) if hasattr(model, "decisions") else 0
+        request_start = _http_requests(model)
         caps = capabilities_for(env)
         skills = list(skills or [])
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
-                  max_steps=max_steps, objective=objective.describe() if objective else None,
+                  max_steps=max_steps, max_age=max_age, refresh_unchanged=refresh_unchanged,
+                  objective=objective.describe() if objective else None,
                   tool=tool.describe() if tool else None, action_capabilities=caps.describe())
         total, known, terminal, calls, steps, unknown = 0.0, False, False, 0, 0, 0
         tool_calls = 0
@@ -53,7 +62,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                   terminal_source="visual_proxy" if objective else "unknown", geometry=obs.geometry)
         for step in range(0 if terminal else max_steps):
             before = rec.frame(obs)
-            matches = [s for s in skills if s.action.key in env.allowed_keys and s.matches(obs)]
+            matches = matching_skills(obs, [s for s in skills if s.action.key in env.allowed_keys])
             keys = {s.action.key for s in matches}
             if len(keys) == 1:
                 decision = Decision(Action(next(iter(keys))))
@@ -135,7 +144,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             obs = after
             if terminal:
                 break
-        requests = getattr(model, "calls", 0) - request_start if hasattr(model, "decisions") else 0
+        requests = max(0, _http_requests(model) - request_start)
         result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls, requests)
         rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls, http_requests=requests)
         return result
@@ -143,7 +152,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         try:
             if rec is not None:
                 rec.event("session_error", error_type=type(exc).__name__,
-                          http_requests=getattr(model, "calls", 0)-request_start if hasattr(model, "decisions") else 0)
+                          http_requests=max(0, _http_requests(model)-request_start), model_calls=calls)
         except Exception:
             pass
         raise
@@ -153,13 +162,14 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
 
 def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episodes=3, max_steps=20, seed=None,
                     max_age=30, evaluation_seeds=None, allow_efficient_ties=False) -> dict:
-    if not 1 <= episodes <= 100:
+    if type(episodes) is not int or not 1 <= episodes <= 100:
         raise ValueError("Invalid episode count")
+    if type(max_steps) is not int or not 1 <= max_steps <= 1000 or not 0 < max_age <= 120:
+        raise ValueError("Invalid execution limits")
+    if seed is not None and (type(seed) is not int or not 0 <= seed <= 10**9-episodes):
+        raise ValueError("Invalid training seed")
     evaluation_seeds = profile.evaluation_seeds(EVALUATION_SEEDS, evaluation_seeds)
-    if seed is None:
-        seed = profile.reserve_training_seeds(episodes, evaluation_seeds)
-    if type(seed) is not int or not 0 <= seed <= 10**9 or set(range(seed, seed + episodes)).intersection(evaluation_seeds):
-        raise ValueError("Training seeds overlap evaluation seeds")
+    seed = profile.reserve_training_seeds(episodes, evaluation_seeds, explicit=seed)
     version, champion = profile.champion()
     def create(seed):
         env = factory()
@@ -176,6 +186,8 @@ def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episo
         training.append(run_episode(env, profile, model, goal, learn=True, max_steps=max_steps, mode="train",
                                     max_age=max_age, refresh_unchanged=True))
     candidate = profile.candidates()
+    if allow_efficient_ties:
+        candidate = compact_skills(candidate)
     # Fixed disjoint evaluation seeds; policies frozen, no LLM and no knowledge writes.
     def evaluate(skills):
         results = []
@@ -195,13 +207,16 @@ def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episo
            all(o.terminal for o in old) and all(n.steps <= o.steps for o,n in zip(old,new)) and
            efficient[3] <= efficient[2] and
            (efficient[1] < efficient[0] or efficient[3] < efficient[2]))
-    if (score > baseline or tie) and no_regression and all(r.terminal for r in new):
+    if (score > baseline or tie) and no_regression and candidate and all(r.terminal for r in new):
         promoted = profile.promote(candidate, score, baseline, expected_version=version,
                                    efficiency=efficient if tie else None,
                                    benchmark=dict(seeds=evaluation_seeds,
                                                   baseline_sessions=[r.session for r in old],
                                                   candidate_sessions=[r.session for r in new]))
-    return {"training_seeds": list(range(seed,seed+episodes)), "evaluation_seeds": list(evaluation_seeds),
+    return {"promotion_gate": dict(all_terminal=all(r.terminal for r in new), no_regression=no_regression,
+                                   efficiency_improvement=tie, baseline_steps=efficient[0], candidate_steps=efficient[1],
+                                   baseline_skills=efficient[2]),
+            "training_seeds": list(range(seed,seed+episodes)), "evaluation_seeds": list(evaluation_seeds),
             "http_requests": sum(r.http_requests for r in training), "training_sessions": [r.session for r in training], "baseline": baseline,
             "candidate_score": score, "candidate_skills": len(candidate), "promoted": promoted,
             "baseline_sessions": [r.session for r in old], "candidate_sessions": [r.session for r in new],

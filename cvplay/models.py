@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import base64
 import json
+import math
+import http.client
+import ssl
 import random
 import re
 import time
@@ -10,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 
 from .core import Decision, Observation
 
@@ -24,12 +27,12 @@ class NoRedirect(HTTPRedirectHandler):
 
 class ModelRequestError(RuntimeError):
     """Sanitized gateway failure; never expose response bodies or credentials."""
+    def __init__(self, message, *, status=None):
+        super().__init__(message)
+        self.status = status
 
 
-def parse_object(content):
-    if not isinstance(content, str):
-        raise ValueError("Expected textual JSON response")
-
+def _json_decoder():
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -41,7 +44,20 @@ def parse_object(content):
     def invalid_constant(value):
         raise ValueError("Non-finite JSON value")
 
-    decoder = json.JSONDecoder(object_pairs_hook=unique, parse_constant=invalid_constant)
+    def finite_float(value):
+        result = float(value)
+        if not math.isfinite(result):
+            raise ValueError("Non-finite JSON value")
+        return result
+
+    return json.JSONDecoder(object_pairs_hook=unique, parse_constant=invalid_constant,
+                            parse_float=finite_float)
+
+
+def parse_object(content):
+    if not isinstance(content, str):
+        raise ValueError("Expected textual JSON response")
+    decoder = _json_decoder()
     text = content.strip()
     fence = re.fullmatch(r"\x60{3}(?:json)?\s*\n(.*?)\n\s*\x60{3}", text, re.DOTALL | re.IGNORECASE)
     if fence:
@@ -68,15 +84,22 @@ def parse_object(content):
 class OpenAIModel:
     def __init__(self, base_url: str, model: str, api_key: str = "", timeout: float = 30, max_calls: int = 100, *,
                  retries: int = 2, deadline: float = 300, structured_json: bool = False):
+        if not isinstance(base_url, str) or any(c.isspace() or ord(c) < 32 for c in base_url):
+            raise ValueError("Invalid API endpoint")
         parsed = urlsplit(base_url)
+        # Accessing port validates invalid or out-of-range explicit ports.
+        _ = parsed.port
         if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("Invalid API endpoint")
         if parsed.scheme == "http" and api_key and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("Refusing to send credentials over non-local HTTP")
+        if not isinstance(api_key,str) or any(ord(c) < 32 or ord(c) == 127 for c in api_key):
+            raise ValueError("Invalid API credential format")
         if (not isinstance(model, str) or not model.strip() or len(model) > 256 or
-                not 0 < timeout <= 300 or not 0 < max_calls <= 10000 or
+                type(timeout) not in (int,float) or not 0 < timeout <= 300 or
+                type(max_calls) is not int or not 0 < max_calls <= 10000 or
                 type(retries) is not int or not 0 <= retries <= 5 or
-                not 0 < deadline <= 600 or type(structured_json) is not bool):
+                type(deadline) not in (int,float) or not 0 < deadline <= 600 or type(structured_json) is not bool):
             raise ValueError("Invalid model settings")
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model, self.api_key, self.timeout, self.max_calls = model, api_key, timeout, max_calls
@@ -84,7 +107,11 @@ class OpenAIModel:
         self.decisions = 0
         self.retries, self.deadline, self.structured_json = retries, deadline, structured_json
         self.endpoint_label = f"{parsed.scheme}://{parsed.netloc}"
-        self.opener = build_opener(NoRedirect())
+        # Loopback requests must not send local gateway credentials to a proxy.
+        handlers = [NoRedirect()]
+        if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+            handlers.append(ProxyHandler({}))
+        self.opener = build_opener(*handlers)
 
     def _request(self, req):
         end = time.monotonic() + self.deadline
@@ -96,14 +123,26 @@ class OpenAIModel:
                 raise ModelRequestError("Model request deadline exceeded")
             self.calls += 1
             retry_after = 0.0
+            status = None
             try:
                 with self.opener.open(req, timeout=min(self.timeout, remaining)) as response:
-                    data = response.read(1024 * 1024 + 1)
-                if time.monotonic() > end:
-                    raise ModelRequestError("Model request deadline exceeded")
-                if len(data) > 1024 * 1024:
-                    raise ModelRequestError("Model response too large")
-                return data
+                    # read1 returns after at most one underlying buffered read.
+                    # Check the wall clock between chunks instead of allowing an
+                    # endless trickle to keep one large read alive indefinitely.
+                    data = bytearray()
+                    read = getattr(response, "read1", response.read)
+                    while True:
+                        if time.monotonic() >= end:
+                            raise ModelRequestError("Model request deadline exceeded")
+                        chunk = read(min(65536, 1024*1024+1-len(data)))
+                        if not chunk:
+                            break
+                        data.extend(chunk)
+                        if len(data) > 1024*1024:
+                            raise ModelRequestError("Model response too large")
+                    if time.monotonic() >= end:
+                        raise ModelRequestError("Model request deadline exceeded")
+                return bytes(data)
             except HTTPError as exc:
                 status = exc.code
                 hint = ("; check CV_PLAY_API_KEY or the configured credential environment variable"
@@ -111,23 +150,26 @@ class OpenAIModel:
                 message = f"Model endpoint {self.endpoint_label}: HTTP {status}{hint}"
                 transient = status in (408, 429, 500, 502, 503, 504)
                 try:
-                    retry_after = max(0.0, float(exc.headers.get("Retry-After", "0")))
-                except (TypeError, ValueError, AttributeError):
+                    header = exc.headers.get("Retry-After", "0") if exc.headers else "0"
                     try:
-                        retry_after = max(0.0, (parsedate_to_datetime(exc.headers.get("Retry-After", "")) -
-                                               datetime.now(timezone.utc)).total_seconds())
-                    except (TypeError, ValueError, AttributeError, OverflowError):
-                        retry_after = 0.0
+                        retry_after = float(header)
+                    except (TypeError, ValueError):
+                        retry_after = (parsedate_to_datetime(header) - datetime.now(timezone.utc)).total_seconds()
+                    retry_after = max(0.0, retry_after) if math.isfinite(retry_after) else 0.0
+                except (TypeError, ValueError, AttributeError, OverflowError):
+                    retry_after = 0.0
                 finally:
                     exc.close()
-            except (URLError, TimeoutError, ConnectionError) as exc:
-                message = f"Model endpoint {self.endpoint_label}: connection error or timeout"
-                transient = True
+            except (URLError, TimeoutError, ConnectionError, http.client.IncompleteRead, ssl.SSLError) as exc:
+                reason = exc.reason if isinstance(exc, URLError) else exc
+                transient = not isinstance(reason, ssl.SSLError)
+                message = f"Model endpoint {self.endpoint_label}: " + (
+                    "TLS error" if not transient else "connection error or timeout")
             if not transient or attempt == self.retries or self.calls >= self.max_calls:
-                raise ModelRequestError(message) from None
+                raise ModelRequestError(message, status=status) from None
             delay = max(retry_after, min(8.0, .5 * 2**attempt) * random.uniform(.8, 1.2))
             if delay >= end - time.monotonic():
-                raise ModelRequestError(message + "; retry exceeds deadline")
+                raise ModelRequestError(message + "; retry exceeds deadline", status=status) from None
             time.sleep(delay)
         raise AssertionError("Unreachable retry state")
 
@@ -145,19 +187,24 @@ class OpenAIModel:
         listing_error = None
         req = Request(self.url.rsplit("/", 1)[0] + "/models", headers=self._headers())
         try:
-            listing = json.loads(self._request(req))
+            listing = _json_decoder().decode(self._request(req).decode("utf-8").strip())
+            if not isinstance(listing,dict) or not isinstance(listing.get("data"),list):
+                raise ValueError("Invalid listing schema")
             listed = any(isinstance(item, dict) and item.get("id") == self.model
                          for item in listing["data"])
         except ModelRequestError as exc:
-            if "HTTP 401" in str(exc) or "HTTP 403" in str(exc):
+            if exc.status == 401:
                 raise
             listing_error = str(exc)
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             listing_error = "Invalid model listing response"
-        frame = Observation.from_image(Image.new("RGB", (32, 32), "red"))
-        result = self._chat(frame, {}, "Identify the image color. Return JSON with field color.", 100)
+        probes = []
+        for color in ("red", "blue"):
+            frame = Observation.from_image(Image.new("RGB", (32, 32), color))
+            result = self._chat(frame, {}, "Identify the image color. Return JSON with field color.", 100)
+            probes.append(result == {"color": color})
         return dict(model=self.model, endpoint=self.endpoint_label, listed=listed,
-                    listing_error=listing_error, vision_probe_passed=result == {"color": "red"},
+                    listing_error=listing_error, vision_probe_passed=all(probes), vision_probes=probes,
                     structured_json_requested=self.structured_json, requests=self.calls,
                     elapsed_seconds=round(time.monotonic()-started, 3))
 
@@ -174,10 +221,10 @@ class OpenAIModel:
         req = Request(self.url, json.dumps(payload).encode(), self._headers(), method="POST")
         data = self._request(req)
         try:
-            result = json.loads(data)
+            result = _json_decoder().decode(data.decode("utf-8").strip())
             content = result["choices"][0]["message"]["content"]
             return parse_object(content)
-        except (ValueError, KeyError, IndexError, TypeError):
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
             raise ModelRequestError("Invalid or ambiguous JSON model response") from None
 
     def decide(self, obs: Observation, allowed_keys: tuple[str, ...], history: list[dict], goal: str) -> Decision:

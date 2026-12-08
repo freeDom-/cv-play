@@ -133,6 +133,26 @@ class Skill:
         return cls(raw["x"], raw["y"], tuple(raw["rgb"]), raw["tolerance"], Action(raw["key"]))
 
 
+def matching_skills(obs: Observation, skills: list[Skill]) -> list[Skill]:
+    """Decode once per frame, even when many skills share the same predicates."""
+    points = tuple(dict.fromkeys((p.x, p.y) for s in skills for p in (s,) + s.additional))
+    if not points:
+        return []
+    pixels = dict(zip(points, obs.pixels(points)))
+    return [s for s in skills if all(
+        all(abs(a-b) <= p.tolerance for a,b in zip(pixels[p.x,p.y],p.rgb))
+        for p in (s,) + s.additional)]
+
+
+def compact_skills(skills: list[Skill]) -> list[Skill]:
+    """Remove only logically redundant same-action conjunctions; no benchmark tuning."""
+    predicates = [frozenset((p.x,p.y,p.rgb,p.tolerance) for p in (s,) + s.additional) for s in skills]
+    return [s for i,s in enumerate(skills) if not any(
+        i != j and s.action == other.action and
+        (predicates[j] < predicates[i] or (predicates[j] == predicates[i] and j < i))
+        for j,other in enumerate(skills))]
+
+
 @dataclass(frozen=True)
 class Decision:
     action: Action | ExtendedAction | None

@@ -168,7 +168,7 @@ def _main(argv=None):
     elif args.command == "model-clear":
         profile.set_setting("model_config", None)
     elif args.command == "model-check":
-        result = configured_model(profile, args, max_calls=12).check()
+        result = configured_model(profile, args, max_calls=18).check()
         print(json.dumps(result, indent=2))
         if not result["vision_probe_passed"]:
             raise SystemExit(1)
@@ -279,6 +279,8 @@ def _main(argv=None):
     elif args.command == "train-demo":
         if not 1 <= args.iterations <= 20 or not 1 <= args.episodes <= 100:
             parser.error("Iterations or episodes outside limits")
+        if not 1 <= args.max_calls <= 10000:
+            parser.error("Invalid model request budget")
         if args.offline and (args.endpoint or args.model or args.authorize):
             parser.error("--offline cannot be combined with endpoint selection or authorization")
         if bool(args.endpoint) != bool(args.model):
@@ -286,6 +288,8 @@ def _main(argv=None):
         if not 0 < args.max_age <= 120:
             parser.error("Invalid observation age")
         stored = profile.setting("model_config")
+        if args.authorize and not (stored or args.endpoint):
+            parser.error("No model configured; register one or supply endpoint and model")
         if stored and not (args.offline or args.authorize or args.endpoint):
             parser.error("Stored model: use --authorize to send screenshots or --offline")
         model = (configured_model(profile, args, max_calls=args.max_calls)
@@ -316,6 +320,8 @@ def _main(argv=None):
         from .windows import WindowsGame
         from .objectives import VisualObjective
         objective = VisualObjective.load(args.objective) if args.objective else None
+        if not 1 <= args.steps <= 1000:
+            parser.error("Invalid live step limit")
         model = configured_model(profile, args, max_calls=min(10000, args.steps * 6))
         from .actions import ActionCapabilities
         keys = tuple(k.strip().lower() for k in args.keys.split(",") if k.strip())

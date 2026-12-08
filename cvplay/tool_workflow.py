@@ -111,8 +111,14 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
             # Only development labels and one development screenshot are sent.
             feedback = dict(example=failed, cases=[dict(expected=d["expected"], keys=d["keys"], **r)
                                                     for d,r in zip(dev,results)])
-            replacement = checked_source(model.repair_tool(development[failed].frame, development[failed].keys,
-                                                           source, feedback, goal))
+            from .engine import _http_requests
+            request_start = _http_requests(model)
+            try:
+                replacement = checked_source(model.repair_tool(development[failed].frame, development[failed].keys,
+                                                               source, feedback, goal))
+            finally:
+                store.event(run, dict(stage="model_request", attempt=attempt+1,
+                                      http_requests=max(0,_http_requests(model)-request_start)))
             if replacement in seen:
                 return store.finish(run, "failed", dict(reason="repeated_source", candidate=ident, repairs=attempt+1))
             seen.add(replacement)

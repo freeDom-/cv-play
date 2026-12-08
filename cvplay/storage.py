@@ -97,18 +97,31 @@ class Profile:
             db.execute("INSERT INTO metadata VALUES ('evaluation_seeds',?)", (canonical(current),))
             return current
 
-    def reserve_training_seeds(self, count, excluded):
+    def reserve_training_seeds(self, count, excluded, *, explicit=None):
         if type(count) is not int or not 1 <= count <= 100:
             raise ValueError("Invalid training seed count")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT value FROM metadata WHERE key='training_seed_cursor'").fetchone()
-            start = int(row[0]) if row else 0
-            while any(start <= seed < start+count for seed in excluded):
-                start = max(seed for seed in excluded if start <= seed < start+count)+1
+            # Legacy CLI runs reused small seeds; begin in a separate range for
+            # pre-upgrade profiles with historical evidence or champion versions.
+            cursor = int(row[0]) if row else (
+                1_000_000 if (db.execute("SELECT 1 FROM evidence LIMIT 1").fetchone() or
+                              db.execute("SELECT 1 FROM versions LIMIT 1").fetchone()) else 0)
+            if explicit is not None:
+                if type(explicit) is not int or not 0 <= explicit <= 10**9-count:
+                    raise ValueError("Invalid training seed")
+                start = explicit
+                if any(start <= seed < start+count for seed in excluded):
+                    raise ValueError("Training seeds overlap evaluation seeds")
+            else:
+                start = cursor
+                while any(start <= seed < start+count for seed in excluded):
+                    start = max(seed for seed in excluded if start <= seed < start+count)+1
             if start+count > 10**9:
                 raise ValueError("Training seed space exhausted")
-            db.execute("INSERT OR REPLACE INTO metadata VALUES ('training_seed_cursor',?)", (str(start+count),))
+            db.execute("INSERT OR REPLACE INTO metadata VALUES ('training_seed_cursor',?)",
+                       (str(max(cursor,start+count)),))
             return start
 
     def versions(self):
@@ -174,7 +187,7 @@ class Profile:
     def promote(self, skills: list[Skill], score: float, baseline: float, *, expected_version=_UNSET,
                 efficiency=None, benchmark=None) -> int:
         # Ties are allowed only through an explicit, strict efficiency improvement.
-        tie = (efficiency is not None and len(efficiency) == 4 and
+        tie = (isinstance(efficiency, (tuple,list)) and len(efficiency) == 4 and
                all(type(n) is int and n >= 0 for n in efficiency) and
                efficiency[1] <= efficiency[0] and efficiency[3] <= efficiency[2] and
                (efficiency[1] < efficiency[0] or efficiency[3] < efficiency[2]))
@@ -186,6 +199,12 @@ class Profile:
             current = db.execute("SELECT MAX(id) FROM versions").fetchone()[0]
             if expected_version is not _UNSET and current != expected_version:
                 raise RuntimeError("Champion changed during evaluation; retry training")
+            if score == baseline:
+                if current is None or expected_version is _UNSET:
+                    raise ValueError("Efficiency promotion requires a pinned champion")
+                previous = db.execute("SELECT skills FROM versions WHERE id=?", (current,)).fetchone()
+                if len(json.loads(previous[0])) != efficiency[2] or len(skills) != efficiency[3]:
+                    raise ValueError("Efficiency metrics disagree with skill counts")
             cursor = db.execute("INSERT INTO versions(created,skills,score,baseline) VALUES (?,?,?,?)", (time.time(), canonical([s.to_dict() for s in skills]), score, baseline))
             db.execute("INSERT INTO version_events VALUES (?,?)", (cursor.lastrowid,
                        canonical(dict(reason="efficiency" if score == baseline else "reward",
