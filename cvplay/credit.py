@@ -28,6 +28,8 @@ SESSION = re.compile(r"[a-f0-9]{32}")
 
 
 def action_pool(obs, caps):
+    if not caps.extended:
+        return tuple(Action(key) for key in caps.keys[:MAX_OPTIONS])
     # General multiscale spatial sampling, independent of game rules/layout.
     # Interleave these coarse grids with the existing visual proposals.
     candidates = []
@@ -137,9 +139,12 @@ class CreditPolicy:
 
 class CreditStore:
     """Atomic episode audit and cumulative values, separate from champion evidence."""
-    def __init__(self, profile, game, caps, *, create=True):
+    def __init__(self, profile, game, caps, *, create=True, provider=None):
         self.profile = profile
-        self.scope = canonical(dict(game=game, capabilities=caps.describe(), gamma=GAMMA, schema_version=1))
+        scope = dict(game=game, capabilities=caps.describe(), gamma=GAMMA, schema_version=1)
+        if provider is not None:
+            scope["provider"] = provider
+        self.scope = canonical(scope)
         self.caps = caps
         profile.check_environment(game)
         if not create:
@@ -238,21 +243,26 @@ def _episode(factory, profile, policy, seed, goal, caps, steps, training):
                        expected_capabilities=caps, refresh_unchanged=training)
 
 
-def _settings(game, steps):
+def _settings(game, steps, external=False):
     from .benchmarks import BENCHMARKS
-    if game not in BENCHMARKS or type(steps) is not int or not 1 <= steps <= MAX_STEPS:
+    if external:
+        from .external_games import EXTERNAL_GAMES
+        registry = EXTERNAL_GAMES
+    else:
+        registry = BENCHMARKS
+    if game not in registry or type(steps) is not int or not 1 <= steps <= MAX_STEPS:
         raise ValueError("Invalid credit game or step budget")
-    factory,goal = BENCHMARKS[game]
-    return factory,goal,capabilities_for(factory)
+    factory,goal = registry[game]
+    return factory,goal,capabilities_for(factory),factory.scope() if external else None
 
 
-def train_credit(profile, game, *, episodes=16, max_steps=40):
+def train_credit(profile, game, *, episodes=16, max_steps=40, external=False):
     from .benchmark_games import SPLIT_SEEDS
     if type(episodes) is not int or not 1 <= episodes <= 100:
         raise ValueError("Invalid credit episode count")
-    factory,goal,caps = _settings(game,max_steps)
+    factory,goal,caps,provider = _settings(game,max_steps,external)
     profile.bind_environment(game)
-    store = CreditStore(profile,game,caps)
+    store = CreditStore(profile,game,caps,provider=provider)
     revision, values = store.snapshot()
     if revision + episodes > MAX_EPISODES:
         raise ValueError("Credit episode budget exhausted")
@@ -274,12 +284,12 @@ def train_credit(profile, game, *, episodes=16, max_steps=40):
                 accepted=sum(row["accepted"] for row in rows),promotion=False)
 
 
-def evaluate_credit(profile, game, *, split="holdout", max_steps=40):
+def evaluate_credit(profile, game, *, split="holdout", max_steps=40, external=False):
     from .benchmark_games import SPLIT_SEEDS
     if split not in ("development","holdout"):
         raise ValueError("Invalid credit evaluation split")
-    factory,goal,caps = _settings(game,max_steps)
-    revision,values = CreditStore(profile,game,caps,create=False).snapshot()
+    factory,goal,caps,provider = _settings(game,max_steps,external)
+    revision,values = CreditStore(profile,game,caps,create=False,provider=provider).snapshot()
     arms = {"baseline":{}, "candidate":values}
     rows = {name:[] for name in arms}
     with TemporaryDirectory(prefix="cv-play-credit-") as root:
