@@ -298,7 +298,11 @@ def evaluate_credit(profile, game, *, split="holdout", max_steps=40, external=Fa
         if external:
             raise ValueError("Checkpoints v1 support built-in credit environments only")
         from .checkpoints import CheckpointStore
-        revision,values = CheckpointStore(profile,game).load(checkpoint)
+        store = CheckpointStore(profile,game)
+        if checkpoint == "selected":
+            checkpoint,revision,values = store.load_selected()
+        else:
+            revision,values = store.load(checkpoint)
     arms = {"baseline":{}, "candidate":values}
     rows = {name:[] for name in arms}
     with TemporaryDirectory(prefix="cv-play-credit-") as root:
