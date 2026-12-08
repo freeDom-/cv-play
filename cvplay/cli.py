@@ -49,12 +49,12 @@ def _main(argv=None):
         knowledge = sub.add_parser(command,help="Inspect or explicitly export candidate-only global declarative skills")
         knowledge.add_argument("--library",type=Path,required=True)
         if command=="knowledge-export":
-            knowledge.add_argument("--game",choices=("stages","gates","targets","platformer","workshop"),required=True)
+            knowledge.add_argument("--game",choices=game_choices,required=True)
             knowledge.add_argument("--version",type=int,required=True)
         elif command=="knowledge-list":
-            knowledge.add_argument("--source-game",choices=("stages","gates","targets","platformer","workshop"))
+            knowledge.add_argument("--source-game",choices=game_choices)
         else:
-            knowledge.add_argument("--target-game",choices=("stages","gates","targets","platformer","workshop"),required=True)
+            knowledge.add_argument("--target-game",choices=game_choices,required=True)
             knowledge.add_argument("screenshot",type=Path)
     replay_import = sub.add_parser("replay-import", help="Import a completed local training recording")
     replay_import.add_argument("session")
