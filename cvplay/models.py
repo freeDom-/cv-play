@@ -236,12 +236,12 @@ class OpenAIModel:
         return Decision.parse(self._chat(obs, context, SYSTEM, 800), allowed_keys)
 
     def decide_action(self, obs, capabilities, history, goal):
-        system = SYSTEM.replace("You may only request one authorized keyboard key or null to stop.", "Request only an authorized action or null to stop.").replace("Return only a JSON object with fields key, hypothesis, skill.", "For a legacy key tap, return only a JSON object with fields key, hypothesis, skill.") + (" Extended action contract v2: alternatively return {action: object or null, hypothesis: string}. "
+        system = SYSTEM.replace("You may only request one authorized keyboard key or null to stop.", "Request only an authorized action or null to stop.").replace("Return only a JSON object with fields key, hypothesis, skill.", "For a legacy key tap, return only a JSON object with fields key, hypothesis, skill.") + (" Extended action contract v2: alternatively return {action: object or null, hypothesis: string, skill: object or null}. "
                            "For hold or chord use {kind, keys: [key,...], duration_ms: 25..1000}; hold one key, chord two or three. "
                            "For move use {kind: move, point: [x,y]}; click adds button; scroll adds ticks (-3..-1 or 1..3); "
                            "drag adds end: [x,y], button and duration_ms. Coordinates are normalized captured client area. "
                            "Only advertised kinds, keys and buttons are authorized. Do not mix schemas or propose sequences. "
-                           "Legacy key/skill responses are still accepted for taps only.")
+                           "Legacy key/skill responses are still accepted for taps only. For an extended skill use {schema_version: 3, all: [{x, y, rgb, tolerance}, ...], action: same extended action}, with 1 to 16 predicates. Propose a skill only when the predicates identify the current visual state.")
         context = {"goal": goal, "action_capabilities": capabilities.describe(), "authorized_keys": capabilities.keys,
                    "current_frame_hash": obs.digest, "recent_evidence": history[-20:]}
         return capabilities.parse_decision(self._chat(obs, context, system, 1000))

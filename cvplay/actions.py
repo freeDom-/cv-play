@@ -1,7 +1,7 @@
 """Versioned, bounded action proposals. No persistent input-down state."""
 from dataclasses import dataclass
 import json
-from .core import Action, Decision
+from .core import Action, Decision, ExtendedSkill
 
 KINDS = ("hold", "chord", "move", "click", "scroll", "drag")
 BUTTONS = ("left", "right", "middle")
@@ -115,15 +115,26 @@ class ActionCapabilities:
             raise ValueError("Invalid decision")
         if "action" not in raw:
             return Decision.parse(raw, self.keys)
-        if set(raw) - {"action", "hypothesis"}:
-            raise ValueError("Extended decisions cannot include legacy key or skill")
+        if set(raw) - {"action", "hypothesis", "skill"}:
+            raise ValueError("Invalid extended decision fields")
         hypothesis = raw.get("hypothesis", "")
         if not isinstance(hypothesis, str) or len(hypothesis) > 1000:
             raise ValueError("Invalid hypothesis")
         action = ExtendedAction.parse(raw["action"]) if raw["action"] is not None else None
         if action is not None:
             self.authorize(action)
-        return Decision(action, hypothesis)
+        skill = ExtendedSkill.parse(raw["skill"]) if raw.get("skill") is not None else None
+        if skill is not None and skill.action != action:
+            raise ValueError("Skill must use proposed action")
+        return Decision(action, hypothesis, skill)
+
+
+def action_authorized(caps, action):
+    try:
+        caps.authorize(action)
+        return True
+    except ValueError:
+        return False
 
 
 def capabilities_for(env):

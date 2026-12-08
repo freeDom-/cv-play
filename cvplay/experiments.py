@@ -9,6 +9,7 @@ import uuid
 
 from .analysis import analyze_session
 from .core import Skill
+from .actions import capabilities_for, action_authorized
 from .engine import EVALUATION_SEEDS, run_episode
 from .storage import canonical
 
@@ -74,9 +75,11 @@ class ExperimentStore:
             db.execute("INSERT OR IGNORE INTO experiments VALUES (?,?, 'queued',NULL,NULL)", (ident, raw))
         return ident
 
-    def propose(self, environment, seed=20001, trials=6):
+    def propose(self, environment, seed=20001, trials=6, *, capabilities=None):
         # Validate before assigning an environment or enqueuing any proposal.
         candidates = self.profile.candidates()
+        if capabilities is not None:
+            candidates = [s for s in candidates if action_authorized(capabilities, s.action)]
         proposals = [Experiment.parse(Experiment(environment, "Candidate skill produces positive native reward",
                                        skill, "positive_reward", seed, trials).describe()) for skill in candidates]
         self.profile.check_environment(environment)
@@ -127,8 +130,8 @@ class ExperimentStore:
             env = factory()
             try:
                 env.reset(spec.seed + number)
-                if spec.skill.action.key not in env.allowed_keys:
-                    raise ValueError("Experiment key not authorized")
+                if not action_authorized(capabilities_for(env), spec.skill.action):
+                    raise ValueError("Experiment key or action not authorized")
             except BaseException:
                 env.close()
                 raise
