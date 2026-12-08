@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 import pytest
 
 from cvplay.benchmark_games import SPLIT_SEEDS
@@ -72,12 +71,18 @@ def test_planning_curriculum_real_reserved_evaluation(tmp_path,monkeypatch):
     evaluated=evaluate_planner(root,result["artifact"])
     assert set(seen)==set(SPLIT_SEEDS["holdout"])
     assert evaluated["validated"] and not evaluated["native_policy_promotion"]
+    assert evaluated["holdout_frame_overlap"]==0
     summary=evaluated["evaluation"]["summary"]
     assert summary["planner"]["success_rate"]==1 and summary["planner"]["mean_reward"]==1
     assert summary["planner"]["mean_reward"]>summary["random"]["mean_reward"]
     assert summary["planner"]["prediction_mismatches"]==0
     store=ReasoningArtifacts(root)
     payload=store.load("planning-v1",result["artifact"])
+    modified=store.load("planning-v1",result["artifact"])
+    modified["curriculum"][0]["plans"][0]["predicted_reward"]=1
+    bad_plan=store.save("planning-v1",modified)
+    with pytest.raises(ValueError,match="frozen graph"):
+        load_planner(root,bad_plan)
     payload["curriculum"][0]["next_level"]=2
     bad=store.save("planning-v1",payload)
     with pytest.raises(ValueError,match="progression"):
