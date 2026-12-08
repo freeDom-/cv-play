@@ -31,7 +31,7 @@ class ReasoningArtifacts:
         return sqlite3.connect(self.path.resolve().as_uri()+"?mode=ro",uri=True,timeout=10)
 
     def save(self,kind,payload):
-        if kind not in ("objective-v1","world-v1","simulator-v1","planning-v1") or not isinstance(payload,dict):
+        if kind not in ("objective-v1","world-v1","simulator-v1","planning-v1","transfer-v1") or not isinstance(payload,dict):
             raise ValueError("Invalid reasoning artifact")
         data=canonical(dict(kind=kind,payload=payload))
         size=len(data.encode())
