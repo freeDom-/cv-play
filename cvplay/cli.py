@@ -45,6 +45,16 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    from .external_games import EXTERNAL_GAMES
+    for command in ("external-train", "external-evaluate"):
+        external = sub.add_parser(command, help="Run an explicitly authorized offline third-party environment")
+        external.add_argument("--game", choices=tuple(EXTERNAL_GAMES), required=True)
+        external.add_argument("--steps", type=int, default=40)
+        external.add_argument("--authorize", action="store_true", required=True)
+        if command == "external-train":
+            external.add_argument("--episodes", type=int, default=100)
+        else:
+            external.add_argument("--split", choices=("development","holdout"), default="holdout")
     credit_train = sub.add_parser("credit-train", help="Learn from complete native reward trajectories")
     credit_train.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
     credit_train.add_argument("--episodes", type=int, default=16)
@@ -459,6 +469,13 @@ def _main(argv=None):
         print(json.dumps(result, indent=2))
         if not result["vision_probe_passed"]:
             raise SystemExit(1)
+    elif args.command in ("external-train", "external-evaluate"):
+        from .external_games import train_external, evaluate_external
+        if args.command == "external-train":
+            report = train_external(profile,game,episodes=args.episodes,max_steps=args.steps,authorize=args.authorize)
+        else:
+            report = evaluate_external(profile,game,split=args.split,max_steps=args.steps,authorize=args.authorize)
+        print(json.dumps(report,indent=2))
     elif args.command in ("credit-train", "credit-evaluate"):
         from .credit import train_credit, evaluate_credit
         if args.command == "credit-train":
