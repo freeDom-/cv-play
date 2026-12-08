@@ -12,7 +12,7 @@ from cvplay.core import Observation
 from cvplay.demo import DemoGame
 from cvplay.engine import run_episode
 from cvplay.neural import NeuralPolicy, encode_png
-from cvplay.neural_training import NeuralCheckpoints, evaluate_neural, fit_replay
+from cvplay.neural_training import NeuralCheckpoints, evaluate_neural, fit_replay, ReadOnlyNeuralProfile
 from cvplay.replay import ReplayStore
 from cvplay.storage import Profile
 
@@ -37,6 +37,12 @@ def test_encoder_scope_and_deterministic_initialization():
     b = create_algorithm("neural-v1",keys=("a","s"),seed=13)
     assert torch.equal(before,torch.random.get_rng_state())
     assert a.export_state()==b.export_state()
+    previous_dtype = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        assert create_algorithm("neural-v1",keys=("a","s"),seed=13).export_state()==a.export_state()
+    finally:
+        torch.set_default_dtype(previous_dtype)
     assert a.decide(obs,("a","s"),[],"")==b.decide(obs,("a","s"),[],"")
     with pytest.raises(ValueError):
         a.decide(obs,("s","a"),[],"")
@@ -46,6 +52,8 @@ def test_encoder_scope_and_deterministic_initialization():
         create_algorithm("neural-v1",keys=("f12",),seed=1)
     with pytest.raises(ValueError):
         encode_png(b"")
+    with pytest.raises(ValueError):
+        encode_png(b"not an image")
     state = a.export_state()
     name = next(iter(state))
     state[name][0] = float("nan")
@@ -79,7 +87,12 @@ def test_replay_warmstart_checkpoint_and_paired_gameplay(tmp_path):
     assert store.save(policy,metadata)==ident
     second, _ = NeuralCheckpoints(Profile(tmp_path),"stages").load(ident)
     assert second.export_state()==policy.export_state()
-    report = evaluate_neural(profile,"stages",ident,max_steps=6)
+    with closing(profile.connect()) as db:
+        evidence_before = db.execute("SELECT COUNT(*) FROM evidence").fetchone()
+    report = evaluate_neural(ReadOnlyNeuralProfile(tmp_path),"stages",ident,max_steps=6)
+    assert report["initial_baseline_verified"]
+    with closing(profile.connect()) as db:
+        assert db.execute("SELECT COUNT(*) FROM evidence").fetchone()==evidence_before
     assert report["summary"]["candidate"]["mean_reward"]==3
     assert report["summary"]["candidate"]["terminal_rate"]==1
     assert report["summary"]["candidate"]["mean_reward"]>report["summary"]["initial"]["mean_reward"]
@@ -92,3 +105,12 @@ def test_replay_warmstart_checkpoint_and_paired_gameplay(tmp_path):
         db.execute("UPDATE checkpoints SET payload=payload||' ' WHERE id=?",(ident,))
     with pytest.raises(ValueError,match="checksum"):
         store.load(ident)
+
+
+def test_missing_profile_evaluation_does_not_create_it(tmp_path):
+    from cvplay.cli import main
+    path = tmp_path/"missing"
+    with pytest.raises(SystemExit) as exc:
+        main(["--profile",str(path),"neural-evaluate","0"*64,"--game","stages"])
+    assert exc.value.code==2
+    assert not path.exists()
