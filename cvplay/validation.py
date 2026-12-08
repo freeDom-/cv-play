@@ -3,6 +3,8 @@ from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 import math
+import json
+import sqlite3
 import platform
 import statistics
 import sys
@@ -49,9 +51,9 @@ def local_validation(samples=3):
     _samples(samples)
     times = {key:[] for key in ("capture","decision","dispatch","post_capture")}
     env = DemoGame()
-    policy = create_algorithm("key-v1")
-    caps = capabilities_for(env)
     try:
+        policy = create_algorithm("key-v1")
+        caps = capabilities_for(env)
         for seed in range(samples):
             env.reset(seed)
             obs = _timed(env.observe,times["capture"])
@@ -98,10 +100,10 @@ def native_validation(hwnd, *, key=None, samples=3, authorize=False, stop_file=N
                   delivery_verified=False,immediate_frame_changed=None,dimensions=None)
     if not _native_supported():
         return dict(result,reason="native_windows_python_required")
-    from .windows import WindowsGame
     times = {key:[] for key in ("capture","dispatch","post_capture")}
     env = None
     try:
+        from .windows import WindowsGame
         env = WindowsGame(hwnd,(key,) if action else ("a",),stop_file=stop_file)
         before = None
         for _ in range(samples):
@@ -149,7 +151,7 @@ def model_validation(factory, *, authorize=False):
         return dict(status="failed",requested=True,scope="synthetic-vision-endpoint",
                     error_type=type(exc).__name__,
                     http_status=exc.status if isinstance(exc,ModelRequestError) else None,
-                    requests=model.calls if model is not None else 0,
+                    requests=getattr(model,"calls",0) if type(getattr(model,"calls",0)) is int else 0,
                     elapsed_ms=round((time.perf_counter_ns()-started)/1e6,3))
 
 
@@ -173,13 +175,33 @@ def validate_integrations(*, samples=3, model_factory=None, authorize_model=Fals
         local = dict(status="failed",requested=True,scope="synthetic-local",error_type=type(exc).__name__)
     native = dict(status="not_requested",requested=False)
     if hwnd is not None:
-        if _native_supported() and before_native is not None:
-            before_native()
-        native = native_validation(hwnd,key=key,samples=samples,authorize=authorize_window,stop_file=stop_file)
+        try:
+            if _native_supported() and before_native is not None:
+                before_native()
+            native = native_validation(hwnd,key=key,samples=samples,authorize=authorize_window,stop_file=stop_file)
+        except Exception as exc:
+            native = dict(status="failed",requested=True,scope="native-windows",
+                          tap_requested=key is not None,tap_attempted=False,tap_dispatched=False,
+                          delivery_verified=False,error_type=type(exc).__name__)
     remote = (model_validation(model_factory,authorize=authorize_model) if model_factory is not None
               else dict(status="not_requested",requested=False))
     checks = dict(local=local,native=native,model=remote)
     return dict(schema_version=SCHEMA_VERSION,python=platform.python_version(),platform=sys.platform,
                 pillow=pillow_version,checks=checks,
                 passed=all(check["status"]=="passed" for check in checks.values() if check["requested"]),
-                native_delivery_verified=False,game_learning_verified=False)
+                native_delivery_verified=False,game_learning_verified=False,
+                timings_include_failed_attempts=True)
+
+
+class ReadOnlyModelProfile:
+    """Minimal stored configuration reader; never initializes or migrates a profile."""
+    def __init__(self, root):
+        self.path = Path(root)/"knowledge.sqlite3"
+
+    def setting(self, key):
+        if key != "model_config" or not self.path.is_file():
+            raise ValueError("Register a model or supply --endpoint and --model")
+        with closing(sqlite3.connect(self.path.resolve().as_uri()+"?mode=ro",uri=True,timeout=10)) as db:
+            db.execute("PRAGMA query_only=ON")
+            row = db.execute("SELECT value FROM metadata WHERE key='model_config' AND length(value)<=16384").fetchone()
+        return json.loads(row[0]) if row else None
