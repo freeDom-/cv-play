@@ -52,6 +52,32 @@ def load_fixtures(path: Path):
     return fixtures
 
 
+def fixture_descriptions(fixtures):
+    if not 2 <= len(fixtures) <= 16:
+        raise ValueError("Expected 2–16 fixtures")
+    descriptions = [f.describe() for f in fixtures]
+    if len({d["pixels"] for d in descriptions}) < 2 or len({d["expected"] for d in descriptions}) < 2:
+        raise ValueError("Fixtures must include distinct decoded frames and distinct expected outputs")
+    if len({(d["pixels"], d["keys"]) for d in descriptions}) != len(descriptions):
+        raise ValueError("Duplicate or contradictory fixture inputs")
+    return descriptions
+
+
+def evaluate_fixtures(source, fixtures, sandbox):
+    """Return bounded structured results; stop on execution/infrastructure error."""
+    results = []
+    for fixture in fixtures:
+        try:
+            action = sandbox.propose(source, fixture.frame, fixture.keys)
+            actual = action.key if action else None
+            parse_proposal(canonical({"key": actual}), fixture.keys)
+            results.append(dict(passed=actual == fixture.expected, actual=actual))
+        except Exception as exc:
+            results.append(dict(passed=False, error=type(exc).__name__))
+            break
+    return results
+
+
 class ToolRegistry:
     def __init__(self, profile):
         self.profile = profile
@@ -107,32 +133,23 @@ class ToolRegistry:
             rows = db.execute("SELECT id,image,report FROM validations WHERE tool=? ORDER BY rowid DESC LIMIT 100", (ident,)).fetchall()
         return [dict(id=i, image=image, **json.loads(report)) for i,image,report in rows]
 
-    def validate(self, ident, fixtures, sandbox):
+    def validate(self, ident, fixtures, sandbox, *, require_unapproved=False):
         source = self.get(ident)
-        if not IMAGE_ID.fullmatch(sandbox.image) or not 2 <= len(fixtures) <= 16:
+        if not IMAGE_ID.fullmatch(sandbox.image):
             raise ValueError("Invalid validation configuration")
-        descriptions = [f.describe() for f in fixtures]
-        if len({d["pixels"] for d in descriptions}) < 2 or len({d["expected"] for d in descriptions}) < 2:
-            raise ValueError("Fixtures must include distinct decoded frames and distinct expected outputs")
-        if len({(d["pixels"], d["keys"]) for d in descriptions}) != len(descriptions):
-            raise ValueError("Duplicate or contradictory fixture inputs")
-        results = []
+        fixtures = tuple(fixtures)
+        descriptions = fixture_descriptions(fixtures)
         # Register a pending validation atomically before running any code. An
         # old approval cannot be recreated while this is the latest report.
         validation = uuid.uuid4().hex
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if require_unapproved and db.execute("SELECT 1 FROM approvals WHERE tool=?", (ident,)).fetchone():
+                raise ValueError("Refinement cannot invalidate an existing approval")
             db.execute("INSERT INTO validations VALUES (?,?,?,?,?,?)",
                        (validation, ident, sandbox.image, canonical({"pending": True}), 0, time.time()))
             db.execute("DELETE FROM approvals WHERE tool=?", (ident,))
-        for fixture in fixtures:
-            try:
-                action = sandbox.propose(source, fixture.frame, fixture.keys)
-                actual = action.key if action else None
-                results.append(dict(passed=actual == fixture.expected, actual=actual))
-            except Exception as exc:
-                results.append(dict(passed=False, error=type(exc).__name__))
-                break  # Fail closed, especially if container cleanup failed.
+        results = evaluate_fixtures(source, fixtures, sandbox)
         report = dict(contract="screenshot-key-v1", runtime_policy=RUNTIME_POLICY, fixtures=descriptions, results=results,
                       passed=len(results) == len(fixtures) and all(r["passed"] for r in results))
         with closing(self.connect()) as db, db:
