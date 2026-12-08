@@ -45,6 +45,11 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    capture = sub.add_parser("capture-demo", help="Measure bounded asynchronous offline capture")
+    capture.add_argument("--interval-ms", type=int, default=50)
+    capture.add_argument("--frames", type=int, default=20)
+    capture.add_argument("--seconds", type=float, default=10)
+    capture.add_argument("--consumer-ms", type=int, default=0)
     tune=sub.add_parser("tuning-train",help="Bounded neural algorithm and hyperparameter search")
     tune.add_argument("--workers",type=int,default=2)
     tune.add_argument("--seed",type=int,default=0)
@@ -465,6 +470,15 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command == "capture-demo":
+        from .capture_stream import capture_demo
+        try:
+            report = capture_demo(interval_ms=args.interval_ms, max_frames=args.frames,
+                                  seconds=args.seconds, consumer_ms=args.consumer_ms)
+        except (ValueError, RuntimeError, OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report, indent=2))
+        return
     if args.command in ("tuning-train","tuning-evaluate"):
         if default_profile:
             parser.error("Specify a separate --profile for tuning")
