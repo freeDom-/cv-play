@@ -124,3 +124,5 @@ Review: prevent a queued-to-paused race from implicitly resuming a job between C
 ## Automated hypothesis lifecycle — after PR #14
 
 Baseline PR #14 merged at `0cef42f`, reviewed CI 200 regular tests and all five Docker cases passed. Add autonomous scheduling and lifecycle classification for recorded model/offline visual hypotheses, bounded trial execution and deduplication, including unverified and contradicted proposals. Tests remain resettable one-action trials and never promote a champion. New CI required.
+
+Review: skip already-scheduled hypothesis IDs before consuming a discovery limit, make repeated scans return only new IDs, bound status listings and test successive one-item discovery batches. Only the latest 100 distinct evidence proposals are scanned per invocation; hypothesis results remain separate from promotion.

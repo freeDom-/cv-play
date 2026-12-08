@@ -1,5 +1,6 @@
 """Bounded autonomous scheduling of tests for recorded visual hypotheses."""
 from contextlib import closing
+import hashlib
 import json
 import time
 
@@ -7,6 +8,7 @@ from .actions import capabilities_for, action_authorized
 from .core import Skill
 from .engine import EVALUATION_SEEDS
 from .experiments import Experiment, ExperimentStore
+from .storage import canonical
 
 
 class HypothesisScheduler:
@@ -39,6 +41,8 @@ class HypothesisScheduler:
         while any(seed <= n < seed+trials for n in excluded):
             seed = max(n for n in excluded if seed <= n < seed+trials) + 1
         found = []
+        with closing(self.experiments.connect()) as db:
+            known = {row[0] for row in db.execute("SELECT experiment FROM hypotheses")}
         for source_row, statement, raw in rows:
             if not isinstance(statement, str) or not statement.strip() or len(statement) > 1000:
                 continue
@@ -49,18 +53,24 @@ class HypothesisScheduler:
             # same proposed skill share the same trial identity.
             spec = Experiment(environment, "Candidate visual skill produces positive native reward",
                               skill, "positive_reward", seed, trials)
+            expected_id = hashlib.sha256(canonical(spec.describe()).encode()).hexdigest()
+            if expected_id in known:
+                continue
             ident = self.experiments.enqueue(spec)
             with closing(self.experiments.connect()) as db, db:
-                db.execute("INSERT OR IGNORE INTO hypotheses VALUES (?,?,?,?)",
-                           (ident, statement, source_row, time.time()))
-            found.append(ident)
+                inserted = db.execute("INSERT OR IGNORE INTO hypotheses VALUES (?,?,?,?)",
+                                      (ident, statement, source_row, time.time())).rowcount
+            if inserted:
+                found.append(ident)
             if len(found) == limit:
                 break
         return found
 
-    def list(self):
+    def list(self, *, limit=100):
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Invalid hypothesis listing limit")
         with closing(self.experiments.connect()) as db:
-            rows = db.execute("SELECT experiment,statement,source_row FROM hypotheses ORDER BY created,experiment").fetchall()
+            rows = db.execute("SELECT experiment,statement,source_row FROM hypotheses ORDER BY created DESC,experiment LIMIT ?", (limit,)).fetchall()
         results = []
         for ident, statement, source_row in rows:
             experiment = self.experiments.get(ident)

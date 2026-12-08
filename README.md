@@ -278,3 +278,5 @@ Jobs pin their environment, capability scope, explorer, iteration settings and b
 ## Automated hypothesis tests
 
 `hypothesis-discover --game GAME` schedules bounded one-action experiments for recorded visual hypotheses, including unverified and contradicted proposals. `hypothesis-run --game GAME --discover --limit 6` discovers and executes pending trials; `hypothesis-list` reports pending, testing, paused, supported, contradicted, mixed or inconclusive evidence. Two positive native trials with no contradiction are required for supported status. Missing preconditions and unknown rewards remain inconclusive. Experiments do not change training evidence or champions; paused claims use the existing experiment recovery commands. No new model requests are made.
+
+Repeated discovery returns newly scheduled hypothesis IDs only, scanning the latest 100 distinct proposed skills and skipping already-known experiments. The hypothesis listing is bounded to the latest 100 records by default.

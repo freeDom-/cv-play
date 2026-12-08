@@ -18,7 +18,7 @@ def test_hypothesis_discovery_and_lifecycle(tmp_path):
     scheduler = HypothesisScheduler(profile)
     ids = scheduler.discover("stages", DemoGame)
     assert len(ids) == 2
-    assert scheduler.discover("stages", DemoGame) == ids
+    assert scheduler.discover("stages", DemoGame) == []
     assert all(h["status"] == "pending" for h in scheduler.list())
     assert scheduler.run("stages", DemoGame, limit=1)["executed"] == 1
     assert any(h["status"] == "testing" for h in scheduler.list())
@@ -54,3 +54,18 @@ def test_hypothesis_cli(tmp_path, capsys):
     main(prefix + ["hypothesis-run", "--game", "stages", "--discover", "--limit", "6"])
     result = json.loads(capsys.readouterr().out)
     assert result["executed"] == 6 and result["hypotheses"][0]["status"] == "supported"
+
+
+def test_repeated_bounded_discovery_advances_to_new_proposals(tmp_path):
+    profile = Profile(tmp_path)
+    for i, key in enumerate(("a", "s", "d")):
+        record(profile, i, key, "Test " + key, None)
+    scheduler = HypothesisScheduler(profile)
+    ids = []
+    for _ in range(3):
+        found = scheduler.discover("stages", DemoGame, limit=1)
+        assert len(found) == 1
+        ids.extend(found)
+    assert len(set(ids)) == 3
+    assert scheduler.discover("stages", DemoGame, limit=1) == []
+    assert len(scheduler.list(limit=2)) == 2
