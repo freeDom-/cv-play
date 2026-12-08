@@ -150,3 +150,38 @@ def test_extended_experiment_and_cli(tmp_path, capsys):
     manifest.write_text(json.dumps(spec.describe()))
     with pytest.raises(SystemExit):
         main(prefix + ["experiment-queue", str(manifest)])
+
+
+def test_structured_action_history_survives_restart(tmp_path):
+    profile = Profile(tmp_path)
+    action = ExtendedAction.parse(CLICK)
+    model = Mock()
+    model.decide_action.return_value = Decision(action, "click")
+    run_episode(TargetPuzzle(), profile, model, "goal", learn=True, max_steps=1)
+    profile.record("tap", 0, "a", "b", "space", "", -1, None)
+    profile.record("opaque", 0, "a", "b", "action-v2:invalid", "", None, None)
+    entries = Profile(tmp_path).history()
+    assert entries[0]["key"] == action.key
+    assert entries[0]["action"] == CLICK
+    assert entries[1]["action"] == {"kind": "tap", "key": "space"}
+    assert entries[2]["key"] == "action-v2:invalid"
+    assert "action" not in entries[2]
+    next_model = Mock()
+    next_model.decide_action.return_value = Decision(None)
+    run_episode(TargetPuzzle(), Profile(tmp_path), next_model, "goal", learn=True)
+    assert next_model.decide_action.call_args.args[2] == entries
+
+
+def test_experiment_proposals_skip_out_of_scope_candidates(tmp_path, capsys):
+    from cvplay.cli import main
+    profile = Profile(tmp_path)
+    profile.bind_environment("targets")
+    good = Skill.parse(raw_skill())
+    bad = Skill.parse(raw_skill(CLICK | {"button": "right"}))
+    for index, skill in enumerate((good, bad)):
+        profile.record("test", index, "a", "b", skill.action.key, "", 1, skill)
+    assert len(profile.candidates()) == 2
+    main(["--profile", str(tmp_path), "experiment-propose", "--game", "targets"])
+    ids = json.loads(capsys.readouterr().out)
+    assert len(ids) == 1
+    assert ExperimentStore(profile).get(ids[0])["spec"]["skill"] == good.to_dict()
