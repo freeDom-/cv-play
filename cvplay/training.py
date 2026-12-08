@@ -22,6 +22,7 @@ class TrainingSpec:
     episodes: int
     max_steps: int
     allow_efficient_ties: bool = False
+    autonomous: bool = False
 
     def __post_init__(self):
         if not isinstance(self.environment, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", self.environment):
@@ -35,16 +36,20 @@ class TrainingSpec:
                 raise ValueError("Invalid training job limits")
         if type(self.allow_efficient_ties) is not bool:
             raise ValueError("Invalid efficiency option")
+        if type(self.autonomous) is not bool:
+            raise ValueError("Invalid autonomous option")
+        if self.autonomous and (self.iterations > 20 or self.episodes > 16 or self.max_steps > 64):
+            raise ValueError("Autonomous jobs allow at most 20 iterations, 16 episodes and 64 steps")
 
     def describe(self):
         return dict(environment=self.environment, goal=self.goal, explorer=self.explorer,
                     iterations=self.iterations, episodes=self.episodes, max_steps=self.max_steps,
-                    allow_efficient_ties=self.allow_efficient_ties)
+                    allow_efficient_ties=self.allow_efficient_ties, autonomous=self.autonomous)
 
     @classmethod
     def parse(cls, raw):
-        if not isinstance(raw, dict) or set(raw) != {"environment", "goal", "explorer", "iterations",
-                                                    "episodes", "max_steps", "allow_efficient_ties"}:
+        fields = {"environment", "goal", "explorer", "iterations", "episodes", "max_steps", "allow_efficient_ties"}
+        if not isinstance(raw, dict) or set(raw) not in (fields, fields | {"autonomous"}):
             raise ValueError("Invalid training specification")
         return cls(**raw)
 
@@ -156,15 +161,26 @@ class TrainingJobs:
                 raise RuntimeError("Training checkpoints are not contiguous")
             if number >= spec.iterations:
                 raise RuntimeError("Training checkpoint count exceeds job specification")
+            previous = db.execute("SELECT result FROM iterations WHERE job=? ORDER BY number DESC LIMIT 1",
+                                  (ident,)).fetchone()
             db.execute("UPDATE jobs SET state='running',token=?,request=NULL,error=NULL WHERE id=?", (token, ident))
         try:
             model = PersistentExplorer(self.profile, environment, spec.explorer, caps)
+            options = {}
+            if spec.autonomous:
+                from .pipeline import experiment_phase
+                last = json.loads(previous[0]) if previous else None
+                options["before_evaluation"] = lambda: experiment_phase(
+                    self.profile, environment, factory, spec.goal, last)
             result = train_iteration(factory, self.profile, model, spec.goal, episodes=spec.episodes,
                                      max_steps=spec.max_steps, evaluation_seeds=seeds,
-                                     allow_efficient_ties=spec.allow_efficient_ties)
+                                     allow_efficient_ties=spec.allow_efficient_ties, **options)
             summary = {k: result[k] for k in ("training_seeds", "evaluation_seeds", "coverage", "promotion_gate",
                        "baseline", "candidate_score", "candidate_skills", "promoted", "training_sessions",
                        "baseline_sessions", "candidate_sessions", "http_requests") if k in result}
+            if spec.autonomous:
+                from .pipeline import summarize_iteration
+                summary["pipeline"] = summarize_iteration(result)
             with closing(self.connect()) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 claimed = db.execute("SELECT request FROM jobs WHERE id=? AND token=? AND state='running'",
