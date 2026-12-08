@@ -45,6 +45,11 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("parallel-collect","parallel-benchmark"):
+        parallel=sub.add_parser(command,help="Bounded isolated offline rollout workers")
+        parallel.add_argument("--workers",type=int,default=2)
+        parallel.add_argument("--episodes",type=int,default=8)
+        parallel.add_argument("--seed",type=int,default=0)
     transfer=sub.add_parser("transfer-train",help="Validate cross-game candidates against a scratch learner")
     transfer.add_argument("--library",type=Path,required=True)
     transfer_eval=sub.add_parser("transfer-evaluate",help="Evaluate frozen transfer candidates on holdout layouts")
@@ -445,6 +450,17 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command in ("parallel-collect","parallel-benchmark"):
+        from .parallel import collect_parallel,benchmark_parallel
+        if args.command=="parallel-collect" and default_profile:
+            parser.error("Specify a new separate --profile for parallel collection")
+        try:
+            options=dict(workers=args.workers,episodes=args.episodes,seed=args.seed)
+            report=collect_parallel(args.profile,**options) if args.command=="parallel-collect" else benchmark_parallel(**options)
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command in ("transfer-train","transfer-evaluate"):
         from .transfer import train_transfer,evaluate_transfer
         if default_profile:
