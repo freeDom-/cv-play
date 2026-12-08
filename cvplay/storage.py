@@ -9,7 +9,8 @@ import uuid
 from pathlib import Path
 from contextlib import closing
 
-from .core import Observation, Skill
+from .core import Action, Observation, Skill
+from .actions import ExtendedAction, action_dict
 
 
 def canonical(value) -> str:
@@ -156,7 +157,23 @@ class Profile:
     def history(self, limit=20):
         with closing(self.connect()) as db:
             rows = db.execute("SELECT before_hash,key,hypothesis,reward,after_hash,reward_source FROM evidence ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
-        return [dict(zip(("before", "key", "hypothesis", "reward", "after", "reward_source"), row)) for row in reversed(rows)]
+        history = []
+        for row in reversed(rows):
+            entry = dict(zip(("before", "key", "hypothesis", "reward", "after", "reward_source"), row))
+            # The existing key column is the durable action identity; keep it for
+            # old clients and reconstruct the structured action without a migration.
+            key = entry["key"]
+            try:
+                action = (ExtendedAction.parse(json.loads(key[len("action-v2:"):]))
+                          if key.startswith("action-v2:") else Action(key))
+            except (TypeError, ValueError):
+                # Older or externally imported evidence can contain opaque keys.
+                # Preserve the evidence rather than inventing an action.
+                pass
+            else:
+                entry["action"] = action_dict(action)
+            history.append(entry)
+        return history
 
     def hypotheses(self, limit=100):
         """Outcome counts for hypotheses, not calibrated truth probabilities."""
