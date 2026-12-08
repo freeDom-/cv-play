@@ -10,13 +10,19 @@ Baseline: PR #3 merged into `main` at `4d929d8eeaea2d4d05040e4ad6d9d10b39b0afae`
 
 ## This increment
 
-- The model sees only development feedback, source and one failing development screenshot at a time; the final holdout is used once per workflow. Development outcomes cannot authorize execution. Repeated source, budget exhaustion and execution errors stop refinement.
+- The model sees only development feedback, source and one failing development screenshot at a time; the final holdout is used once per workflow. Development outcomes cannot authorize execution. Repeated source, budget exhaustion and unclassified execution errors stop refinement; classified candidate errors are repairable after clean container exit and cleanup.
 - Reference benchmarks require pinned approvals and complete native action rewards, with four paired seed runs, score, terminal counts and session references. No learning writes, model requests or promotion.
-- Local regression suite: 62 passed, three real Docker tests skipped without a daemon. The new Docker integration test exercises refinement and benchmarking with a deterministic mocked repair endpoint and actual container execution; CI results remain to be verified. No paid API is required.
+- Original PR #4 CI passed all five jobs, including the three real Docker integration tests. After review: 67 local tests passed, three real Docker tests skipped without a daemon. The revised Docker integration test starts from an actual syntax error and uses a deterministic mocked repair endpoint; updated CI remains to be verified. No paid API is required.
+
+## PR #4 review fixes
+
+- Classify repairable candidate errors only after successful container exit and confirmed cleanup. Pin v3 runtime policy, invalidate older approvals, preserve history, and test fail-closed cleanup.
+- Alternate benchmark arm order; report per-seed deltas and a conservative reference gate separately from the existing score-only improvement metric. No automatic promotion.
+- Reject audit events and state changes after workflow completion; persist the goal for reproducibility. Five additional local regression tests cover these changes.
 
 ## Remaining priorities
 
-1. M3: richer versioned keyboard/mouse actions, interactive Windows validation, stronger isolation and external cleanup. Repair of safely classified runtime failures, composable tools and automated promotion remain open. No live generated Python tools.
+1. M3: richer versioned keyboard/mouse actions, interactive Windows validation, stronger isolation and external cleanup. Richer diagnostics, composable tools and automated promotion remain open. No live generated Python tools.
 2. M4: model-driven experiments, automatic reward discovery and validation, curricula, durable resumable training jobs, rollback and global artifact quotas.
 3. M5: endpoint capability negotiation, UI, hierarchical planning and independent real-game benchmarks.
 4. M6: validated simulation, RL, imitation/self-play, transfer learning, reactive inference and isolated workers.

@@ -36,12 +36,18 @@ class WorkflowStore:
 
     def event(self, ident, event):
         with closing(self.registry.connect()) as db, db:
-            db.execute("INSERT INTO tool_workflow_events(workflow,event) VALUES (?,?)", (ident, canonical(event)))
+            if db.execute("""INSERT INTO tool_workflow_events(workflow,event)
+                    SELECT id,? FROM tool_workflows WHERE id=? AND state='running'""",
+                          (canonical(event), ident)).rowcount != 1:
+                raise ValueError("Workflow is not running")
 
     def finish(self, ident, state, summary):
+        if state not in ("complete", "failed", "interrupted"):
+            raise ValueError("Invalid final workflow state")
         with closing(self.registry.connect()) as db, db:
-            db.execute("UPDATE tool_workflows SET state=?,summary=? WHERE id=? AND state='running'",
-                       (state, canonical(summary), ident))
+            if db.execute("UPDATE tool_workflows SET state=?,summary=? WHERE id=? AND state='running'",
+                          (state, canonical(summary), ident)).rowcount != 1:
+                raise ValueError("Workflow is not running")
         return self.get(ident)
 
     def get(self, ident):
@@ -61,9 +67,9 @@ class WorkflowStore:
 
 
 def refine_tool(registry, sandbox, model, initial_id, name, development, holdout, goal, *, max_repairs=3):
-    """Repair behavioral mismatches using development cases only.
+    """Repair behavioral mismatches and classified candidate errors using development cases only.
 
-    Execution errors stop the run, since they may signal lost isolation. The
+    Unclassified execution errors stop the run, since they may signal lost isolation. The
     holdout runs once on the final candidate and is never sent to the model.
     Only the final independent report is eligible for explicit approval.
     """
@@ -84,7 +90,7 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
     seen = {source}
     store = WorkflowStore(registry)
     run = store.start("refinement", dict(initial_tool=initial_id, name=name, image=sandbox.image,
-                      runtime_policy=RUNTIME_POLICY, max_repairs=max_repairs, development=dev, holdout=held))
+                      runtime_policy=RUNTIME_POLICY, max_repairs=max_repairs, development=dev, holdout=held, goal=goal))
     try:
         for attempt in range(max_repairs + 1):
             store.event(run, dict(stage="development_started", attempt=attempt, tool=ident))
@@ -92,7 +98,7 @@ def refine_tool(registry, sandbox, model, initial_id, name, development, holdout
             store.event(run, dict(stage="development", attempt=attempt, tool=ident, results=results))
             if any("error" in r for r in results):
                 return store.finish(run, "failed", dict(reason="execution_error", candidate=ident, repairs=attempt))
-            if all(r["passed"] for r in results):
+            if len(results) == len(development) and all(r["passed"] for r in results):
                 store.event(run, dict(stage="holdout_started", tool=ident))
                 report = registry.validate(ident, holdout, sandbox, require_unapproved=True)
                 store.event(run, dict(stage="holdout", tool=ident, validation=report["id"], passed=report["passed"]))
@@ -131,11 +137,12 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
     profile.bind_environment(environment)
     store = WorkflowStore(registry)
     run = store.start("benchmark", dict(environment=environment, tool=tool.describe(), champion=version,
-                      seeds=EVALUATION_SEEDS, max_steps=max_steps))
+                      seeds=EVALUATION_SEEDS, max_steps=max_steps, goal=goal, arm_order="alternating"))
     try:
         arms = {"baseline": [], "candidate": []}
-        for seed in EVALUATION_SEEDS:
-            for arm in arms:
+        for index, seed in enumerate(EVALUATION_SEEDS):
+            order = tuple(arms) if index % 2 == 0 else tuple(reversed(arms))
+            for arm in order:
                 tool.check_approval()
                 env = factory()
                 try:
@@ -157,6 +164,11 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
                    for arm,results in arms.items()}
         summary["improves_baseline"] = summary["candidate"]["score"] > summary["baseline"]["score"]
         summary["all_terminal"] = all(r.terminal for r in arms["candidate"])
+        summary["pairs"] = [dict(seed=seed, score_delta=(new.reward or 0) - (old.reward or 0),
+                                 baseline_terminal=old.terminal, candidate_terminal=new.terminal)
+                            for seed, old, new in zip(EVALUATION_SEEDS, arms["baseline"], arms["candidate"])]
+        summary["meets_reference_gate"] = (summary["improves_baseline"] and summary["all_terminal"]
+                                           and all(pair["score_delta"] >= 0 for pair in summary["pairs"]))
         return store.finish(run, "complete", summary)
     except BaseException as exc:
         store.finish(run, "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed", dict(reason=type(exc).__name__))

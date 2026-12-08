@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 
 from .core import Observation
-from .sandbox import IMAGE_ID, RUNTIME_POLICY, checked_keys, checked_source, frame_data, load_frame, parse_proposal
+from .sandbox import CandidateError, IMAGE_ID, RUNTIME_POLICY, checked_keys, checked_source, frame_data, load_frame, parse_proposal
 from .storage import canonical
 
 
@@ -72,6 +72,9 @@ def evaluate_fixtures(source, fixtures, sandbox):
             actual = action.key if action else None
             parse_proposal(canonical({"key": actual}), fixture.keys)
             results.append(dict(passed=actual == fixture.expected, actual=actual))
+        except CandidateError as exc:
+            results.append(dict(passed=False, candidate_error=exc.code))
+            break
         except Exception as exc:
             results.append(dict(passed=False, error=type(exc).__name__))
             break
@@ -97,6 +100,11 @@ class ToolRegistry:
                 db.execute("ALTER TABLE approvals ADD COLUMN generation TEXT")
             # Older approvals did not pin the runtime policy or generation.
             db.execute("DELETE FROM approvals WHERE generation IS NULL")
+            # Runtime-policy changes invalidate approvals but retain historical reports.
+            rows = db.execute("SELECT a.tool,v.report FROM approvals a JOIN validations v ON v.id=a.validation").fetchall()
+            for tool, report in rows:
+                if json.loads(report).get("runtime_policy") != RUNTIME_POLICY:
+                    db.execute("DELETE FROM approvals WHERE tool=?", (tool,))
 
     def connect(self):
         db = sqlite3.connect(self.profile.root / "tools.sqlite3", timeout=10)

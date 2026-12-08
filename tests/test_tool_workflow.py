@@ -160,10 +160,64 @@ def test_real_docker_refinement_and_benchmark(tmp_path):
     from cvplay.sandbox import DockerSandbox
     registry, ident, _, model = setup(tmp_path)
     sandbox = DockerSandbox(os.environ["CVPLAY_TEST_IMAGE"])
+    # Exercise safe repair of an actual syntax failure, not only a wrong key.
+    ident = registry.stage("broken", "def decide(frame, keys): return (")
     run = refine_tool(registry, sandbox, model, ident, "policy", cases(1), cases(2), "goal")
+    assert model.repair_tool.call_args.args[3]["cases"][0]["candidate_error"] == "syntax"
     assert run["state"] == "complete", run
     candidate = run["summary"]["candidate"]
     registry.approve(candidate, run["summary"]["validation"])
     report = benchmark_tool(registry, sandbox, candidate, "stages", DemoGame, "goal")
     assert report["summary"]["candidate"]["score"] == 3
     assert report["summary"]["all_terminal"] and report["summary"]["improves_baseline"]
+
+
+def test_classified_candidate_error_can_be_repaired(tmp_path):
+    from cvplay.sandbox import CandidateError
+
+    registry, ident, sandbox, model = setup(tmp_path)
+    original = sandbox.propose.side_effect
+
+    def propose(source, frame, keys):
+        if source == OLD:
+            raise CandidateError("syntax")
+        return original(source, frame, keys)
+
+    sandbox.propose.side_effect = propose
+    run = refine_tool(registry, sandbox, model, ident, "policy", cases(1), cases(2), "goal")
+    assert run["state"] == "complete" and run["summary"]["repairs"] == 1
+    feedback = model.repair_tool.call_args.args[3]
+    assert feedback == {"example": 0, "cases": [{"expected": "s", "keys": cases(1)[0].keys,
+                                                "passed": False, "candidate_error": "syntax"}]}
+    assert registry.list()[-1]["approved_validation"] is None
+
+
+def test_reference_gate_distinguishes_partial_score_and_balances_order(tmp_path):
+    registry, _, sandbox, _ = setup(tmp_path)
+    ident = registry.stage("policy", NEW)
+    report = registry.validate(ident, cases(1), sandbox)
+    registry.approve(ident, report["id"])
+    run = benchmark_tool(registry, sandbox, ident, "stages", DemoGame, "goal", max_steps=1)
+    summary = run["summary"]
+    assert summary["improves_baseline"] and not summary["all_terminal"]
+    assert not summary["meets_reference_gate"]
+    assert len(summary["pairs"]) == len(EVALUATION_SEEDS)
+    assert all(p["score_delta"] == 1 for p in summary["pairs"])
+    assert [e["arm"] for e in run["events"]] == ["baseline", "candidate", "candidate", "baseline"] * 2
+    complete = benchmark_tool(registry, sandbox, ident, "stages", DemoGame, "goal")
+    assert complete["summary"]["meets_reference_gate"]
+
+
+def test_finished_workflow_is_immutable(tmp_path):
+    registry, _, _, _ = setup(tmp_path)
+    store = WorkflowStore(registry)
+    ident = store.start("test", {})
+    with pytest.raises(ValueError, match="Invalid final"):
+        store.finish(ident, "running", {})
+    store.event(ident, {"stage": "test"})
+    finished = store.finish(ident, "complete", {"result": 1})
+    with pytest.raises(ValueError, match="not running"):
+        store.finish(ident, "failed", {})
+    with pytest.raises(ValueError, match="not running"):
+        store.event(ident, {"stage": "late"})
+    assert store.get(ident) == finished

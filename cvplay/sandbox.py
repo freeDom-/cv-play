@@ -27,15 +27,33 @@ from .storage import canonical
 MAX_SOURCE = 32 * 1024
 MAX_OUTPUT = 16 * 1024
 # Increment whenever the isolation or execution contract changes.
-RUNTIME_POLICY = "docker-screenshot-key-v2"
+RUNTIME_POLICY = "docker-screenshot-key-v3"
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
 RUNNER = '''import json, sys
 request = json.load(sys.stdin)
 namespace = {"__name__": "cvplay_tool"}
-exec(compile(request["source"], "<tool>", "exec"), namespace)
-key = namespace["decide"](request["frame"], tuple(request["allowed_keys"]))
-print(json.dumps({"key": key}, allow_nan=False))
+try:
+    exec(compile(request["source"], "<tool>", "exec"), namespace)
+    key = namespace["decide"](request["frame"], tuple(request["allowed_keys"]))
+    response = json.dumps({"key": key}, allow_nan=False)
+except (MemoryError, OSError):
+    raise
+except SyntaxError:
+    response = '{"candidate_error":"syntax"}'
+except Exception:
+    response = '{"candidate_error":"exception"}'
+print(response)
 '''
+
+
+class CandidateError(RuntimeError):
+    """A bounded candidate failure reported by an exited, cleaned container."""
+
+    def __init__(self, code):
+        if code not in ("syntax", "exception", "invalid_proposal"):
+            raise ValueError("Invalid candidate error code")
+        self.code = code
+        super().__init__(code)
 
 
 def checked_source(source: str) -> str:
@@ -194,7 +212,14 @@ class DockerSandbox:
             # Docker attach status is not a substitute for checking the container exit code.
             if self._control("inspect", "--format", "{{.State.ExitCode}}", name).strip() != b"0":
                 raise RuntimeError("Tool container failed")
-            return parse_proposal(output, keys)
+            try:
+                response = json.loads(output)
+                if isinstance(response, dict) and set(response) == {"candidate_error"}:
+                    if response["candidate_error"] in ("syntax", "exception"):
+                        raise CandidateError(response["candidate_error"])
+                return parse_proposal(output, keys)
+            except (ValueError, RecursionError):
+                raise CandidateError("invalid_proposal") from None
         finally:
             try:
                 self._control("rm", "-f", name)
