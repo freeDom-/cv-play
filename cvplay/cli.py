@@ -51,6 +51,24 @@ def _main(argv=None):
     replay_sample = sub.add_parser("replay-sample", help="Inspect seeded native-reward replay samples")
     replay_sample.add_argument("--count", type=int, default=8)
     replay_sample.add_argument("--seed", type=int, default=0)
+    for command in ("demonstration-record","demonstration-list","imitation-train","imitation-evaluate"):
+        imitation = sub.add_parser(command,help="Record or learn from reserved offline demonstrations")
+        imitation.add_argument("--game",choices=("neural-chain","actor-challenge"),required=True)
+        if command=="demonstration-record":
+            imitation.add_argument("--split",choices=("train","development"),required=True)
+            imitation.add_argument("--seed",type=int,required=True)
+            source=imitation.add_mutually_exclusive_group(required=True)
+            source.add_argument("--operator-actions",type=Path)
+            source.add_argument("--teacher-profile",type=Path)
+            imitation.add_argument("--teacher-checkpoint")
+        elif command=="imitation-train":
+            imitation.add_argument("--seed",type=int,default=0)
+            imitation.add_argument("--epochs",type=int,default=40)
+            imitation.add_argument("--device",choices=("cpu","cuda"),default="cpu")
+        elif command=="imitation-evaluate":
+            imitation.add_argument("id")
+            imitation.add_argument("--split",choices=("development","holdout"),default="holdout")
+            imitation.add_argument("--device",choices=("cpu","cuda"),default="cpu")
     for command in ("actor-train","actor-evaluate"):
         actor = sub.add_parser(command,help="Reserved parameterized-action actor-critic benchmark")
         actor.add_argument("--device",choices=("cpu","cuda"),default="cpu")
@@ -557,6 +575,43 @@ def _main(argv=None):
             print(json.dumps(train_reserved(game, args.profile, max_steps=args.steps), indent=2))
         except (ValueError, FileExistsError) as exc:
             parser.error(str(exc))
+        return
+    if args.command.startswith(("demonstration-","imitation-")):
+        if default_profile:
+            parser.error("Specify a separate --profile for demonstration learning")
+        try:
+            from .demonstrations import DemonstrationStore,record_demonstration,split_seed
+            from .imitation import train_imitation,evaluate_imitation
+            from .neural_training import ReadOnlyNeuralProfile
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] to enable demonstration learning")
+            raise
+        try:
+            if args.command=="demonstration-record":
+                split_seed(args.split,args.seed)
+                if (args.teacher_profile is None)!=(args.teacher_checkpoint is None):
+                    raise ValueError("Teacher profile and checkpoint must be supplied together")
+                actions=None
+                if args.operator_actions is not None:
+                    with args.operator_actions.open("rb") as f:
+                        raw=f.read(16385)
+                    if len(raw)>16384:
+                        raise ValueError("Operator sequence file exceeds budget")
+                    actions=json.loads(raw)
+                    if not isinstance(actions,list):
+                        raise ValueError("Expected an operator action list")
+                report=record_demonstration(Profile(args.profile),game,split=args.split,seed=args.seed,
+                         operator_actions=actions,teacher_root=args.teacher_profile,teacher_checkpoint=args.teacher_checkpoint)
+            elif args.command=="demonstration-list":
+                report=DemonstrationStore(ReadOnlyNeuralProfile(args.profile),game).records()
+            elif args.command=="imitation-train":
+                report=train_imitation(Profile(args.profile),game,seed=args.seed,epochs=args.epochs,device=args.device)
+            else:
+                report=evaluate_imitation(args.profile,game,args.id,split=args.split,device=args.device)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("actor-"):
         if default_profile:
