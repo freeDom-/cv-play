@@ -46,7 +46,7 @@ def encode_png(png):
             if image.format != "PNG" or image.mode != "RGB" or not 1 <= image.width <= 1280 or not 1 <= image.height <= 960:
                 raise ValueError("Invalid neural observation format")
             resized = image.resize((24,24),Image.Resampling.BILINEAR)
-            pixels = torch.tensor(list(resized.getdata()),dtype=torch.float32,device="cpu")
+            pixels = torch.tensor(list(resized.get_flattened_data() if hasattr(resized,"get_flattened_data") else resized.getdata()),dtype=torch.float32,device="cpu")
     except (OSError,Image.DecompressionBombError) as exc:
         raise ValueError("Invalid neural PNG") from exc
     return pixels.reshape(24,24,3).permute(2,0,1).contiguous().div_(255)
