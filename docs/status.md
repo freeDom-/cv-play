@@ -232,3 +232,7 @@ Explicitly export exact historical declarative champion snapshots from supported
 ## PR #47 — Controlled cross-game skill transfer
 
 Validate capability-compatible source candidates in an independent transfer reference game's initial click objective with larger irrelevant objects, comparing with the existing relative learner trained from scratch under the same eight-action budget. Frozen development and public holdout runs measure native reward and abstention. This is one subtask, not full-game transfer; no transferred reward or champion promotion.
+
+## PR #48 — Isolated parallel rollout workers
+
+Spawn bounded independent processes for deterministic native training rollouts in the neural chain fixture. Every episode owns its profile; the parent verifies recorded frames, seed assignments, action sequence and native provenance. An atomic completion manifest is emitted only after all workers exit successfully. Serial/parallel benchmarking measures actual elapsed time with identical seeded action sequences, without a speedup guarantee. No shared learner or automatic profile merge.

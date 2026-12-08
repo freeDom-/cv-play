@@ -372,3 +372,7 @@ Export an exact version using `cv-play --profile SOURCE knowledge-export --game 
 ## Controlled cross-game transfer
 
 Export an anchor-game declarative champion to a separate library, then run `cv-play --profile .cv-play/transfer transfer-train --library LIBRARY` on a fresh directory. Evaluate with `cv-play --profile .cv-play/transfer transfer-evaluate ID`. Compatible skills are tested on actual independent distractor-fixture initial-click episodes against a scratch relative learner; development checks precede frozen public holdout. This measures sample efficiency for the initial subtask, not completion of the full moving game. No target champion is installed.
+
+## Isolated parallel rollouts
+
+Run `cv-play --profile .cv-play/parallel parallel-collect --workers 2 --episodes 8 --seed 0` on a fresh directory. Spawned workers write separate native training profiles for a fixed offline game and a seeded random policy. The parent verifies recordings, orders results by episode index and writes a completion manifest only after successful collection. Use `cv-play parallel-benchmark --workers 2 --episodes 16` to compare actual one-worker and multi-worker throughput and deterministic transition equivalence. Limits: four workers and 64 episodes; no live input, shared mutable learner, or automatic champion promotion. Failed collections may leave partial profiles without a completion manifest.
