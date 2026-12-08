@@ -71,7 +71,7 @@ def _scope(profile, capabilities):
         row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
     if not row or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", row[0]):
         raise ValueError("Replay requires a bound environment")
-    if row[0] not in ("stages", "gates", "targets", "markers", "anchors", "moving", "tictactoe", "platformer", "workshop"):
+    if row[0] not in ("stages", "gates", "targets", "markers", "anchors", "moving", "tictactoe", "platformer", "workshop", "neural-chain"):
         raise ValueError("Replay v1 supports offline reference profiles only")
     if not isinstance(capabilities, ActionCapabilities):
         raise ValueError("Invalid replay capabilities")
