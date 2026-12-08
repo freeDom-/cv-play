@@ -109,3 +109,41 @@ def test_native_dispatch_is_at_most_one_and_cleanup_is_guaranteed(monkeypatch,fa
     capture = validation.native_validation(1,samples=1,authorize=True)
     assert capture["status"]=="passed" and not capture["tap_attempted"]
     assert instances[1].taps==0 and instances[1].closed
+
+
+def test_stop_sentinel_appearing_during_focus_is_structured(tmp_path,monkeypatch):
+    from cvplay import windows
+    stop = tmp_path/"stop"
+    monkeypatch.setattr(validation,"_native_supported",lambda:True)
+    monkeypatch.setattr(windows,"WindowsGame",lambda *a,**k: pytest.fail("Native session was opened"))
+    result = validation.validate_integrations(samples=1,hwnd=1,key="a",authorize_window=True,
+                    stop_file=stop,before_native=lambda:stop.touch())
+    assert not result["passed"]
+    assert result["checks"]["native"]["status"]=="failed"
+    assert not result["checks"]["native"]["tap_attempted"]
+
+
+def test_cli_model_options_and_read_only_config(tmp_path,monkeypatch,capsys):
+    from cvplay import cli
+    from cvplay.storage import Profile
+    profile = Profile(tmp_path)
+    profile.set_setting("model_config",{"test":"configuration"})
+    class Fake:
+        def check(self,*,include_timings):
+            assert include_timings
+            return dict(vision_probe_passed=True,listed=True,vision_probes=[True,True],
+                        requests=3,latency={"vision_request_ms":[1,2]},
+                        structured_json_requested=False)
+    def configured(p,args,*,max_calls):
+        assert isinstance(p,validation.ReadOnlyModelProfile)
+        assert p.setting("model_config")=={"test":"configuration"}
+        assert args.timeout==2 and args.deadline==4 and args.retries==0
+        assert max_calls==18
+        return Fake()
+    monkeypatch.setattr(cli,"configured_model",configured)
+    main(["--profile",str(tmp_path),"integration-validate","--model-probe","--authorize-model",
+          "--timeout","2","--deadline","4","--retries","0"])
+    assert json.loads(capsys.readouterr().out)["passed"]
+    with pytest.raises(SystemExit) as exc:
+        main(["integration-validate","--timeout","2"])
+    assert exc.value.code==2
