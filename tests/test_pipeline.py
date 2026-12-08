@@ -1,5 +1,4 @@
 import json
-from contextlib import closing
 
 import pytest
 
@@ -77,3 +76,62 @@ def test_autonomous_cli(tmp_path,capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["spec"]["autonomous"] and result["state"] == "complete"
     assert "pipeline" in result["results"][0]
+
+
+def test_mechanics_lineage_survives_promotion_and_exhaustion(monkeypatch, tmp_path):
+    from cvplay import pipeline
+    class Scheduler:
+        def __init__(self, profile):
+            pass
+        def discover(self, *args, **kwargs):
+            return []
+        def run(self, *args, **kwargs):
+            return {"executed":0,"hypotheses":[]}
+    def unexpected(*args, **kwargs):
+        pytest.fail("Exhausted scope must not be re-tested")
+    monkeypatch.setattr(pipeline,"HypothesisScheduler",Scheduler)
+    monkeypatch.setattr(pipeline,"MechanicsStore",unexpected)
+    prior = {"promoted":1,"pipeline":{"experiments":{"mechanics_lineage":"last",
+              "mechanics_exhausted":True},"weaknesses":{"investigate_no_visual_change":1}}}
+    report = pipeline.experiment_phase(Profile(tmp_path),"anchors",AnchorPuzzle,"goal",prior)
+    assert report["mechanics_lineage"] == "last" and report["mechanics_exhausted"]
+    assert report["trial_budget"] == 8
+    prior["promoted"] = None
+    report = pipeline.experiment_phase(Profile(tmp_path),"anchors",AnchorPuzzle,"goal",prior)
+    assert report["mechanics_exhausted"]
+
+
+def test_failed_experiment_phase_pauses_job_without_checkpoint(monkeypatch,tmp_path):
+    from cvplay import pipeline
+    profile = Profile(tmp_path)
+    jobs = TrainingJobs(profile)
+    spec = TrainingSpec("anchors","goal","relative",1,2,20,autonomous=True)
+    ident = jobs.create(spec,AnchorPuzzle)
+    original = pipeline.experiment_phase
+    def failure(*args, **kwargs):
+        raise RuntimeError("controlled experiment interrupted")
+    monkeypatch.setattr(pipeline,"experiment_phase",failure)
+    with pytest.raises(RuntimeError,match="interrupted"):
+        jobs.run_one(ident,"anchors",AnchorPuzzle)
+    state = jobs.get(ident)
+    assert state["state"] == "paused" and state["completed"] == 0
+    assert profile.champion() == (None,[])
+    monkeypatch.setattr(pipeline,"experiment_phase",original)
+    assert jobs.run_one(ident,"anchors",AnchorPuzzle)
+    assert jobs.get(ident)["state"] == "complete"
+
+
+def test_experiment_callback_cannot_expand_frozen_candidate(tmp_path,monkeypatch):
+    from cvplay.engine import train_iteration
+    from cvplay.core import Decision
+    profile = Profile(tmp_path)
+    class Stop:
+        def decide(self,*args):
+            return Decision(None)
+    def experiment():
+        monkeypatch.setattr(profile,"candidates",lambda: [object()])
+        return {"diagnostic_only":True}
+    result = train_iteration(AnchorPuzzle,profile,Stop(),"goal",episodes=1,
+                             max_steps=2,before_evaluation=experiment)
+    assert result["candidate_skills"] == 0 and result["promoted"] is None
+    assert result["experiments"]["diagnostic_only"]
