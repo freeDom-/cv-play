@@ -540,24 +540,26 @@ def _main(argv=None):
         except (ValueError, FileExistsError) as exc:
             parser.error(str(exc))
         return
-    profile = Profile(args.profile)
-    if game:
-        profile.check_environment(game)
     if args.command.startswith("neural-"):
         try:
-            from .neural_training import fit_replay,evaluate_neural
+            from .neural_training import fit_replay,evaluate_neural,ReadOnlyNeuralProfile
         except ModuleNotFoundError as exc:
             if exc.name=="torch":
                 parser.error("Install cv-play[neural] to enable neural learning")
             raise
         try:
+            profile = (Profile(args.profile) if args.command=="neural-fit" else ReadOnlyNeuralProfile(args.profile))
             report = (fit_replay(profile,game,seed=args.seed,epochs=args.epochs,batch=args.batch,device=args.device)
                       if args.command=="neural-fit" else
                       evaluate_neural(profile,game,args.id,split=args.split,max_steps=args.steps,device=args.device))
         except ValueError as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
-    elif args.command.startswith("replay-"):
+        return
+    profile = Profile(args.profile)
+    if game:
+        profile.check_environment(game)
+    if args.command.startswith("replay-"):
         from .replay import ReplayStore
         store = ReplayStore(profile)
         if args.command == "replay-import":
