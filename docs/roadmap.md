@@ -22,3 +22,5 @@ The deterministic visual reference game must be solvable through exploration wit
 ## Subsequent reference environments
 
 A second synthetic puzzle fixture (GatePuzzle) now tests off-center visual cues and four controls. Next: independent turn-based board game, platformer, management simulation, RTS and RPG. Keep game-specific implementations outside the framework. Reserve independent game instances and held-out mechanics for evaluation. Document failures and avoid claiming universal game mastery.
+
+Integration feedback: bounded model retries, safe diagnostics, profile endpoint settings, composite conjunction skills, pinned evaluation seeds and explicit champion rollback are implemented in the integration follow-up. Real gateway validation, semantic state recognition, independent held-out mechanics and fully resumable training remain open. See [integration feedback](integration-feedback.md).

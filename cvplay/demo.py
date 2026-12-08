@@ -57,6 +57,10 @@ class ExplorationModel:
                 if all(other == signature or other[i] != signature[i] for other in self.attempts):
                     skill = Skill(x, y, signature[i], 0, Action(key))
                     break
+            if skill is None:
+                parts = tuple(Skill(x, y, rgb, 0, Action(key)) for (x,y),rgb in zip(PROBES,signature))
+                first = parts[0]
+                skill = Skill(first.x, first.y, first.rgb, first.tolerance, first.action, parts[1:])
         return Decision(Action(key), f"Key {key} may advance the current visual state", skill)
 
     def observe_outcome(self, obs, action, outcome, reward_source):

@@ -84,6 +84,7 @@ class Skill:
     rgb: tuple[int, int, int]
     tolerance: int
     action: Action
+    additional: tuple[Skill, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.action, Action):
@@ -94,15 +95,37 @@ class Skill:
             raise ValueError("Invalid RGB")
         if type(self.tolerance) is not int or not 0 <= self.tolerance <= 64:
             raise ValueError("Invalid tolerance")
+        if (type(self.additional) is not tuple or len(self.additional) > 15 or
+                any(not isinstance(p, Skill) or p.additional or p.action != self.action
+                    for p in self.additional)):
+            raise ValueError("Invalid composite predicates")
 
     def matches(self, obs: Observation) -> bool:
-        return all(abs(a - b) <= self.tolerance for a, b in zip(obs.pixel(self.x, self.y), self.rgb))
+        predicates = (self,) + self.additional
+        pixels = obs.pixels(tuple((p.x, p.y) for p in predicates))
+        return all(all(abs(a-b) <= p.tolerance for a,b in zip(pixel,p.rgb))
+                   for p,pixel in zip(predicates,pixels))
 
     def to_dict(self) -> dict:
+        if self.additional:
+            return {"schema_version": 2, "all": [
+                {"x": p.x, "y": p.y, "rgb": list(p.rgb), "tolerance": p.tolerance}
+                for p in (self,) + self.additional], "key": self.action.key}
         return {"x": self.x, "y": self.y, "rgb": list(self.rgb), "tolerance": self.tolerance, "key": self.action.key}
 
     @classmethod
     def parse(cls, raw: dict) -> Skill:
+        if isinstance(raw, dict) and set(raw) == {"schema_version", "all", "key"}:
+            if type(raw["schema_version"]) is not int or raw["schema_version"] != 2:
+                raise ValueError("Unsupported skill schema")
+            predicates = raw["all"]
+            if not isinstance(predicates, list) or not 2 <= len(predicates) <= 16:
+                raise ValueError("Expected 2–16 predicates")
+            if any(not isinstance(p, dict) or set(p) != {"x", "y", "rgb", "tolerance"} for p in predicates):
+                raise ValueError("Invalid pixel predicate")
+            parts = [cls.parse(dict(p, key=raw["key"])) for p in predicates]
+            first = parts[0]
+            return cls(first.x, first.y, first.rgb, first.tolerance, first.action, tuple(parts[1:]))
         if not isinstance(raw, dict) or set(raw) != {"x", "y", "rgb", "tolerance", "key"}:
             raise ValueError("Invalid skill fields")
         if not isinstance(raw["rgb"], list):

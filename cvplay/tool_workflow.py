@@ -135,12 +135,13 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
     tool = ApprovedTool(registry, ident, sandbox)
     version, champion = profile.champion()
     profile.bind_environment(environment)
+    evaluation_seeds = profile.evaluation_seeds(EVALUATION_SEEDS)
     store = WorkflowStore(registry)
     run = store.start("benchmark", dict(environment=environment, tool=tool.describe(), champion=version,
-                      seeds=EVALUATION_SEEDS, max_steps=max_steps, goal=goal, arm_order="alternating"))
+                      seeds=evaluation_seeds, max_steps=max_steps, goal=goal, arm_order="alternating"))
     try:
         arms = {"baseline": [], "candidate": []}
-        for index, seed in enumerate(EVALUATION_SEEDS):
+        for index, seed in enumerate(evaluation_seeds):
             order = tuple(arms) if index % 2 == 0 else tuple(reversed(arms))
             for arm in order:
                 tool.check_approval()
@@ -166,7 +167,7 @@ def benchmark_tool(registry, sandbox, ident, environment, factory, goal, *, max_
         summary["all_terminal"] = all(r.terminal for r in arms["candidate"])
         summary["pairs"] = [dict(seed=seed, score_delta=(new.reward or 0) - (old.reward or 0),
                                  baseline_terminal=old.terminal, candidate_terminal=new.terminal)
-                            for seed, old, new in zip(EVALUATION_SEEDS, arms["baseline"], arms["candidate"])]
+                            for seed, old, new in zip(evaluation_seeds, arms["baseline"], arms["candidate"])]
         summary["meets_reference_gate"] = (summary["improves_baseline"] and summary["all_terminal"]
                                            and all(pair["score_delta"] >= 0 for pair in summary["pairs"]))
         return store.finish(run, "complete", summary)

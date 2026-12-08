@@ -160,3 +160,5 @@ Use the same `--profile` as the original session. Logs may contain sensitive scr
 See [architecture](docs/architecture.md), [security](docs/security.md), [roadmap](docs/roadmap.md), and [development status](docs/status.md). The CLI is the first interface. The full web UI, fully autonomous tool deployment, reward discovery, real-time play, neural training and cross-game transfer remain planned. See the roadmap for precise limitations.
 
 Windows input review: keep each adapter on its creating thread, including cleanup. The adapter verifies the selected window's process/thread identity, preflights chord keys and sampled drag targets, and rechecks pointer position while a button is held. These are conservative safety checks, not guarantees against global input races. Actual Windows desktop behavior still requires supervised testing.
+
+See [integration feedback and model setup](docs/integration-feedback.md) for endpoint diagnostics, retry settings, composite skills, evaluation seeds and champion rollback.

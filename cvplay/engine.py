@@ -24,16 +24,20 @@ class Result:
     model_calls: int
     unknown_rewards: int = 0
     tool_calls: int = 0
+    http_requests: int = 0
 
 
 def run_episode(env: Environment, profile: Profile, model: Model | None, goal: str, *,
                 skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
                 max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
-                objective: VisualObjective | None = None, tool=None) -> Result:
+                objective: VisualObjective | None = None, tool=None, refresh_unchanged=False) -> Result:
     rec = None
     try:
         if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
             raise ValueError("Invalid execution limits")
+        if refresh_unchanged and (mode not in ("train", "evaluate") or tool is not None):
+            raise ValueError("Freshness renewal is limited to resettable training/evaluation")
+        request_start = getattr(model, "calls", 0) if hasattr(model, "decisions") else 0
         caps = capabilities_for(env)
         skills = list(skills or [])
         rec = Recording(profile.root)
@@ -74,7 +78,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 rec.event("stop", reason="agent stopped")
                 break
             caps.authorize(decision.action)
-            if time.monotonic() - obs.captured_at > max_age:
+            if not refresh_unchanged and time.monotonic() - obs.captured_at > max_age:
                 raise RuntimeError("Stale observation; refusing action")
             # Re-observe before executing: window changes during a model call must not
             # cause an action based on a different screen. Live animations may require
@@ -83,6 +87,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             if fresh.digest != obs.digest or fresh.geometry != obs.geometry:
                 rec.event("stop", reason="screen changed before action")
                 break
+            if refresh_unchanged:
+                obs = fresh
             if time.monotonic() - obs.captured_at > max_age:
                 raise RuntimeError("Stale observation; refusing action")
             skill = decision.skill if isinstance(decision.action, Action) and decision.skill and decision.skill.matches(obs) and decision.skill.action == decision.action else None
@@ -129,13 +135,15 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             obs = after
             if terminal:
                 break
-        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls)
-        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls)
+        requests = getattr(model, "calls", 0) - request_start if hasattr(model, "decisions") else 0
+        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown, tool_calls, requests)
+        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls, http_requests=requests)
         return result
     except BaseException as exc:
         try:
             if rec is not None:
-                rec.event("session_error", error_type=type(exc).__name__)
+                rec.event("session_error", error_type=type(exc).__name__,
+                          http_requests=getattr(model, "calls", 0)-request_start if hasattr(model, "decisions") else 0)
         except Exception:
             pass
         raise
@@ -143,11 +151,14 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
         env.close()
 
 
-def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episodes=3, max_steps=20, seed=0) -> dict:
+def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episodes=3, max_steps=20, seed=None,
+                    max_age=30, evaluation_seeds=None, allow_efficient_ties=False) -> dict:
     if not 1 <= episodes <= 100:
         raise ValueError("Invalid episode count")
-    evaluation_seeds = EVALUATION_SEEDS
-    if set(range(seed, seed + episodes)).intersection(evaluation_seeds):
+    evaluation_seeds = profile.evaluation_seeds(EVALUATION_SEEDS, evaluation_seeds)
+    if seed is None:
+        seed = profile.reserve_training_seeds(episodes, evaluation_seeds)
+    if type(seed) is not int or not 0 <= seed <= 10**9 or set(range(seed, seed + episodes)).intersection(evaluation_seeds):
         raise ValueError("Training seeds overlap evaluation seeds")
     version, champion = profile.champion()
     def create(seed):
@@ -162,23 +173,36 @@ def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episo
     training = []
     for i in range(episodes):
         env = create(seed + i)
-        training.append(run_episode(env, profile, model, goal, learn=True, max_steps=max_steps, mode="train"))
+        training.append(run_episode(env, profile, model, goal, learn=True, max_steps=max_steps, mode="train",
+                                    max_age=max_age, refresh_unchanged=True))
     candidate = profile.candidates()
     # Fixed disjoint evaluation seeds; policies frozen, no LLM and no knowledge writes.
     def evaluate(skills):
         results = []
         for value in evaluation_seeds:
             env = create(value)
-            results.append(run_episode(env, profile, None, goal, skills=skills, max_steps=max_steps, mode="evaluate", version=version))
+            results.append(run_episode(env, profile, None, goal, skills=skills, max_steps=max_steps, mode="evaluate", version=version,
+                                       max_age=max_age, refresh_unchanged=True))
         if any(r.unknown_rewards for r in results):
             raise ValueError("Evaluation requires observable objective rewards")
         return sum(r.reward or 0 for r in results) / len(results), results
     baseline, old = evaluate(champion)
     score, new = evaluate(candidate)
     promoted = None
-    if score > baseline and all(r.terminal for r in new):
-        promoted = profile.promote(candidate, score, baseline, expected_version=version)
-    return {"training_sessions": [r.session for r in training], "baseline": baseline,
+    efficient = (sum(r.steps for r in old), sum(r.steps for r in new), len(champion), len(candidate))
+    no_regression = all((n.reward or 0) >= (o.reward or 0) for o,n in zip(old,new))
+    tie = (allow_efficient_ties and version is not None and score == baseline and
+           all(o.terminal for o in old) and all(n.steps <= o.steps for o,n in zip(old,new)) and
+           efficient[3] <= efficient[2] and
+           (efficient[1] < efficient[0] or efficient[3] < efficient[2]))
+    if (score > baseline or tie) and no_regression and all(r.terminal for r in new):
+        promoted = profile.promote(candidate, score, baseline, expected_version=version,
+                                   efficiency=efficient if tie else None,
+                                   benchmark=dict(seeds=evaluation_seeds,
+                                                  baseline_sessions=[r.session for r in old],
+                                                  candidate_sessions=[r.session for r in new]))
+    return {"training_seeds": list(range(seed,seed+episodes)), "evaluation_seeds": list(evaluation_seeds),
+            "http_requests": sum(r.http_requests for r in training), "training_sessions": [r.session for r in training], "baseline": baseline,
             "candidate_score": score, "candidate_skills": len(candidate), "promoted": promoted,
             "baseline_sessions": [r.session for r in old], "candidate_sessions": [r.session for r in new],
             "improvements": [analyze_session(profile.root, r.session) for r in training]}

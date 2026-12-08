@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 import json
-import os
 from pathlib import Path
 import time
 
@@ -11,8 +10,8 @@ from .demo import DemoGame, ExplorationModel
 from .puzzle import GatePuzzle
 from .experiments import Experiment, ExperimentStore
 from .engine import run_episode, train_iteration
-from .models import OpenAIModel
 from .storage import Profile
+from .model_config import register_model, configured_model
 
 
 def main(argv=None):
@@ -26,6 +25,25 @@ def main(argv=None):
     demo.add_argument("--endpoint", help="Optional real OpenAI-compatible vision endpoint")
     demo.add_argument("--model", help="Model identifier for the endpoint")
     demo.add_argument("--max-calls", type=int, default=200)
+    demo.add_argument("--max-age", type=float, default=30)
+    demo.add_argument("--evaluation-seeds", type=lambda s: tuple(int(v) for v in s.split(",")))
+    demo.add_argument("--allow-efficient-ties", action="store_true")
+    demo.add_argument("--authorize", action="store_true", help="Use the stored endpoint and send synthetic screenshots")
+    demo.add_argument("--offline", action="store_true", help="Ignore a stored endpoint")
+    register = sub.add_parser("model-register", help="Save a non-secret model configuration in this profile")
+    register.add_argument("--endpoint", required=True)
+    register.add_argument("--model", required=True)
+    register.add_argument("--key-env", default="CV_PLAY_API_KEY")
+    sub.add_parser("model-show", help="Show the profile model configuration (never the key)")
+    sub.add_parser("model-clear", help="Remove the stored model configuration")
+    check = sub.add_parser("model-check", help="Check authentication and synthetic vision")
+    check.add_argument("--endpoint")
+    check.add_argument("--model")
+    check.add_argument("--authorize", action="store_true", required=True)
+    sub.add_parser("versions", help="Inspect champion history")
+    rollback = sub.add_parser("rollback", help="Restore a historical champion as a new version")
+    rollback.add_argument("version", type=int)
+    rollback.add_argument("--confirm", action="store_true", required=True)
     play = sub.add_parser("play-demo", help="Play using the persisted champion without a model")
     play.add_argument("--game", choices=("stages", "gates"), default="stages")
     play.add_argument("--seed", type=int, default=0)
@@ -39,8 +57,8 @@ def main(argv=None):
     live.add_argument("--actions", default="", help="Opt-in comma-separated hold,chord,move,click,scroll,drag")
     live.add_argument("--buttons", default="", help="Explicit mouse button allowlist, e.g. left,right")
     live.add_argument("--goal", required=True)
-    live.add_argument("--endpoint", required=True, help="OpenAI-compatible base URL, typically ending in /v1")
-    live.add_argument("--model", required=True)
+    live.add_argument("--endpoint", help="OpenAI-compatible base URL, typically ending in /v1")
+    live.add_argument("--model")
     live.add_argument("--steps", type=int, default=10)
     live.add_argument("--learn", action="store_true", help="Record hypotheses and evidence")
     live.add_argument("--objective", type=Path, help="Optional user-configured visual objective JSON (experimental proxy)")
@@ -65,8 +83,8 @@ def main(argv=None):
     generate.add_argument("frame", type=Path)
     generate.add_argument("--keys", required=True)
     generate.add_argument("--goal", required=True)
-    generate.add_argument("--endpoint", required=True)
-    generate.add_argument("--model", required=True)
+    generate.add_argument("--endpoint")
+    generate.add_argument("--model")
     generate.add_argument("--authorize", action="store_true", required=True)
     sub.add_parser("tools", help="List tool versions and approvals")
     inspect = sub.add_parser("tool-inspect", help="Inspect tool source and validation reports")
@@ -99,8 +117,8 @@ def main(argv=None):
     refine.add_argument("holdout", type=Path)
     refine.add_argument("--image", required=True)
     refine.add_argument("--goal", required=True)
-    refine.add_argument("--endpoint", required=True)
-    refine.add_argument("--model", required=True)
+    refine.add_argument("--endpoint")
+    refine.add_argument("--model")
     refine.add_argument("--max-repairs", type=int, default=3)
     refine.add_argument("--authorize", action="store_true", required=True)
     benchmark = sub.add_parser("tool-benchmark", help="Benchmark an approved tool against the frozen declarative champion")
@@ -111,6 +129,11 @@ def main(argv=None):
     sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
     workflow = sub.add_parser("tool-workflow", help="Inspect a tool workflow audit record")
     workflow.add_argument("id")
+    for model_parser in (demo, live, generate, refine, register, check):
+        model_parser.add_argument("--timeout", type=float, default=None)
+        model_parser.add_argument("--deadline", type=float, default=None)
+        model_parser.add_argument("--retries", type=int, default=None)
+        model_parser.add_argument("--structured-json", action="store_true", default=None)
     args = parser.parse_args(argv)
     games = {"stages": (DemoGame, "Complete three stages"), "gates": (GatePuzzle, "Open four gates")}
     game = getattr(args, "game", None)
@@ -130,7 +153,22 @@ def main(argv=None):
     profile = Profile(args.profile)
     if game:
         profile.check_environment(game)
-    if args.command.startswith("tool"):
+    if args.command == "model-register":
+        print(json.dumps(register_model(profile, args), indent=2))
+    elif args.command == "model-show":
+        print(json.dumps(profile.setting("model_config"), indent=2))
+    elif args.command == "model-clear":
+        profile.set_setting("model_config", None)
+    elif args.command == "model-check":
+        result = configured_model(profile, args, max_calls=12).check()
+        print(json.dumps(result, indent=2))
+        if not result["vision_probe_passed"]:
+            raise SystemExit(1)
+    elif args.command == "versions":
+        print(json.dumps(profile.versions(), indent=2))
+    elif args.command == "rollback":
+        print(profile.rollback(args.version, expected_version=profile.champion()[0]))
+    elif args.command.startswith("tool"):
         from .sandbox import DockerSandbox, MAX_SOURCE, checked_keys, load_frame
         from .tools import ApprovedTool, ToolRegistry, load_fixtures
         registry = ToolRegistry(profile)
@@ -140,7 +178,7 @@ def main(argv=None):
                 if not 1 <= args.max_repairs <= 5:
                     parser.error("Expected 1–5 repair requests")
                 development, holdout = load_fixtures(args.development), load_fixtures(args.holdout)
-                model = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=args.max_repairs)
+                model = configured_model(profile, args, max_calls=args.max_repairs * 6)
                 result = refine_tool(registry, DockerSandbox(args.image), model, args.id, args.name,
                                      development, holdout, args.goal, max_repairs=args.max_repairs)
             elif args.command == "tool-benchmark":
@@ -163,7 +201,7 @@ def main(argv=None):
                 parser.error("Tool source exceeds size limit")
             print(registry.stage(args.name, data.decode("utf-8")))
         elif args.command == "tool-generate":
-            model = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=1)
+            model = configured_model(profile, args, max_calls=6)
             source = model.generate_tool(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))), profile.history(), args.goal)
             print(registry.stage(args.name, source))
         elif args.command == "tools":
@@ -233,13 +271,23 @@ def main(argv=None):
     elif args.command == "train-demo":
         if not 1 <= args.iterations <= 20 or not 1 <= args.episodes <= 100:
             parser.error("Iterations or episodes outside limits")
+        if args.offline and (args.endpoint or args.model or args.authorize):
+            parser.error("--offline cannot be combined with endpoint selection or authorization")
         if bool(args.endpoint) != bool(args.model):
             parser.error("--endpoint and --model must be supplied together")
-        model = (OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=args.max_calls)
-                 if args.endpoint else ExplorationModel())
+        if not 0 < args.max_age <= 120:
+            parser.error("Invalid observation age")
+        stored = profile.setting("model_config")
+        if stored and not (args.offline or args.authorize or args.endpoint):
+            parser.error("Stored model: use --authorize to send screenshots or --offline")
+        model = (configured_model(profile, args, max_calls=args.max_calls)
+                 if args.endpoint or (stored and args.authorize) else ExplorationModel())
         profile.bind_environment(game)
         for i in range(args.iterations):
-            print(json.dumps(train_iteration(games[game][0], profile, model, games[game][1], episodes=args.episodes, seed=i*args.episodes)))
+            print(json.dumps(train_iteration(games[game][0], profile, model, games[game][1],
+                                           episodes=args.episodes, max_age=args.max_age,
+                                           evaluation_seeds=args.evaluation_seeds,
+                                           allow_efficient_ties=args.allow_efficient_ties)))
     elif args.command == "play-demo":
         version, skills = profile.champion()
         if not skills:
@@ -260,7 +308,7 @@ def main(argv=None):
         from .windows import WindowsGame
         from .objectives import VisualObjective
         objective = VisualObjective.load(args.objective) if args.objective else None
-        model = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=args.steps)
+        model = configured_model(profile, args, max_calls=min(10000, args.steps * 6))
         from .actions import ActionCapabilities
         keys = tuple(k.strip().lower() for k in args.keys.split(",") if k.strip())
         extended = tuple(k.strip() for k in args.actions.split(",") if k.strip())

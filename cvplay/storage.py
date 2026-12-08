@@ -34,6 +34,8 @@ class Profile:
                 CREATE TABLE IF NOT EXISTS versions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, skills TEXT NOT NULL,
                     score REAL NOT NULL, baseline REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS version_events (
+                    version INTEGER PRIMARY KEY REFERENCES versions(id), details TEXT NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in db.execute("PRAGMA table_info(evidence)")}
@@ -58,6 +60,76 @@ class Profile:
             if row and row[0] != environment:
                 raise ValueError("Profile belongs to a different environment")
             db.execute("INSERT OR IGNORE INTO metadata VALUES ('environment',?)", (environment,))
+
+    def setting(self, key):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def set_setting(self, key, value):
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT OR REPLACE INTO metadata VALUES (?,?)", (key, canonical(value)))
+
+    def evaluation_seeds(self, default, requested=None):
+        def validate(values):
+            if (not isinstance(values, (tuple,list)) or not 1 <= len(values) <= 64 or
+                    any(type(v) is not int or not 0 <= v <= 10**9 for v in values) or
+                    len(set(values)) != len(values)):
+                raise ValueError("Expected 1–64 unique nonnegative evaluation seeds")
+            return tuple(values)
+        default = validate(default)
+        requested = validate(requested) if requested is not None else None
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM metadata WHERE key='evaluation_seeds'").fetchone()
+            if row:
+                current = validate(json.loads(row[0]))
+                if requested is not None and requested != current:
+                    raise ValueError("Evaluation seeds are pinned; use a new profile for a new benchmark")
+                return current
+            current = requested if requested is not None else default
+            # Existing profiles have unknown historical training/experiment seed usage.
+            if requested is not None and requested != default and db.execute("SELECT 1 FROM evidence LIMIT 1").fetchone():
+                raise ValueError("Custom evaluation seeds require a fresh profile")
+            db.execute("INSERT INTO metadata VALUES ('evaluation_seeds',?)", (canonical(current),))
+            return current
+
+    def reserve_training_seeds(self, count, excluded):
+        if type(count) is not int or not 1 <= count <= 100:
+            raise ValueError("Invalid training seed count")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM metadata WHERE key='training_seed_cursor'").fetchone()
+            start = int(row[0]) if row else 0
+            while any(start <= seed < start+count for seed in excluded):
+                start = max(seed for seed in excluded if start <= seed < start+count)+1
+            if start+count > 10**9:
+                raise ValueError("Training seed space exhausted")
+            db.execute("INSERT OR REPLACE INTO metadata VALUES ('training_seed_cursor',?)", (str(start+count),))
+            return start
+
+    def versions(self):
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT v.id,v.score,v.baseline,e.details FROM versions v
+                LEFT JOIN version_events e ON v.id=e.version ORDER BY v.id DESC""").fetchall()
+        return [dict(id=i, score=score, baseline=baseline, details=json.loads(d) if d else None)
+                for i,score,baseline,d in rows]
+
+    def rollback(self, version, *, expected_version):
+        """Append a restored immutable version, retaining all prior records."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT MAX(id) FROM versions").fetchone()[0]
+            if current != expected_version:
+                raise RuntimeError("Champion changed; retry rollback")
+            row = db.execute("SELECT skills,score,baseline FROM versions WHERE id=?", (version,)).fetchone()
+            if row is None or version == current:
+                raise ValueError("Expected an existing historical version")
+            cursor = db.execute("INSERT INTO versions(created,skills,score,baseline) VALUES (?,?,?,?)",
+                                (time.time(), *row))
+            db.execute("INSERT INTO version_events VALUES (?,?)",
+                       (cursor.lastrowid, canonical(dict(reason="rollback", restored=version, previous=current))))
+            return cursor.lastrowid
 
     def record(self, session, step, before, after, key, hypothesis, reward, skill, *, reward_source="native"):
         if reward_source not in ("native", "visual_proxy"):
@@ -96,8 +168,15 @@ class Profile:
             row = db.execute("SELECT id,skills FROM versions ORDER BY id DESC LIMIT 1").fetchone()
         return (None, []) if row is None else (row[0], [Skill.parse(s) for s in json.loads(row[1])])
 
-    def promote(self, skills: list[Skill], score: float, baseline: float, *, expected_version=_UNSET) -> int:
-        if not math.isfinite(score) or not math.isfinite(baseline) or score <= baseline or not skills:
+    def promote(self, skills: list[Skill], score: float, baseline: float, *, expected_version=_UNSET,
+                efficiency=None, benchmark=None) -> int:
+        # Ties are allowed only through an explicit, strict efficiency improvement.
+        tie = (efficiency is not None and len(efficiency) == 4 and
+               all(type(n) is int and n >= 0 for n in efficiency) and
+               efficiency[1] <= efficiency[0] and efficiency[3] <= efficiency[2] and
+               (efficiency[1] < efficiency[0] or efficiency[3] < efficiency[2]))
+        if (not math.isfinite(score) or not math.isfinite(baseline) or score < baseline or
+                (score == baseline and not tie) or not skills):
             raise ValueError("Candidate must improve benchmark")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -105,6 +184,9 @@ class Profile:
             if expected_version is not _UNSET and current != expected_version:
                 raise RuntimeError("Champion changed during evaluation; retry training")
             cursor = db.execute("INSERT INTO versions(created,skills,score,baseline) VALUES (?,?,?,?)", (time.time(), canonical([s.to_dict() for s in skills]), score, baseline))
+            db.execute("INSERT INTO version_events VALUES (?,?)", (cursor.lastrowid,
+                       canonical(dict(reason="efficiency" if score == baseline else "reward",
+                                      efficiency=efficiency, benchmark=benchmark, previous=current))))
             return cursor.lastrowid
 
 
