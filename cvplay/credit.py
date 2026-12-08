@@ -243,8 +243,10 @@ def _episode(factory, profile, policy, seed, goal, caps, steps, training):
                        expected_capabilities=caps, refresh_unchanged=training)
 
 
-def _settings(game, steps, external=False):
+def _settings(game, steps, external=False, authorize_external=False):
     from .benchmarks import BENCHMARKS
+    if type(external) is not bool or type(authorize_external) is not bool or external != authorize_external:
+        raise ValueError("Explicit offline external-game authorization required")
     if external:
         from .external_games import EXTERNAL_GAMES
         registry = EXTERNAL_GAMES
@@ -256,11 +258,11 @@ def _settings(game, steps, external=False):
     return factory,goal,capabilities_for(factory),factory.scope() if external else None
 
 
-def train_credit(profile, game, *, episodes=16, max_steps=40, external=False):
+def train_credit(profile, game, *, episodes=16, max_steps=40, external=False, authorize_external=False):
     from .benchmark_games import SPLIT_SEEDS
     if type(episodes) is not int or not 1 <= episodes <= 100:
         raise ValueError("Invalid credit episode count")
-    factory,goal,caps,provider = _settings(game,max_steps,external)
+    factory,goal,caps,provider = _settings(game,max_steps,external,authorize_external)
     profile.bind_environment(game)
     store = CreditStore(profile,game,caps,provider=provider)
     revision, values = store.snapshot()
@@ -284,11 +286,11 @@ def train_credit(profile, game, *, episodes=16, max_steps=40, external=False):
                 accepted=sum(row["accepted"] for row in rows),promotion=False)
 
 
-def evaluate_credit(profile, game, *, split="holdout", max_steps=40, external=False):
+def evaluate_credit(profile, game, *, split="holdout", max_steps=40, external=False, authorize_external=False):
     from .benchmark_games import SPLIT_SEEDS
     if split not in ("development","holdout"):
         raise ValueError("Invalid credit evaluation split")
-    factory,goal,caps,provider = _settings(game,max_steps,external)
+    factory,goal,caps,provider = _settings(game,max_steps,external,authorize_external)
     revision,values = CreditStore(profile,game,caps,create=False,provider=provider).snapshot()
     arms = {"baseline":{}, "candidate":values}
     rows = {name:[] for name in arms}
