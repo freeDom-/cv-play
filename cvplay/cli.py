@@ -51,6 +51,16 @@ def _main(argv=None):
     replay_sample = sub.add_parser("replay-sample", help="Inspect seeded native-reward replay samples")
     replay_sample.add_argument("--count", type=int, default=8)
     replay_sample.add_argument("--seed", type=int, default=0)
+    for command in ("selfplay-train","selfplay-evaluate","selfplay-list"):
+        duel = sub.add_parser(command,help="Frozen-generation role-balanced self-play")
+        if command=="selfplay-train":
+            duel.add_argument("--generations",type=int,default=2)
+            duel.add_argument("--matches",type=int,default=256)
+            duel.add_argument("--seed",type=int,default=0)
+        elif command=="selfplay-evaluate":
+            duel.add_argument("--split",choices=("development","holdout"),default="holdout")
+        if command!="selfplay-list":
+            duel.add_argument("--device",choices=("cpu","cuda"),default="cpu")
     for command in ("demonstration-record","demonstration-list","imitation-train","imitation-evaluate"):
         imitation = sub.add_parser(command,help="Record or learn from reserved offline demonstrations")
         imitation.add_argument("--game",choices=("neural-chain","actor-challenge"),required=True)
@@ -575,6 +585,27 @@ def _main(argv=None):
             print(json.dumps(train_reserved(game, args.profile, max_steps=args.steps), indent=2))
         except (ValueError, FileExistsError) as exc:
             parser.error(str(exc))
+        return
+    if args.command.startswith("selfplay-"):
+        if default_profile:
+            parser.error("Specify a separate --profile for self-play")
+        try:
+            from .selfplay import train_selfplay,evaluate_selfplay,SelfplayStore
+            from .neural_training import ReadOnlyNeuralProfile
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] to enable self-play")
+            raise
+        try:
+            if args.command=="selfplay-train":
+                report=train_selfplay(args.profile,generations=args.generations,matches=args.matches,seed=args.seed,device=args.device)
+            elif args.command=="selfplay-evaluate":
+                report=evaluate_selfplay(args.profile,split=args.split,device=args.device)
+            else:
+                report=SelfplayStore(ReadOnlyNeuralProfile(args.profile)).generations()
+        except (ValueError,FileExistsError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith(("demonstration-","imitation-")):
         if default_profile:
