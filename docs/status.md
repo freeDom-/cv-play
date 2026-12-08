@@ -138,3 +138,7 @@ Review: align cell mapping with screenshot pixel coordinates, reject clicks on r
 Baseline PR #16 merged at `ea65b69`, reviewed CI 210 regular tests and all five Docker cases passed. Add bounded ordered plans with v1–v4 skills, whole-plan scope validation, fresh observations per step, native reward/visual postconditions, fail-closed execution and paired frozen reference benchmarking. No learning or promotion from plans, no live CLI activation. New CI required.
 
 Review: require a pending step with matching observation geometry/hash and exact executed action before advancing; reject duplicate JSON fields in plan files and alternate paired benchmark arm order with explicit version/scope/seed reporting. Added cursor and parser regression tests.
+
+## Benchmark-gated policy selection — after PR #17
+
+Baseline PR #17 merged at `e4926e2`, reviewed CI 217 regular tests and all five Docker cases passed. Add immutable selected-policy versions and audit runs spanning frozen skills, plans and already-approved tool snapshots. Evaluate on paired native-reward seeds, preserve incumbent on ties, require terminal completion and no per-seed regression. Recheck tool approvals at selection/playback; no automatic approval or live execution. Explicit manual reset to declarative champion is available. New CI required.
