@@ -700,6 +700,8 @@ def _main(argv=None):
         from .windows import WindowsGame
         from .objectives import VisualObjective
         objective = VisualObjective.load(args.objective) if args.objective else None
+        if args.temporal_samples and (objective is not None or args.steps > 256):
+            parser.error("Temporal sampling requires at most 256 steps and no visual objective proxy")
         if not 1 <= args.steps <= 1000:
             parser.error("Invalid live step limit")
         model = configured_model(profile, args, max_calls=min(10000, args.steps * 6))
