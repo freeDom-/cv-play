@@ -263,6 +263,9 @@ def _main(argv=None):
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
+    for command in ("simulator-generate","simulator-evaluate"):
+        sim = sub.add_parser(command,help="Generate or validate a bounded learned transition simulator")
+        sim.add_argument("id")
     sub.add_parser("world-train",help="Learn a bounded visual transition model from reserved native observations")
     world_eval = sub.add_parser("world-evaluate",help="Evaluate a frozen learned world model on reserved holdout data")
     world_eval.add_argument("id")
@@ -501,6 +504,17 @@ def _main(argv=None):
             result.update(comparison=scenes[1].describe(),
                           similarity=similarity(*scenes, ignore_color=args.ignore_color))
         print(json.dumps(result, indent=2))
+        return
+    if args.command in ("simulator-generate","simulator-evaluate"):
+        from .generated_simulator import generate_simulator,evaluate_simulator
+        if default_profile:
+            parser.error("Specify the existing world --profile")
+        try:
+            result = (generate_simulator(args.profile,args.id) if args.command=="simulator-generate"
+                      else evaluate_simulator(args.profile,args.id))
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result,indent=2))
         return
     if args.command in ("world-train","world-evaluate"):
         from .world_model import train_world,evaluate_world

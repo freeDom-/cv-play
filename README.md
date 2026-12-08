@@ -356,3 +356,7 @@ Run `cv-play --profile .cv-play/reasoning objective-discover` on a fresh directo
 ## Learned visual mechanics and world model
 
 Run `cv-play --profile .cv-play/world world-train` on a new path and `cv-play --profile .cv-play/world world-evaluate ID` using the returned artifact ID. The finite world model estimates next descriptor-count state, reward and termination from actual native-labeled train transitions. It reports empirical support and confidence and abstains when a state/action is unknown or ambiguous. Development validation is separate from fitting; holdout is read-only and public. These predictions are not native feedback and cannot promote policies.
+
+## Generated simulator
+
+After `world-train`, use `cv-play --profile .cv-play/world simulator-generate WORLD_ID`, followed by `simulator-evaluate SIMULATOR_ID`. The simulator is automatically generated as a bounded declarative graph, derived from supported reachable world-model transitions. It can execute symbolic rollouts locally but is not a game environment or native reward source. Generation rechecks the reserved development observations; evaluation compares frozen one-step and full-trajectory predictions with public holdout executions. Unknown transitions stop rather than inventing outcomes.
