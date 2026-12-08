@@ -94,3 +94,44 @@ def test_unknown_failure_stops():
     runner.advance(before,action,after,Outcome(None,False),"native")
     assert runner.propose(after,caps) is None
     assert "unknown" in runner.reason
+
+
+def test_unknown_screen_change_does_not_allow_recovery():
+    caps = ActionCapabilities(("a","b","c"))
+    runner = RecoveryRunner(plan(),caps)
+    before,after = frame("red"),frame("green")
+    action = runner.propose(before,caps)
+    runner.advance(before,action,after,Outcome(None,False),"native")
+    assert runner.propose(after,caps) is None
+    assert "unknown" in runner.reason
+
+
+def test_repeated_frame_action_stops():
+    caps = ActionCapabilities(("a","b","c"))
+    p = Hierarchy("repeat",(Subgoal("finish",(
+        Plan("one",(step("red","a"),step("red","a"))),)),))
+    runner = RecoveryRunner(p,caps)
+    obs = frame("red")
+    action = runner.propose(obs,caps)
+    runner.advance(obs,action,obs,Outcome(1,False),"native")
+    assert runner.propose(obs,caps) is None
+    assert "loop" in runner.reason
+
+
+def test_invalid_budget_before_binding(tmp_path):
+    profile = Profile(tmp_path)
+    with pytest.raises(ValueError,match="recovery budget"):
+        run_recovery(profile,"changed",ChangedGame,"finish",plan(),max_recoveries=True)
+    profile.check_environment("other")
+
+
+def test_paired_recovery_benchmark(tmp_path):
+    from cvplay.recovery import benchmark_recovery
+    profile = Profile(tmp_path)
+    report = benchmark_recovery(profile,"changed",ChangedGame,"finish",plan(),max_steps=4)
+    assert report["meets_reference_gate"]
+    assert report["candidate"] == 1 and report["baseline"] == 0
+    assert all(p["recoveries"] == 1 for p in report["pairs"])
+    assert report["promotion"] is False
+    assert profile.champion() == (None,[])
+    assert not (tmp_path/"sessions").exists()
