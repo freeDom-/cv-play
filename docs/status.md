@@ -148,3 +148,5 @@ Review of PR #18: rotate benchmark arms per seed, filter discovery by runtime im
 ## Offline reward discovery — after PR #18
 
 Baseline PR #18 merged at `2b8f1c9`, reviewed CI 221 regular tests and all five Docker cases passed. Add native-labeled offline transition classification, development-only fitting, disjoint holdout validation and immutable visual-proxy reports. No automatic objective activation, terminal inference or reward-driven promotion. New CI required.
+
+Review: enforce cumulative frame-read limits, leave terminal status unknown, and test decoded-image leakage across alternate PNG encodings, byte budgets and CLI report roundtrip.

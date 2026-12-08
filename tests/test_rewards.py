@@ -40,7 +40,7 @@ def test_discovery_validates_disjoint_native_recordings(tmp_path):
     with profile.connect() as db:
         a,b=db.execute("SELECT before_hash,after_hash FROM evidence WHERE session=? ORDER BY step LIMIT 1",(test,)).fetchone()
     pred=store.predict(result["id"],tmp_path/"sessions"/test/(a+".png"),tmp_path/"sessions"/test/(b+".png"))
-    assert pred==dict(report=result["id"],reward=1.0,terminal=False,reward_source="visual_proxy")
+    assert pred==dict(report=result["id"],reward=1.0,terminal=None,reward_source="visual_proxy")
 
 
 def test_failed_holdout_is_not_refitted_or_activated(tmp_path):
@@ -84,3 +84,48 @@ def test_rule_strict_schema():
                 {"schema_version":1,"probe":0,"color":[1,2,256]}):
         with pytest.raises(ValueError):
             RewardRule.parse(raw)
+
+
+def test_reencoded_transitions_cannot_cross_holdout(tmp_path):
+    import hashlib
+    from io import BytesIO
+    from contextlib import closing
+    profile=Profile(tmp_path)
+    a,b=recordings(profile,1),recordings(profile,1)
+    with closing(profile.connect()) as db, db:
+        rows=db.execute("SELECT step,before_hash,after_hash FROM evidence WHERE session=?",(b,)).fetchall()
+        for step,old_before,old_after in rows:
+            new_hashes=[]
+            for digest in (old_before,old_after):
+                with Image.open(tmp_path/"sessions"/b/(digest+".png")) as im:
+                    buffer=BytesIO()
+                    im.save(buffer,format="PNG",compress_level=0)
+                data=buffer.getvalue()
+                new=hashlib.sha256(data).hexdigest()
+                assert new!=digest
+                (tmp_path/"sessions"/b/(new+".png")).write_bytes(data)
+                new_hashes.append(new)
+            db.execute("UPDATE evidence SET before_hash=?,after_hash=? WHERE session=? AND step=?",
+                       (*new_hashes,b,step))
+    with pytest.raises(ValueError,match="identical decoded"):
+        RewardStore(profile).discover([a],[b])
+
+
+def test_dataset_read_budget(tmp_path, monkeypatch):
+    from cvplay import rewards
+    profile=Profile(tmp_path)
+    a,b=recordings(profile,1),recordings(profile,2)
+    monkeypatch.setattr(rewards,"MAX_DATASET_BYTES",20)
+    with pytest.raises(ValueError,match="byte limit"):
+        RewardStore(profile).discover([a],[b])
+
+
+def test_reward_cli_report_roundtrip(tmp_path,capsys):
+    import json
+    from cvplay.cli import main
+    profile=Profile(tmp_path)
+    a,b=recordings(profile,1),recordings(profile,2)
+    main(["--profile",str(tmp_path),"reward-discover","--development",a,"--holdout",b])
+    report=json.loads(capsys.readouterr().out)
+    main(["--profile",str(tmp_path),"reward-show",report["id"]])
+    assert json.loads(capsys.readouterr().out)==report

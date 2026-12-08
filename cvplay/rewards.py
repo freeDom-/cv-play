@@ -17,15 +17,19 @@ from .storage import canonical
 
 MAX_SESSIONS = 16
 MAX_TRANSITIONS = 256
+MAX_DATASET_BYTES = 128 * 1024 * 1024
 ID = re.compile(r"[0-9a-f]{32}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-def _frame(path, expected=None):
+def _frame(path, expected=None, *, budget=None):
+    limit = min(MAX_FRAME_BYTES,budget[0]) if budget is not None else MAX_FRAME_BYTES
     with path.open("rb") as fp:
-        data = fp.read(MAX_FRAME_BYTES+1)
-    if len(data) > MAX_FRAME_BYTES:
-        raise ValueError("Reward frame exceeds byte limit")
+        data = fp.read(limit+1)
+    if len(data) > limit:
+        raise ValueError("Reward frame or dataset exceeds byte limit")
+    if budget is not None:
+        budget[0] -= len(data)
     if expected is not None and hashlib.sha256(data).hexdigest() != expected:
         raise ValueError("Reward recording frame hash mismatch")
     with Image.open(BytesIO(data)) as im:
@@ -95,6 +99,7 @@ def _dataset(profile, ids):
     if set(ids) != {row[0] for row in rows}:
         raise ValueError("Recording has no evidence")
     cache = {}
+    budget = [MAX_DATASET_BYTES]
     for session, before, after, reward, source in rows:
         if source != "native" or reward is None:
             counts["excluded"] += 1
@@ -108,7 +113,7 @@ def _dataset(profile, ids):
                 raise ValueError("Invalid reward recording frame identifier")
             key = (session,digest)
             if key not in cache:
-                cache[key] = _frame(profile.root/"sessions"/session/(digest+".png"),digest)
+                cache[key] = _frame(profile.root/"sessions"/session/(digest+".png"),digest,budget=budget)
             frames.append(cache[key])
         (a,pixels_a),(b,pixels_b) = frames
         transition = Transition((a,b),pixels_a,pixels_b,reward>0)
@@ -118,6 +123,7 @@ def _dataset(profile, ids):
             counts["duplicates"] += 1
         else:
             unique[transition.pair] = transition
+    counts["frame_bytes"] = MAX_DATASET_BYTES-budget[0]
     result = list(unique.values())
     if sum(t.positive for t in result) < 2 or sum(not t.positive for t in result) < 2:
         raise ValueError("Need at least two unique positive and two nonpositive native transitions per split")
@@ -197,4 +203,4 @@ class RewardStore:
         rule = RewardRule.parse(report["rule"])
         _,a = _frame(before)
         _,b = _frame(after)
-        return dict(report=ident,reward=float(rule.predict(a,b)),terminal=False,reward_source="visual_proxy")
+        return dict(report=ident,reward=float(rule.predict(a,b)),terminal=None,reward_source="visual_proxy")
