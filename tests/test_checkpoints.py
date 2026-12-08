@@ -31,9 +31,11 @@ def test_checkpoint_roundtrip_and_selection(tmp_path):
     reopened = CheckpointStore(Profile(tmp_path),game)
     assert reopened.active() == {"generation":3,"checkpoint":first}
     assert reopened.load(first)[0] == 2
+    assert reopened.load_selected() == (first, *reopened.load(first))
     assert live.snapshot()[0] == 3
     report = evaluate_credit(profile,game,max_steps=8,checkpoint=first)
     assert report["revision"] == 2 and report["checkpoint"] == first and not report["promotion"]
+    assert evaluate_credit(profile,game,max_steps=8,checkpoint="selected") == report
     assert live.snapshot()[0] == 3
 
 
