@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from PIL import __version__ as pillow_version
 
-from .demonstrations import DemonstrationStore,GAMES_ALLOWED,MAX_EXAMPLES
+from .demonstrations import DemonstrationStore,GAMES_ALLOWED,MAX_EXAMPLES,MAX_DATA_BYTES
 from .neural import encode_png,validate_seed,resolve_device
 from .neural_training import NeuralCheckpoints,ReadOnlyNeuralProfile,new_policy,evaluate_neural,state_digest
 from .storage import canonical
@@ -46,6 +46,10 @@ def fit_behavior(policy,train,development,*,seed=0,epochs=40):
     validate_seed(seed)
     if type(epochs) is not int or not 1<=epochs<=MAX_EPOCHS:
         raise ValueError("Invalid imitation epochs")
+    if (not isinstance(train,list) or not isinstance(development,list) or
+            len(train)+len(development)>MAX_EXAMPLES or any(not isinstance(item,tuple) or len(item)!=2 or not isinstance(item[0],bytes) for item in train+development) or
+            sum(len(item[0]) for item in train+development)>MAX_DATA_BYTES):
+        raise ValueError("Imitation dataset exceeds limits")
     training=_data(policy,train)
     validation=_data(policy,development)
     x,y=training
@@ -66,6 +70,8 @@ def fit_behavior(policy,train,development,*,seed=0,epochs=40):
                 loss.backward()
                 nn.utils.clip_grad_norm_(policy.network.parameters(),1.,error_if_nonfinite=True)
                 optimizer.step()
+                if hasattr(policy,"generation"):
+                    policy.generation+=1
                 losses.append(float(loss.detach().item()))
     finally:
         policy.network.eval()
