@@ -46,7 +46,7 @@ def profile_health(root: Path, quota_bytes: int):
                     skipped += 1
     return dict(bytes=total, quota_bytes=quota_bytes, within_quota=total <= quota_bytes,
                 entries=entries, skipped=skipped, databases=databases,
-                passed=total <= quota_bytes and not skipped and all(databases.values()))
+                passed=total <= quota_bytes and not skipped and databases.get("knowledge.sqlite3", False) and all(databases.values()))
 
 
 def _database_health(path):
