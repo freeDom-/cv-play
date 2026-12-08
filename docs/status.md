@@ -126,3 +126,9 @@ Review: prevent a queued-to-paused race from implicitly resuming a job between C
 Baseline PR #14 merged at `0cef42f`, reviewed CI 200 regular tests and all five Docker cases passed. Add autonomous scheduling and lifecycle classification for recorded model/offline visual hypotheses, bounded trial execution and deduplication, including unverified and contradicted proposals. Tests remain resettable one-action trials and never promote a champion. New CI required.
 
 Review: skip already-scheduled hypothesis IDs before consuming a discovery limit, make repeated scans return only new IDs, bound status listings and test successive one-item discovery batches. Only the latest 100 distinct evidence proposals are scanned per invocation; hypothesis results remain separate from promotion.
+
+## Independent turn-based game — after PR #15
+
+Baseline PR #15 merged at `2b03a29`, reviewed CI 204 regular tests and all five Docker cases passed. Add TicTacToe as an independent visual board-game adapter with seeded opponents, native legal/illegal outcomes and terminal win/loss/draw. Integrate with generic training, durable jobs, experiments and reference tool workflows. Rules stay inside the adapter. Strategic learning and credit assignment remain open; the fixture validates the environment contract, not universal mastery. New CI required.
+
+Review: align cell mapping with screenshot pixel coordinates, reject clicks on rendered grid lines without an opponent move, centralize CLI game choices and derive extended-action availability from factory capabilities. Clarify that default evaluation seeds are not exhaustive for randomized games. Added grid-line regression.
