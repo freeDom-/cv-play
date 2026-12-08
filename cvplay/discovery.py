@@ -5,7 +5,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .actions import ExtendedAction, action_authorized
+from .actions import ActionCapabilities, ExtendedAction, action_authorized
 from .core import Action, Decision, ExtendedSkill, Skill
 from .demo import PROBES
 
@@ -89,7 +89,7 @@ def proposals(obs, caps):
         yield from permutations(regions, 2)
         # Pair visual regions with coarse fallback points; avoid quadratic
         # fine-grid enumeration and cover both directions.
-        coarse = tuple(dict.fromkeys(regions + tuple(_points(()) )[:20]))
+        coarse = tuple(dict.fromkeys(regions + tuple(islice(_points(()), 20))))
         yield from permutations(coarse, 2)
 
     streams = [(Action(key) for key in caps.keys)]
@@ -129,6 +129,9 @@ class AdaptiveActionModel:
     """
     def __init__(self):
         self.attempts = {}
+
+    def decide(self, obs, allowed_keys, history, goal):
+        return self.decide_action(obs, ActionCapabilities(tuple(allowed_keys)), history, goal)
 
     def decide_action(self, obs, capabilities, history, goal):
         signature = obs.pixels(PROBES)
