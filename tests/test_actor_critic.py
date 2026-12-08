@@ -7,7 +7,7 @@ torch=pytest.importorskip("torch")
 
 from cvplay.actions import ActionCapabilities
 from cvplay.actor_benchmark import ActorChallenge
-from cvplay.actor_critic import action_catalog,ActorTrial,SamplingActor,trajectory_returns,ActorCriticTrainer
+from cvplay.actor_critic import action_catalog,ActorTrial,SamplingActor,trajectory_returns,ActorCriticTrainer,generalized_advantages
 from cvplay.actor_training import train_actor,evaluate_actor
 from cvplay.algorithms import create_algorithm
 from cvplay.benchmark_games import SPLIT_SEEDS
@@ -67,9 +67,9 @@ def test_actor_learns_authorized_click_and_hold(tmp_path,monkeypatch):
         return reset(self,seed)
     monkeypatch.setattr(ActorChallenge,"reset",track)
     root=tmp_path/"actor"
-    training=train_actor(root,episodes=320,seed=0)
+    training=train_actor(root,episodes=512,seed=0)
     assert set(seen)==set(SPLIT_SEEDS["train"])
-    assert training["training"]["updates"]==80
+    assert training["training"]["updates"]==128
     assert not training["holdout_evaluated"]
     profile=Profile(root)
     with closing(profile.connect()) as db:
@@ -107,3 +107,10 @@ def test_actor_aggregate_rollout_limit(monkeypatch):
     with pytest.raises(ValueError,match="byte budget"):
         trainer.update([[trial],[trial]])
     assert trainer.updates==0
+
+
+def test_generalized_advantages_reset_at_each_terminal():
+    r=torch.tensor([0.,1.,-1.])
+    v=torch.zeros(3)
+    result=generalized_advantages(r,v,[2,1])
+    assert result.tolist()==pytest.approx([.95*.8,1.,-1.])
