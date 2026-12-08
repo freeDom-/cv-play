@@ -2,14 +2,14 @@ import json
 import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from contextlib import closing
 
 from cvplay.integration import profile_health, stop_requested
 from cvplay.models import OpenAIModel
 
 
 def test_profile_health_read_only(tmp_path):
-    with sqlite3.connect(tmp_path / "knowledge.sqlite3") as db:
+    with closing(sqlite3.connect(tmp_path / "knowledge.sqlite3")) as db, db:
         db.execute("CREATE TABLE sample (n INTEGER)")
     (tmp_path / "sessions").mkdir()
     (tmp_path / "sessions" / "sample").write_bytes(b"abc")
@@ -64,3 +64,17 @@ def test_actual_loopback_http_vision_protocol():
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_empty_profile_fails(tmp_path):
+    assert not profile_health(tmp_path, 1024)["passed"]
+
+
+def test_health_cli_does_not_create_profile(tmp_path, capsys):
+    import pytest
+    from cvplay.cli import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--profile", str(tmp_path), "profile-health"])
+    assert exc.value.code == 1
+    assert not list(tmp_path.iterdir())
+    assert json.loads(capsys.readouterr().out)["passed"] is False
