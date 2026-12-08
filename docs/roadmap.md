@@ -88,6 +88,7 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 - 0.2.0: learning infrastructure, PRs #31–35.
 - 0.3.0: advanced neural learning, PRs #36–40.
 - 0.4.0: autonomous reasoning, PRs #41–45.
+- 0.5.0: transfer and scaling, PRs #46–50.
 
 ## Autonomous reasoning increments #41–45
 
@@ -111,4 +112,4 @@ Retain the action broker and native reward authority. Predictions and simulation
 | #49 | Batched neural inference | Frozen scoped model, bounded batch/queue limits, equivalent decisions and measured throughput |
 | #50 | Automated algorithm/parameter tuning | Fixed search budget, development-only selection, frozen independent holdout comparison and no simulated promotion |
 
-Proposed release 0.5.0 after #50, subject to explicit release decision. Preserve all native-evidence and input-authorization boundaries.
+Release 0.5.0 covers the transfer and scaling increment. Next priorities: asynchronous capture, real-time desktop control, advanced input and supervised native desktop validation. Preserve all native-evidence and input-authorization boundaries.

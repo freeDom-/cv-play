@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.4.0 adds autonomous visual reasoning, empirical world models, generated simulators and bounded planning to the experimental framework; it is not a universal game-playing solution yet.
+Visual-first game learning and playing framework. Version 0.5.0 adds cross-game declarative knowledge transfer, isolated parallel rollouts, shared batched neural inference and bounded algorithm optimization; it is not a universal game-playing solution yet.
 
 ## Quick start
 
