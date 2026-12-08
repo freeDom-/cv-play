@@ -360,3 +360,7 @@ Run `cv-play --profile .cv-play/world world-train` on a new path and `cv-play --
 ## Generated simulator
 
 After `world-train`, use `cv-play --profile .cv-play/world simulator-generate WORLD_ID`, followed by `simulator-evaluate SIMULATOR_ID`. The simulator is automatically generated as a bounded declarative graph, derived from supported reachable world-model transitions. It can execute symbolic rollouts locally but is not a game environment or native reward source. Generation rechecks the reserved development observations; evaluation compares frozen one-step and full-trajectory predictions with public holdout executions. Unknown transitions stop rather than inventing outcomes.
+
+## Dynamic planning and curriculum
+
+After `simulator-generate`, use `cv-play --profile .cv-play/world planning-train SIMULATOR_ID`, then `planning-evaluate PLANNING_ID`. The planner performs bounded receding-horizon search over supported simulator edges and proposes one authorized action at a time through the ordinary broker. Unexpected actual consequences invalidate an edge for that episode; recovery is bounded and unsupported plans stop. Training schedules a one-action visual subgoal before the complete native-reward task and advances or regresses based on actual outcomes. Independent real holdout episodes compare native returns against a paired random baseline. This is scaffolded curriculum scheduling on the offline reference fixture, not general autonomous task synthesis or neural optimization.
