@@ -45,6 +45,12 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    iterative = sub.add_parser("iterative-train",help="Bounded shared DQN learner with isolated rollout workers")
+    iterative.add_argument("--rounds",type=int,default=2)
+    iterative.add_argument("--episodes",type=int,default=8)
+    iterative.add_argument("--updates",type=int,default=16)
+    iterative.add_argument("--workers",type=int,default=2)
+    iterative.add_argument("--seed",type=int,default=0)
     learning = sub.add_parser("learning-create", help="Create a dedicated offline learning run")
     learning.add_argument("--algorithm", choices=("relative","dqn","actor-critic"), required=True)
     learning.add_argument("--episodes", type=int, required=True)
@@ -498,6 +504,21 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command=="iterative-train":
+        if default_profile:
+            parser.error("Specify a separate new profile for iterative learning")
+        try:
+            from .iterative_learning import train_iterative
+            report=train_iterative(args.profile,rounds=args.rounds,episodes=args.episodes,
+                                   updates=args.updates,workers=args.workers,seed=args.seed)
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for iterative learning")
+            raise
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command in ("learning-create","learning-advance","learning-status"):
         from .learning_run import LearningRun, LearningSpec
         if default_profile:
