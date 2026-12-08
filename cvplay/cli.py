@@ -35,6 +35,9 @@ def _main(argv=None):
     games["anchors"] = (AnchorPuzzle, "Locate and click the target")
     games["moving"] = (MovingPuzzle, "Complete two relocated visual objectives")
     games["tictactoe"] = (TicTacToe, "Learn the board game and achieve positive native outcomes")
+    from .benchmark_games import TimingPlatformer, ResourceWorkshop
+    games["platformer"] = (TimingPlatformer, "Reach the flag")
+    games["workshop"] = (ResourceWorkshop, "Complete the visible objective")
     game_choices = tuple(games)
     extended_games = tuple(name for name, (factory, _) in games.items()
                            if getattr(factory, "action_capabilities", None) is not None
@@ -42,6 +45,13 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    reserved = sub.add_parser("benchmark-train", help="Train on reserved seeds in a new profile")
+    reserved.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
+    reserved.add_argument("--steps", type=int, default=40)
+    suite = sub.add_parser("benchmark-suite", help="Evaluate a frozen champion on reserved public seeds")
+    suite.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
+    suite.add_argument("--split", choices=("development", "holdout"), default="holdout")
+    suite.add_argument("--steps", type=int, default=40)
     demo = sub.add_parser("train-demo", help="Train and benchmark using an offline visual test game")
     demo.add_argument("--game", choices=game_choices, default="stages")
     demo.add_argument("--iterations", type=int, default=2)
@@ -289,6 +299,13 @@ def _main(argv=None):
             parser.error("--authorize is required for capture, external model requests and input")
         if default_profile:
             parser.error("Specify a separate --profile before the live subcommand")
+    if args.command == "benchmark-train":
+        from .benchmarks import train_reserved
+        try:
+            print(json.dumps(train_reserved(game, args.profile, max_steps=args.steps), indent=2))
+        except (ValueError, FileExistsError) as exc:
+            parser.error(str(exc))
+        return
     profile = Profile(args.profile)
     if game:
         profile.check_environment(game)
@@ -303,6 +320,11 @@ def _main(argv=None):
         print(json.dumps(result, indent=2))
         if not result["vision_probe_passed"]:
             raise SystemExit(1)
+    elif args.command == "benchmark-suite":
+        from .benchmarks import evaluate_frozen
+        version, skills = profile.champion()
+        report = evaluate_frozen(game, skills, split=args.split, max_steps=args.steps)
+        print(json.dumps(dict(report, champion_version=version), indent=2))
     elif args.command == "versions":
         print(json.dumps(profile.versions(), indent=2))
     elif args.command == "rollback":
