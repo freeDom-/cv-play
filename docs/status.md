@@ -252,3 +252,7 @@ A single-slot latest-frame mailbox allows independent consumers to skip outdated
 ## PR #53 — Hybrid real-time gameplay foundation
 
 One bounded asynchronous reasoning callback and a fast local skill path share immutable frame identities. The environment stays on its owner thread. Exact frame/geometry, action generation, freshness, cancellation and authorization checks precede dispatch. Conflicting simultaneous proposals abstain. Offline API only, with bounded request budgets; no native desktop CLI activation, neural updates, model gateway configuration or learning promotion. A blocked callback cannot be forcibly interrupted by Python and shutdown reports this explicitly.
+
+## PR #54 — Supervised sequences and bounded controller contract
+
+A trusted operator can supply up to sixteen fixed visual skills, all pre-authorized; each step requires two fresh identical captures and a matching predicate. Cancellation, deadline, terminal and changed geometry stop execution. Separate controller command and scope contracts bound buttons, normalized analog axes and pulse duration; a trusted driver must check focus and authorization, and neutralization is attempted after every injection. No native controller driver, model-generated sequences, or automatic learning is enabled. Hardware and native desktop validation remain outstanding.
