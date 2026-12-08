@@ -115,6 +115,9 @@ class Skill:
 
     @classmethod
     def parse(cls, raw: dict) -> Skill:
+        if isinstance(raw, dict) and raw.get("schema_version") == 4:
+            from .relative import RelativeSkill
+            return RelativeSkill.parse(raw)
         if isinstance(raw, dict) and raw.get("schema_version") == 3:
             return ExtendedSkill.parse(raw)
         if isinstance(raw, dict) and set(raw) == {"schema_version", "all", "key"}:
@@ -179,23 +182,31 @@ class ExtendedSkill(Skill):
 
 
 def matching_skills(obs: Observation, skills: list[Skill]) -> list[Skill]:
-    """Decode once per frame, even when many skills share the same predicates."""
-    points = tuple(dict.fromkeys((p.x, p.y) for s in skills for p in (s,) + s.additional))
+    """Batch fixed predicates; localize relative anchors once per frame."""
+    from .relative import RelativeSkill, regions
+    relative = [s for s in skills if isinstance(s, RelativeSkill)]
+    fixed = [s for s in skills if not isinstance(s, RelativeSkill)]
+    visible = regions(obs) if relative else ()
+    dynamic = [s for s in relative if s.resolve(obs, visible=visible) is not None]
+    points = tuple(dict.fromkeys((p.x, p.y) for s in fixed for p in (s,) + s.additional))
     if not points:
-        return []
+        return dynamic
     pixels = dict(zip(points, obs.pixels(points)))
-    return [s for s in skills if all(
+    return [s for s in fixed if all(
         all(abs(a-b) <= p.tolerance for a,b in zip(pixels[p.x,p.y],p.rgb))
-        for p in (s,) + s.additional)]
+        for p in (s,) + s.additional)] + dynamic
 
 
 def compact_skills(skills: list[Skill]) -> list[Skill]:
     """Remove only logically redundant same-action conjunctions; no benchmark tuning."""
+    from .relative import RelativeSkill
+    relative = list(dict.fromkeys(s for s in skills if isinstance(s, RelativeSkill)))
+    skills = [s for s in skills if not isinstance(s, RelativeSkill)]
     predicates = [frozenset((p.x,p.y,tuple(p.rgb),p.tolerance) for p in (s,) + s.additional) for s in skills]
     return [s for i,s in enumerate(skills) if not any(
         i != j and s.action == other.action and
         (predicates[j] < predicates[i] or (predicates[j] == predicates[i] and j < i))
-        for j,other in enumerate(skills))]
+        for j,other in enumerate(skills))] + relative
 
 
 @dataclass(frozen=True)
