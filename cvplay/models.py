@@ -258,9 +258,11 @@ class OpenAIModel:
     def propose_sequences(self, obs, capabilities, catalog, goal, *, length, limit):
         """Generate bounded experiment hypotheses, never executable code."""
         from .actions import action_dict
-        from .mechanics import parse_sequences, MAX_CATALOG
+        from .mechanics import parse_sequences, MAX_CATALOG, MAX_CANDIDATES
         if not isinstance(goal,str) or not 1 <= len(goal.strip()) <= 1000 or not 1 <= len(catalog) <= MAX_CATALOG:
             raise ValueError("Invalid mechanics proposal context")
+        if type(length) is not int or not 2 <= length <= 3 or type(limit) is not int or not 1 <= limit <= MAX_CANDIDATES:
+            raise ValueError("Invalid mechanics proposal budget")
         for action in catalog:
             capabilities.authorize(action)
         context = dict(goal=goal, capabilities=capabilities.describe(),
