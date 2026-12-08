@@ -62,6 +62,23 @@ def _main(argv=None):
     play = sub.add_parser("play-demo", help="Play using the persisted champion without a model")
     play.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors", "moving"), default="stages")
     play.add_argument("--seed", type=int, default=0)
+    job_create = sub.add_parser("training-create", help="Create a durable offline reference training job")
+    job_create.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors", "moving"), required=True)
+    job_create.add_argument("--iterations", type=int, default=2)
+    job_create.add_argument("--episodes", type=int, default=4)
+    job_create.add_argument("--steps", type=int, default=20)
+    job_create.add_argument("--explorer", choices=("adaptive", "relative"))
+    job_create.add_argument("--allow-efficient-ties", action="store_true")
+    job_run = sub.add_parser("training-run", help="Run or resume bounded training iterations")
+    job_run.add_argument("id")
+    job_run.add_argument("--game", choices=("stages", "gates", "targets", "markers", "anchors", "moving"), required=True)
+    job_run.add_argument("--limit", type=int, default=1)
+    sub.add_parser("training-list", help="List recent training jobs")
+    for command in ("training-show", "training-pause", "training-cancel", "training-recover"):
+        job = sub.add_parser(command)
+        job.add_argument("id")
+        if command == "training-recover":
+            job.add_argument("--confirm", action="store_true", required=True)
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
@@ -300,6 +317,29 @@ def _main(argv=None):
                 tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
                 action = tool.propose(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
                 print(json.dumps(dict(key=action.key if action else None)))
+    elif args.command.startswith("training-"):
+        from .training import TrainingJobs, TrainingSpec
+        store = TrainingJobs(profile)
+        if args.command == "training-create":
+            explorer = args.explorer or ("relative" if game in ("anchors", "moving") else "adaptive")
+            spec = TrainingSpec(game, games[game][1], explorer, args.iterations, args.episodes,
+                                args.steps, args.allow_efficient_ties)
+            print(store.create(spec, games[game][0]))
+        elif args.command == "training-run":
+            if not 1 <= args.limit <= 100:
+                parser.error("Invalid iteration limit")
+            for i in range(args.limit):
+                if not store.run_one(args.id, game, games[game][0], resume=i == 0) or store.get(args.id)["state"] != "queued":
+                    break
+            print(json.dumps(store.get(args.id), indent=2))
+        elif args.command == "training-list":
+            print(json.dumps(store.list(), indent=2))
+        elif args.command == "training-show":
+            print(json.dumps(store.get(args.id), indent=2))
+        elif args.command == "training-recover":
+            store.recover(args.id)
+        else:
+            store.request(args.id, "pause" if args.command == "training-pause" else "cancel")
     elif args.command.startswith("experiment"):
         store = ExperimentStore(profile)
         if args.command == "experiment-queue":
