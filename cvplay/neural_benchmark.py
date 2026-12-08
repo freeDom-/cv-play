@@ -24,10 +24,11 @@ class NeuralChain:
         self.offset = self.rng.randrange(0,12)
 
     def observe(self):
-        image = Image.new("RGB",(96,72),(32,32,32))
-        draw = ImageDraw.Draw(image)
-        # The cue has a stable meaning, but moves to unseen positions at evaluation.
         color = ((224,40,40),(40,80,224))[(self.first+self.stage)%2]
+        # A stable color cue appears across the scene, with an independently
+        # relocated bright region and split-specific layout at evaluation.
+        image = Image.new("RGB",(96,72),tuple(v//2 for v in color))
+        draw = ImageDraw.Draw(image)
         x = {"train":4,"development":24,"holdout":48}[self.split] + self.offset
         draw.rectangle((x,8,x+35,63),fill=color)
         draw.rectangle((3,3,7,6),fill=(160,160,160) if not self.stage else (224,224,224))
