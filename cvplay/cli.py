@@ -470,7 +470,7 @@ def _main(argv=None):
             args.deadline = 45 if args.deadline is None else args.deadline
             args.retries = 1 if args.retries is None else args.retries
             profile = None if args.endpoint else ReadOnlyModelProfile(args.profile)
-            return configured_model(profile, args, max_calls=18)
+            return configured_model(profile, args, max_calls=30)
         def focus_window():
             print("Focus the authorized offline test window now. F12 stops input.", file=sys.stderr, flush=True)
             time.sleep(5)
