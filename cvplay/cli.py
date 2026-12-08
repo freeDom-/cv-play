@@ -86,6 +86,11 @@ def _main(argv=None):
     suite.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
     suite.add_argument("--split", choices=("development", "holdout"), default="holdout")
     suite.add_argument("--steps", type=int, default=40)
+    for command in ("benchmark-v2-train", "benchmark-v2-evaluate"):
+        v2 = sub.add_parser(command, help="Run the independent visual relay benchmark")
+        v2.add_argument("--steps", type=int, default=12)
+        if command == "benchmark-v2-evaluate":
+            v2.add_argument("--split", choices=("development", "holdout"), default="holdout")
     demo = sub.add_parser("train-demo", help="Train and benchmark using an offline visual test game")
     demo.add_argument("--game", choices=game_choices, default="stages")
     demo.add_argument("--iterations", type=int, default=2)
@@ -464,6 +469,17 @@ def _main(argv=None):
             parser.error("--authorize is required for capture, external model requests and input")
         if default_profile:
             parser.error("Specify a separate --profile before the live subcommand")
+    if args.command in ("benchmark-v2-train", "benchmark-v2-evaluate"):
+        from .benchmark_v2 import train_v2, evaluate_v2
+        if default_profile:
+            parser.error("Specify a separate --profile for benchmark v2")
+        try:
+            result = (train_v2(args.profile, max_steps=args.steps) if args.command == "benchmark-v2-train"
+                      else evaluate_v2(args.profile, split=args.split, max_steps=args.steps))
+        except (ValueError, FileExistsError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result, indent=2))
+        return
     if args.command == "benchmark-train":
         from .benchmarks import train_reserved
         try:
