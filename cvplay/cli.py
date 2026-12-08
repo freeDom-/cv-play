@@ -158,6 +158,8 @@ def _main(argv=None):
     sub.add_parser("knowledge", help="Inspect recent evidence and active champion")
     analysis = sub.add_parser("analyze", help="Analyze a recorded session")
     analysis.add_argument("session")
+    temporal = sub.add_parser("temporal-analyze", help="Analyze observation history and visual effects")
+    temporal.add_argument("session")
     health = sub.add_parser("profile-health", help="Check an idle profile without creating it")
     health.add_argument("--quota-mib", type=int, default=1024)
     native = sub.add_parser("windows-check", help="Supervised local capture and optional test tap")
@@ -175,6 +177,7 @@ def _main(argv=None):
     live.add_argument("--endpoint", help="OpenAI-compatible base URL, typically ending in /v1")
     live.add_argument("--model")
     live.add_argument("--steps", type=int, default=10)
+    live.add_argument("--temporal-samples", type=int, choices=range(5), default=0)
     live.add_argument("--learn", action="store_true", help="Record hypotheses and evidence")
     live.add_argument("--objective", type=Path, help="Optional user-configured visual objective JSON (experimental proxy)")
     live.add_argument("--authorize", action="store_true", help="Authorize selected input capabilities and sending game screenshots to the selected endpoint")
@@ -295,6 +298,13 @@ def _main(argv=None):
             result.update(comparison=scenes[1].describe(),
                           similarity=similarity(*scenes, ignore_color=args.ignore_color))
         print(json.dumps(result, indent=2))
+        return
+    if args.command == "temporal-analyze":
+        from .temporal import analyze_temporal
+        try:
+            print(json.dumps(analyze_temporal(args.profile, args.session), indent=2))
+        except (OSError, ValueError, KeyError) as exc:
+            parser.error(f"Cannot analyze recording: {exc}")
         return
     if args.command == "profile-health":
         from .integration import profile_health
@@ -717,7 +727,8 @@ def _main(argv=None):
             env.close()
             raise
         print(json.dumps(asdict(run_episode(env, profile, model, args.goal, skills=skills, learn=args.learn,
-                                              max_steps=args.steps, max_age=35, settle=.25, version=version, objective=objective))))
+                                              max_steps=args.steps, max_age=35, settle=.25, version=version, objective=objective,
+                                              temporal_samples=args.temporal_samples))))
 
 
 if __name__ == "__main__":
