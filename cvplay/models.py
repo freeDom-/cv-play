@@ -182,11 +182,11 @@ class OpenAIModel:
             headers["Authorization"] = "Bearer " + self.api_key
         return headers
 
-    def check(self, *, include_timings=False):
+    def check(self, *, include_timings=False, include_action_probe=False):
         """Probe authentication/model listing and synthetic vision; optional wall-clock timings."""
-        if type(include_timings) is not bool:
-            raise ValueError("Invalid timing option")
-        from PIL import Image
+        if type(include_timings) is not bool or type(include_action_probe) is not bool:
+            raise ValueError("Invalid model check option")
+        from PIL import Image, ImageDraw
         started = time.monotonic()
         listed = None
         listing_error = None
@@ -212,12 +212,30 @@ class OpenAIModel:
             result = self._chat(frame, {}, "Identify the image color. Return JSON with field color.", 100)
             probe_ms.append(round((time.monotonic()-probe_start)*1000,3))
             probes.append(result == {"color": color})
+        action_probes = []
+        action_ms = []
+        if include_action_probe:
+            for expected, x in (("left",8),("right",48)):
+                image = Image.new("RGB",(80,48),(24,48,80))
+                ImageDraw.Draw(image).rectangle((x,12,x+20,32),fill=(240,216,32))
+                frame = Observation.from_image(image)
+                probe_start = time.monotonic()
+                raw = self._chat(frame, {"goal":"Press left if the yellow square is on the left half, right otherwise. Do not propose a skill.",
+                                         "authorized_keys":["left","right"],"recent_evidence":[]}, SYSTEM, 300)
+                try:
+                    decision = Decision.parse(raw,("left","right"))
+                    action_probes.append(decision.action is not None and decision.action.key==expected and decision.skill is None)
+                except ValueError:
+                    action_probes.append(False)
+                action_ms.append(round((time.monotonic()-probe_start)*1000,3))
         return dict(model=self.model, endpoint=self.endpoint_label, listed=listed,
                     listing_error=listing_error, vision_probe_passed=all(probes), vision_probes=probes,
                     structured_json_requested=self.structured_json, requests=self.calls,
                     elapsed_seconds=round(time.monotonic()-started, 3),
+                    **({"action_probe_passed":all(action_probes),"action_probes":action_probes} if include_action_probe else {}),
                     **({"latency":dict(listing_ms=round(listing_ms,3),vision_request_ms=probe_ms,
-                                      includes_network_and_retries=True)} if include_timings else {}))
+                                      includes_network_and_retries=True,
+                                      **({"action_request_ms":action_ms} if include_action_probe else {}))} if include_timings else {}))
 
     def _chat(self, obs, context, system, max_tokens):
         self.decisions += 1
