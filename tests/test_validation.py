@@ -40,7 +40,7 @@ def test_explicit_authorization_before_any_probe(monkeypatch):
 
 
 def test_model_probe_uses_synthetic_images_and_reports_timings(monkeypatch):
-    model = OpenAIModel("http://localhost:9000/v1","test",max_calls=3)
+    model = OpenAIModel("http://localhost:9000/v1","test",max_calls=5)
     calls = []
     def request(req):
         calls.append(req)
@@ -51,14 +51,19 @@ def test_model_probe_uses_synthetic_images_and_reports_timings(monkeypatch):
         uri = data["messages"][1]["content"][1]["image_url"]["url"]
         assert uri.startswith("data:image/png;base64,")
         with Image.open(BytesIO(base64.b64decode(uri.split(",",1)[1]))) as image:
-            assert image.size==(32,32)
-            color = {(255,0,0):"red",(0,0,255):"blue"}[image.getpixel((0,0))]
-        return json.dumps({"choices":[{"message":{"content":json.dumps({"color":color})}}]}).encode()
+            if image.size==(32,32):
+                answer = {"color":{(255,0,0):"red",(0,0,255):"blue"}[image.getpixel((0,0))]}
+            else:
+                assert image.size==(80,48)
+                answer = {"key":"left" if image.getpixel((15,20))==(240,216,32) else "right","skill":None}
+        return json.dumps({"choices":[{"message":{"content":json.dumps(answer)}}]}).encode()
     monkeypatch.setattr(model,"_request",request)
     report = validation.validate_integrations(samples=1,model_factory=lambda:model,authorize_model=True)
     remote = report["checks"]["model"]
-    assert report["passed"] and remote["status"]=="passed" and len(calls)==3
-    assert remote["requests"]==3 and remote["vision_probes"]==[True,True]
+    assert report["passed"] and remote["status"]=="passed" and len(calls)==5
+    assert remote["requests"]==5 and remote["vision_probes"]==[True,True]
+    assert remote["action_probes"]==[True,True]
+    assert len(remote["latency"]["action_request_ms"])==2
     assert len(remote["latency"]["vision_request_ms"])==2
     assert remote["latency"]["includes_network_and_retries"]
 
@@ -129,16 +134,16 @@ def test_cli_model_options_and_read_only_config(tmp_path,monkeypatch,capsys):
     profile = Profile(tmp_path)
     profile.set_setting("model_config",{"test":"configuration"})
     class Fake:
-        def check(self,*,include_timings):
-            assert include_timings
+        def check(self,*,include_timings,include_action_probe):
+            assert include_timings and include_action_probe
             return dict(vision_probe_passed=True,listed=True,vision_probes=[True,True],
-                        requests=3,latency={"vision_request_ms":[1,2]},
+                        requests=5,action_probe_passed=True,action_probes=[True,True],latency={"vision_request_ms":[1,2]},
                         structured_json_requested=False)
     def configured(p,args,*,max_calls):
         assert isinstance(p,validation.ReadOnlyModelProfile)
         assert p.setting("model_config")=={"test":"configuration"}
         assert args.timeout==2 and args.deadline==4 and args.retries==0
-        assert max_calls==18
+        assert max_calls==30
         return Fake()
     monkeypatch.setattr(cli,"configured_model",configured)
     main(["--profile",str(tmp_path),"integration-validate","--model-probe","--authorize-model",
@@ -147,3 +152,23 @@ def test_cli_model_options_and_read_only_config(tmp_path,monkeypatch,capsys):
     with pytest.raises(SystemExit) as exc:
         main(["integration-validate","--timeout","2"])
     assert exc.value.code==2
+
+
+def test_invalid_action_probe_fails_without_executing(monkeypatch):
+    model = OpenAIModel("http://localhost:9000/v1","test")
+    monkeypatch.setattr(model,"_request",lambda req:b'{"data":[{"id":"test"}]}')
+    answers = iter([{"color":"red"},{"color":"blue"},{"key":"f12"},{"key":"left","skill":{"bad":1}}])
+    monkeypatch.setattr(model,"_chat",lambda *a,**k:next(answers))
+    report = validation.model_validation(lambda:model,authorize=True)
+    assert report["status"]=="failed" and report["vision_probes"]==[True,True]
+    assert report["action_probes"]==[False,False]
+
+
+def test_legacy_model_check_does_not_request_action_probes(monkeypatch):
+    model = OpenAIModel("http://localhost:9000/v1","test")
+    monkeypatch.setattr(model,"_request",lambda req:b'{"data":[{"id":"test"}]}')
+    answers = iter([{"color":"red"},{"color":"blue"}])
+    monkeypatch.setattr(model,"_chat",lambda *a,**k:next(answers))
+    result = model.check()
+    assert result["vision_probe_passed"]
+    assert "action_probes" not in result and "latency" not in result
