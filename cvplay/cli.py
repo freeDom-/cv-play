@@ -257,7 +257,10 @@ def _main(argv=None):
         from .integration import profile_health
         if not 1 <= args.quota_mib <= 1024**2:
             parser.error("Expected quota in MiB between 1 and 1048576")
-        report = profile_health(args.profile, args.quota_mib * 1024**2)
+        try:
+            report = profile_health(args.profile, args.quota_mib * 1024**2)
+        except (OSError, ValueError, RuntimeError) as exc:
+            parser.error(f"Cannot inspect profile: {exc}")
         print(json.dumps(report, indent=2))
         if not report["passed"]:
             raise SystemExit(1)
