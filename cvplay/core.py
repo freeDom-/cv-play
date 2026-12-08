@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from io import BytesIO
-from typing import Protocol
+from typing import Protocol, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .actions import ExtendedAction
 import hashlib
 import math
 import re
@@ -19,6 +22,7 @@ MAX_FRAME_BYTES = 8 * 1024 * 1024
 class Observation:
     png: bytes
     captured_at: float
+    geometry: tuple[int, int, int, int] | None = None
 
     @classmethod
     def from_image(cls, image: Image.Image) -> Observation:
@@ -67,7 +71,7 @@ class Environment(Protocol):
     @property
     def allowed_keys(self) -> tuple[str, ...]: ...
     def observe(self) -> Observation: ...
-    def act(self, action: Action) -> Outcome: ...
+    def act(self, action: Action | ExtendedAction) -> Outcome: ...
     def reset(self, seed: int) -> None: ...
     def close(self) -> None: ...
 
@@ -82,6 +86,8 @@ class Skill:
     action: Action
 
     def __post_init__(self) -> None:
+        if not isinstance(self.action, Action):
+            raise ValueError("Declarative skills require a legacy key tap")
         if any(type(v) not in (int, float) or not 0 <= v <= 1 for v in (self.x, self.y)):
             raise ValueError("Invalid normalized coordinates")
         if len(self.rgb) != 3 or any(type(v) is not int or not 0 <= v <= 255 for v in self.rgb):
@@ -106,7 +112,7 @@ class Skill:
 
 @dataclass(frozen=True)
 class Decision:
-    action: Action | None
+    action: Action | ExtendedAction | None
     hypothesis: str = ""
     skill: Skill | None = None
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
+from .actions import action_dict, capabilities_for
 from .core import Action, Decision, Environment, Model, Skill
 from .storage import Profile, Recording
 from .analysis import analyze_session
@@ -33,18 +34,19 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
     try:
         if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
             raise ValueError("Invalid execution limits")
+        caps = capabilities_for(env)
         skills = list(skills or [])
         rec = Recording(profile.root)
         rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
                   max_steps=max_steps, objective=objective.describe() if objective else None,
-                  tool=tool.describe() if tool else None)
+                  tool=tool.describe() if tool else None, action_capabilities=caps.describe())
         total, known, terminal, calls, steps, unknown = 0.0, False, False, 0, 0, 0
         tool_calls = 0
         history = profile.history() if learn else []
         obs = env.observe()
         terminal = objective.initial_terminal(obs) if objective else False
         rec.event("initial_observation", frame=rec.frame(obs), terminal=terminal,
-                  terminal_source="visual_proxy" if objective else "unknown")
+                  terminal_source="visual_proxy" if objective else "unknown", geometry=obs.geometry)
         for step in range(0 if terminal else max_steps):
             before = rec.frame(obs)
             matches = [s for s in skills if s.action.key in env.allowed_keys and s.matches(obs)]
@@ -54,11 +56,16 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 source = "skill"
             elif tool is not None:
                 tool_calls += 1
-                decision = Decision(tool.propose(obs, env.allowed_keys))
+                proposal = tool.propose(obs, env.allowed_keys)
+                if proposal is not None and not isinstance(proposal, Action):
+                    raise ValueError("Python tools use the legacy key-only contract")
+                decision = Decision(proposal)
                 source = "tool"
             elif model is not None:
                 calls += 1
-                decision = model.decide(obs, env.allowed_keys, history[-20:], goal)
+                extended = getattr(model, "decide_action", None) if caps.extended else None
+                decision = (extended(obs, caps, history[-20:], goal) if extended else
+                            model.decide(obs, env.allowed_keys, history[-20:], goal))
                 source = "model"
             else:
                 rec.event("stop", reason="no unambiguous skill")
@@ -66,26 +73,28 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             if decision.action is None:
                 rec.event("stop", reason="agent stopped")
                 break
-            if decision.action.key not in env.allowed_keys:
-                raise ValueError("Action outside environment allowlist")
+            caps.authorize(decision.action)
             if time.monotonic() - obs.captured_at > max_age:
                 raise RuntimeError("Stale observation; refusing action")
             # Re-observe before executing: window changes during a model call must not
             # cause an action based on a different screen. Live animations may require
             # a future validated state comparator instead of this conservative check.
             fresh = env.observe()
-            if fresh.digest != obs.digest:
+            if fresh.digest != obs.digest or fresh.geometry != obs.geometry:
                 rec.event("stop", reason="screen changed before action")
                 break
             if time.monotonic() - obs.captured_at > max_age:
                 raise RuntimeError("Stale observation; refusing action")
-            skill = decision.skill if decision.skill and decision.skill.matches(obs) and decision.skill.action == decision.action else None
+            skill = decision.skill if isinstance(decision.action, Action) and decision.skill and decision.skill.matches(obs) and decision.skill.action == decision.action else None
             rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
-                      hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None)
+                      hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None,
+                      action=action_dict(decision.action), geometry=obs.geometry)
             if source == "tool":
                 tool.check_approval()
                 if time.monotonic() - obs.captured_at > max_age:
                     raise RuntimeError("Stale observation; refusing action")
+            if capabilities_for(env) != caps:
+                raise RuntimeError("Environment capabilities changed; start a new session")
             outcome = env.act(decision.action)
             if settle:
                 time.sleep(settle)
@@ -111,7 +120,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                                decision.hypothesis, outcome.reward, skill, reward_source=reward_source)
             # Optional feedback hook: only the outcome of this model decision,
             # after it was recorded, never a guess based on historical frame hashes.
-            if learn and source == "model":
+            if learn and source == "model" and isinstance(decision.action, Action):
                 feedback = getattr(model, "observe_outcome", None)
                 if feedback is not None:
                     feedback(obs, decision.action, outcome, reward_source)

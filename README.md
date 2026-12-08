@@ -112,7 +112,7 @@ Replace `123456` with the actual game window handle, supply an appropriate goal 
 cv-play --profile .cv-play/my-game live --hwnd 123456 --keys a,s,d,w,up,down,left,right --goal "Explore basic movement" --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL --steps 10 --learn --authorize
 ```
 
-Focus the game in the five-second startup interval. Press F12 to latch a stop request (hold briefly to ensure polling detects it), or use Ctrl+C in the terminal. The agent stops when foreground focus is lost, the observation changes before an action, or limits are reached. It only sends discrete keyboard taps, not mouse or controller input. Focus checks cannot eliminate the OS-level race between checking focus and global keyboard input. Keep the environment supervised. An independent polling thread latches F12 even during a model request; it does not cancel the HTTP request. A named Windows session-local lease excludes other cv-play input sessions. Neither mechanism eliminates the global keyboard focus race. Native capture and input are **not verified on Windows** in this initial delivery. Do not run unattended.
+Focus the game in the five-second startup interval. Press F12 to latch a stop request (hold briefly to ensure polling detects it), or use Ctrl+C in the terminal. The agent stops when foreground focus is lost, the observation changes before an action, or limits are reached. By default it sends discrete keyboard taps only. Extended actions are opt-in (see below); controller input is not supported. Focus checks cannot eliminate the OS-level race between checking focus and global keyboard input. Keep the environment supervised. An independent polling thread latches F12 even during a model request; it does not cancel the HTTP request. A named Windows session-local lease excludes other cv-play input sessions. Neither mechanism eliminates the global keyboard focus race. Native capture and input are **not verified on Windows** in this initial delivery. Do not run unattended.
 
 Live sessions record hypotheses; by default their rewards remain unknown. An optional `--objective objective.json` defines an experimental user-configured visual proxy for progress and terminal detection. For example:
 
@@ -121,6 +121,29 @@ Live sessions record hypotheses; by default their rewards remain unknown. An opt
 ```
 
 Coordinates are normalized within the captured frame. Each matching progress cue contributes one point; reward is the change in total points after an action. A matching terminal cue stops the session, including if present initially. Choose cues from observed screenshots; these example colors are illustrative only. Proxy rewards are labeled in logs, post-session analysis and knowledge and cannot qualify skills for automatic promotion. `cv-play knowledge` includes grouped hypothesis outcome counts and native candidate skills. No live skills are automatically promoted. Current exact-frame checks are deliberately conservative and will stop on continuously animated games. No anti-cheat bypass or process-memory access is implemented.
+
+### Extended input (action contract v2, experimental)
+
+Enable only the action types and mouse buttons that the game needs. For example, on native Windows PowerShell:
+
+```powershell
+cv-play --profile .cv-play/my-game live --hwnd 123456 --keys w,a,s,d,space --actions hold,chord,move,click,scroll,drag --buttons left,right --goal "Explore basic movement and safe interaction" --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL --steps 10 --learn --authorize
+```
+
+The vision model receives the actual session's action capabilities. Existing `{"key":"w"}` decisions remain valid for taps. Extended decisions use `{"action": {"kind":"hold","keys":["w"],"duration_ms":250}, "hypothesis":"test forward movement"}` or `{"action":null}` to stop. Other examples (each is a single `action` object):
+
+| Kind | Fields and limits |
+|---|---|
+| `hold` | `keys:["w"]`, `duration_ms:25..1000` |
+| `chord` | `keys:["w","d"]` (2–3 distinct authorized nonmodifier keys), `duration_ms:25..1000` |
+| `move` | `point:[0.5,0.5]` |
+| `click` | `point:[0.5,0.5]`, `button:"left"` |
+| `scroll` | `point:[0.5,0.5]`, `ticks:-3..-1 or 1..3` |
+| `drag` | `point:[0.2,0.2]`, `end:[0.8,0.8]`, `button:"left"`, `duration_ms:25..1000` |
+
+Pointer coordinates are normalized to the captured **client area**, not the whole desktop. Pointer opt-in uses client-area screen capture with per-monitor thread DPI awareness instead of the legacy window capture. Other visible content overlapping that area may appear in captures; keep the game unobscured and do not expose private content. Changed geometry, focus loss, an unexpected hit-test window, physically held input or stop requests cause refusal/interruption as applicable. Holds, chords and drags attempt to release their injected keys/buttons even when interrupted. F12 remains reserved. Timings are nominal, not hard real-time guarantees. OS-level global-input races and abrupt termination risks remain; use supervised, reversible gameplay only.
+
+Each action is bounded; there are no persistent key-down commands, modifier chords, controller inputs or blind action sequences. The next decision requires a fresh observation. Session logs include action capabilities, structured actions and capture geometry. The legacy `key` field is unchanged for taps and uses a canonical `action-v2:` JSON label for extended actions; extended outcomes are recorded as evidence but do not produce legacy declarative skills. Existing Python tool approvals, fixtures, experiments and trained skills remain key-tap-only; this increment does not expand their privileges or change their runtime policy. Actual interactive Windows validation is still required; mock tests are not a substitute.
 
 ## Logs and analysis
 
