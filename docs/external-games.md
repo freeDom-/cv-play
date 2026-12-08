@@ -1,0 +1,17 @@
+# Supervised external environment integration
+
+Install the optional pinned Gymnasium extra in a trusted local virtual environment:
+
+```bash
+python -m pip install -e ".[external]"
+cv-play --profile .cv-play/external-lake external-train --game external-frozen-lake --episodes 100 --authorize
+cv-play --profile .cv-play/external-lake external-evaluate --game external-frozen-lake --split holdout --authorize
+```
+
+On a headless Linux machine set `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy` if needed. No desktop input, network model, arbitrary environment ID, third-party plugin loading or generated code is enabled. Explicit authorization is required. Separate profiles pin provider and renderer versions, Python/platform, environment configuration, rendering dimensions, horizon and action mapping. Reset creates a new provider instance to avoid cached renderer state; use a clean virtual environment without mixed pygame/pygame-ce installations. The adapter discards structured observations and info; only a rendered RGB screenshot, authorized keys and native rewards/termination enter the generic learner. Truncation does not count as a terminal trajectory.
+
+The allowlist consists of Farama Gymnasium's independently implemented FrozenLake-v1 (turn-based grid navigation; deterministic 4x4), Taxi-v3 (discrete resource/transport task) and MountainCar-v0 (discrete physics-control task). The latter two have smoke tests, not demonstrated learned mastery. These are external educational games/control benchmarks, not commercial desktop games or a full RTS/platformer integration. See the [Gymnasium documentation](https://gymnasium.farama.org/) for provider details.
+
+The CI integration job installs the actual pinned dependency, checks rendering and authorized action dispatch for all three adapters, and trains from an empty FrozenLake profile before evaluating frozen values against the same generic policy with no learned values. Training and evaluation seeds are separate; the deterministic fixed map is shared, so this measures learned behavior on the same mechanics, not unseen-map generalization. Reports include per-seed native returns, positive cumulative terminal rate, terminal rate and model requests. Each evaluation persists an immutable audit report (up to 100 per profile), including the frozen revision and per-seed results; view it with `cv-play --profile PROFILE external-report REPORT_ID`. Scratch evaluation screenshots are not retained, while training recordings remain in the profile. No automatic champion replacement occurs. A successful CI benchmark is evidence of this specific integration only.
+
+For actual Windows games use the separately documented supervised `windows-check`, `live` or `reactive-live` workflow on an automation-permitted offline game with reversible state. Native desktop integration, actual local/remote vision-model quality, real-time desktop performance and independent validation on commercial turn-based/platformer/RTS games require operator testing; they are not established by this PR.
