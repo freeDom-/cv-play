@@ -56,3 +56,16 @@ def test_extended_legacy_names(name):
 def test_invalid_credit_values():
     with pytest.raises(ValueError):
         create_algorithm("credit-v1", values=[], seed=1)
+
+
+def test_neural_optional_dependency_error_is_actionable(monkeypatch):
+    import builtins
+    original = builtins.__import__
+    def blocked(name,*args,**kwargs):
+        if name=="neural":
+            raise ModuleNotFoundError("missing torch",name="torch")
+        return original(name,*args,**kwargs)
+    monkeypatch.setattr(builtins,"__import__",blocked)
+    with pytest.raises(ValueError,match=r"cv-play\[neural\]"):
+        create_algorithm("neural-v1",keys=("a",),seed=0)
+    assert isinstance(create_algorithm("key-v1"),ExplorationModel)

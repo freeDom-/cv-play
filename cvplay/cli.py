@@ -51,6 +51,18 @@ def _main(argv=None):
     replay_sample = sub.add_parser("replay-sample", help="Inspect seeded native-reward replay samples")
     replay_sample.add_argument("--count", type=int, default=8)
     replay_sample.add_argument("--seed", type=int, default=0)
+    for command in ("neural-fit","neural-evaluate"):
+        neural = sub.add_parser(command, help="Optional offline neural key policy")
+        neural.add_argument("--game",choices=("stages","gates","platformer","workshop"),required=True)
+        neural.add_argument("--device",choices=("cpu","cuda"),default="cpu")
+        if command=="neural-fit":
+            neural.add_argument("--seed",type=int,default=0)
+            neural.add_argument("--epochs",type=int,default=30)
+            neural.add_argument("--batch",type=int,default=32)
+        else:
+            neural.add_argument("id")
+            neural.add_argument("--split",choices=("development","holdout"),default="holdout")
+            neural.add_argument("--steps",type=int,default=12)
     from .external_games import EXTERNAL_GAMES
     for command in ("external-train", "external-evaluate"):
         external = sub.add_parser(command, help="Run an explicitly authorized offline third-party environment")
@@ -527,6 +539,22 @@ def _main(argv=None):
             print(json.dumps(train_reserved(game, args.profile, max_steps=args.steps), indent=2))
         except (ValueError, FileExistsError) as exc:
             parser.error(str(exc))
+        return
+    if args.command.startswith("neural-"):
+        try:
+            from .neural_training import fit_replay,evaluate_neural,ReadOnlyNeuralProfile
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] to enable neural learning")
+            raise
+        try:
+            profile = (Profile(args.profile) if args.command=="neural-fit" else ReadOnlyNeuralProfile(args.profile))
+            report = (fit_replay(profile,game,seed=args.seed,epochs=args.epochs,batch=args.batch,device=args.device)
+                      if args.command=="neural-fit" else
+                      evaluate_neural(profile,game,args.id,split=args.split,max_steps=args.steps,device=args.device))
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     profile = Profile(args.profile)
     if game:

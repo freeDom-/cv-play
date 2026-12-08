@@ -38,6 +38,7 @@ ALGORITHMS = MappingProxyType({
     "adaptive-v1": AlgorithmSpec("adaptive-v1", True, True),
     "relative-v1": AlgorithmSpec("relative-v1", True, True),
     "credit-v1": AlgorithmSpec("credit-v1", True, trajectory=True),
+    "neural-v1": AlgorithmSpec("neural-v1", False),
 })
 
 
@@ -57,6 +58,16 @@ def create_algorithm(identifier: str, **options) -> LearningAlgorithm:
             raise ValueError("Invalid credit algorithm options")
         from .credit import CreditPolicy
         return CreditPolicy(**options)
+    if identifier == "neural-v1":
+        if set(options) not in ({"keys","seed"},{"keys","seed","device"}):
+            raise ValueError("Neural algorithm requires keys and seed")
+        try:
+            from .neural import NeuralPolicy
+        except ModuleNotFoundError as exc:
+            if exc.name == "torch":
+                raise ValueError("Install cv-play[neural] to enable neural learning") from None
+            raise
+        return NeuralPolicy(**options)
     if options:
         raise ValueError("Unexpected exploration algorithm options")
     if identifier == "key-v1":

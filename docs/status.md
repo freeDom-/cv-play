@@ -184,3 +184,7 @@ Dedicated visual relay fixture with disjoint randomized layout ranges and a two-
 ## PR #35 — Integration validation framework
 
 Operator-run structured diagnostics with synthetic local capture/decision/dispatch latency, synthetic vision and decision-contract endpoint requests and explicitly authorized native Windows captures with an optional single human-selected test tap. Reports distinguish passed, failed, unsupported and not-requested checks. No native frames are uploaded, no input delivery or game-learning success is inferred, and CI uses mocks rather than real interactive desktops or paid endpoints.
+
+## PR #36 — Optional trainable visual neural policy
+
+Trainable RGB convolutional encoder and discrete key head, optional CPU/CUDA PyTorch, explicit supervised warm start on positive native replay transitions, canonical non-executable content-addressed weights, paired frozen evaluation against initialized and random policies. No DQN, automatic champion promotion, live input or independent unseen-layout generalization claim. CPU dependency CI required; GPU performance remains unverified.
