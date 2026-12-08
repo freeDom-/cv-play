@@ -34,13 +34,13 @@ class Track:
     identity: int
     obj: VisualObject
     last_seen: float
-    velocity: tuple[float, float] = (0., 0.)
+    velocity: tuple[float, float] | None = None
     missed: int = 0
     hits: int = 1
 
     def describe(self):
         return dict(id=self.identity, object=self.obj.describe(), last_seen=self.last_seen,
-                    velocity=list(self.velocity) if self.hits>1 and not self.missed else None,
+                    velocity=list(self.velocity) if self.velocity is not None and not self.missed else None,
                     missed=self.missed, sightings=self.hits,
                     status="unobserved" if self.missed else "visible",
                     identity_kind="tentative" if self.hits<2 or self.missed else "associated")
@@ -54,7 +54,7 @@ def _distance(track,obj,elapsed):
     if gap>MAX_GAP_SECONDS:
         return None
     dt=min(gap,1.)
-    predicted=tuple(max(0.,min(1.,p+v*dt)) for p,v in zip(track.obj.point,track.velocity))
+    predicted=tuple(max(0.,min(1.,p+v*dt)) for p,v in zip(track.obj.point,track.velocity or (0.,0.)))
     d=math.dist(predicted,obj.point)
     return d if d<=MAX_DISTANCE else None
 
@@ -74,8 +74,8 @@ class ObjectTracker:
             raise ValueError("Expected validated scene")
         if self.backend is not None and self.backend!=scene.backend:
             raise ValueError("Cannot mix tracking perception backends")
-        if self.last_elapsed is not None and elapsed<=self.last_elapsed:
-            raise ValueError("Tracking timestamps must strictly increase")
+        if self.last_elapsed is not None and elapsed<self.last_elapsed:
+            raise ValueError("Tracking timestamps must not decrease")
         if self.samples>=MAX_SAMPLES:
             raise ValueError("Tracking sample budget exhausted")
         confident=[(i,o) for i,o in enumerate(scene.objects) if o.confidence>=MIN_CONFIDENCE]
@@ -116,7 +116,7 @@ class ObjectTracker:
                 old=self.tracks[ident]
                 dt=elapsed-old.last_seen
                 velocity=(tuple(max(-1.,min(1.,(p-q)/dt)) for p,q in zip(obj.point,old.obj.point))
-                          if dt>=MIN_VELOCITY_DT else old.velocity)
+                          if dt>=MIN_VELOCITY_DT else None)
                 reserved-=1
                 new_tracks[ident]=Track(ident,obj,elapsed,velocity,0,old.hits+1)
                 bindings[i]=ident
@@ -196,10 +196,8 @@ def analyze_tracking(root,session):
             cache[name]=detector.perceive(obs)
         # Multiple event timestamps can coincide; preserve event order without
         # inventing a speed for a zero-duration interval.
-        if rows and elapsed==rows[-1]["elapsed"]:
-            if rows[-1]["frame"]==cache[name].frame:
-                return
-            raise ValueError("Distinct tracking frames have identical timestamps")
+        if rows and elapsed==rows[-1]["elapsed"] and rows[-1]["frame"]==cache[name].frame:
+            return
         rows.append(tracker.update(cache[name],elapsed))
     steps=0
     passive=0
