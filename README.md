@@ -260,3 +260,5 @@ cv-play --profile .cv-play/anchors play-demo --game anchors --seed 48
 ```
 
 `--explorer relative` selects this reference learner explicitly. Current anchors describe quantized RGB and bounded component area, not semantic object identities or continuously moving targets. Older releases cannot interpret v4 skill JSON; back up profiles before downgrading.
+
+The `moving` fixture extends this to multiple objectives, distractors and target relocation after attempts. Use a separate profile with `train-demo --game moving --offline --episodes 8 --iterations 1`. The relative explorer shares bounded trial outcomes across layouts with the same detected color multiset; frozen promotion still uses native feedback and reserved seeds.
