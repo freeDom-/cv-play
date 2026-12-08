@@ -36,7 +36,7 @@ def test_model_training_and_frozen_holdout(tmp_path,monkeypatch):
     result=evaluate_refinement(root,report["artifact"])
     assert result["holdout_evaluated"] and result["validated"]
     assert len(model.context)==count
-    assert set(seen)<=set(SEEDS["development"])|set(SEEDS["holdout"])
+    assert set(seen)<=set(SEEDS["train"])|set(SEEDS["development"])|set(SEEDS["holdout"])
 
 
 def test_refinement_authorization_and_limits(tmp_path):
@@ -58,3 +58,13 @@ def test_refinement_retry_gets_development_feedback(tmp_path):
     report=train_refinement(tmp_path/"retry",rounds=2,model=model,authorize_model=True)
     assert len(report["rounds"])==2 and report["selected_round"]==1
     assert all(any("development_feedback" in row for row in context) for context in model.context)
+
+
+def test_training_log_tampering_blocks_holdout(tmp_path):
+    root=tmp_path/"refine"
+    report=train_refinement(root,rounds=1,model=Model(),authorize_model=True)
+    session=report["rounds"][0]["training_sessions"][0]
+    log=root/"attempt-00"/"sessions"/session/"events.jsonl"
+    log.write_text('{"event":"session_end"}\n',encoding="utf-8")
+    with pytest.raises(ValueError,match="audit"):
+        evaluate_refinement(root,report["artifact"])

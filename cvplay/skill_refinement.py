@@ -7,6 +7,7 @@ No executable tools, approval changes or cross-profile champion promotion.
 from contextlib import closing
 from pathlib import Path
 import json
+import re
 import sqlite3
 
 from .algorithms import create_algorithm
@@ -15,7 +16,8 @@ from .core import Skill,Decision
 from .engine import run_episode
 from .learning_run import _gate
 from .reasoning_artifacts import ReasoningArtifacts
-from .storage import Profile,canonical
+from .storage import Profile
+from .replay import _read,MAX_LOG_BYTES
 
 KIND="skill-refinement-v1"
 MAX_ROUNDS=3
@@ -146,7 +148,7 @@ def _check_training(root,row):
         raise ValueError("Missing refinement training profile")
     sessions=row["training_sessions"]
     if (not isinstance(sessions,list) or len(sessions)!=len(SEEDS["train"]) or
-            len(set(sessions))!=len(sessions) or any(type(s) is not str or len(s)!=32 for s in sessions)):
+            len(set(sessions))!=len(sessions) or any(type(s) is not str or re.fullmatch(r"[a-f0-9]{32}",s) is None for s in sessions)):
         raise ValueError("Invalid training session audit")
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
@@ -162,6 +164,24 @@ def _check_training(root,row):
             AND SUM(CASE WHEN reward<=0 THEN 1 ELSE 0 END)=0 ORDER BY skill LIMIT 100""")]
     if catalog!=row["skills"]:
         raise ValueError("Refinement training catalog differs")
+    frames=row["train_frames"]
+    if not isinstance(frames,list) or len(frames)!=len(sessions):
+        raise ValueError("Invalid training frame audit")
+    for seed,session,expected in zip(SEEDS["train"],sessions,frames):
+        env=VisualRelay()
+        try:
+            env.reset(seed)
+            actual=env.observe().digest
+        finally:
+            env.close()
+        events=[json.loads(line) for line in _read(root/"sessions"/session/"events.jsonl",MAX_LOG_BYTES).splitlines()]
+        initial=[e for e in events if e.get("event")=="initial_observation"]
+        configs=[e for e in events if e.get("event")=="configuration"]
+        if (actual!=expected or len(initial)!=1 or initial[0].get("frame")!=actual+".png" or
+                len(configs)!=1 or configs[0].get("mode")!="train" or configs[0].get("learn") is not True or
+                not events or events[-1].get("event")!="session_end" or
+                any(e.get("event")=="session_error" for e in events)):
+            raise ValueError("Refinement training frame or session audit differs")
 
 
 def evaluate_refinement(root,ident):
@@ -173,7 +193,7 @@ def evaluate_refinement(root,ident):
     _limits(payload["requested_rounds"],max_steps)
     rows=payload["rounds"]
     if (payload["scope"]!=_scope(max_steps) or payload["promotion"] is not False or
-            payload["holdout_evaluated"] is not False or not isinstance(rows,list) or
+            payload["holdout_evaluated"] is not False or type(payload["model_authorized"]) is not bool or not isinstance(rows,list) or
             not 1<=len(rows)<=payload["requested_rounds"]):
         raise ValueError("Refinement artifact scope differs")
     training_frames=set()
