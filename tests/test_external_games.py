@@ -7,7 +7,7 @@ gym = pytest.importorskip("gymnasium")
 pytest.importorskip("pygame")
 
 from cvplay.core import Action
-from cvplay.external_games import EXTERNAL_GAMES, FrozenLake, train_external, evaluate_external
+from cvplay.external_games import EXTERNAL_GAMES, FrozenLake, MountainCar, train_external, evaluate_external, external_report, HORIZON
 from cvplay.storage import Profile
 
 
@@ -45,6 +45,8 @@ def test_frozen_lake_learns_from_pixels_and_native_rewards(tmp_path):
     assert candidate["positive_terminal_rate"]>=.75
     assert candidate["http_requests"]==baseline["http_requests"]==0
     assert evaluation["promotion"] is False
+    assert external_report(Profile(tmp_path),evaluation["id"]) == evaluation
+    assert not evaluation["recordings_retained"]
     assert profile.champion()==(None,[])
     with closing(profile.connect()) as db:
         assert db.execute("SELECT COUNT(*) FROM credit_episodes").fetchone()[0]==100
@@ -63,3 +65,28 @@ def test_explicit_authorization_and_scope(tmp_path,monkeypatch):
     monkeypatch.setattr(FrozenLake,"scope",classmethod(lambda cls: dict(original(),adapter_version=2)))
     with pytest.raises(ValueError,match="scope changed"):
         evaluate_external(profile,"external-frozen-lake",max_steps=2,authorize=True)
+
+
+def test_native_truncation_not_terminal():
+    env=MountainCar()
+    try:
+        env.reset(0)
+        for _ in range(HORIZON):
+            result=env.act(Action("b"))
+            assert not result.terminal
+        with pytest.raises(RuntimeError,match="not active"):
+            env.act(Action("b"))
+        env.reset(0)
+        assert not env.act(Action("b")).terminal
+    finally:
+        env.close()
+        env.close()
+
+
+def test_no_observation_before_reset():
+    env=FrozenLake()
+    try:
+        with pytest.raises(RuntimeError):
+            env.observe()
+    finally:
+        env.close()
