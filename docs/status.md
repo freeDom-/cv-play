@@ -204,3 +204,7 @@ Explicit operator-supplied action sequences or frozen agent checkpoints are exec
 ## PR #40 — Frozen-generation two-player self-play
 
 Independent visual two-player take-away fixture, two-role local match broker, native zero-sum terminal outcomes, on-policy candidate updates against frozen prior promoted policies, immutable generation records, development-only role-balanced head-to-head and random-baseline promotion gate, read-only public holdout tournaments. No holdout-based promotion, arbitrary external game self-play, optimizer resume or claim of universal mastery.
+
+## PR #41 — Session-local visual identity tracking
+
+Conservative local or supplied semantic scene associations using label/color/area, motion prediction, mutual-nearest separation, bounded missed observations and explicit ambiguity. Recorded-session analysis validates ordered events and hashed RGB screenshots and never dispatches input. Stable IDs are hypotheses, not certified semantic identities; occlusion and crossing ambiguity can cause abstention or new IDs. A layout-independent descriptor-count representation supports future learned mechanics.
