@@ -1,4 +1,5 @@
 """Trusted versioned learning algorithms. The engine retains action authority."""
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Protocol
@@ -18,6 +19,9 @@ class LearningAlgorithm(Protocol):
 class ExtendedLearningAlgorithm(LearningAlgorithm, Protocol):
     def decide_action(self, obs: Observation, capabilities: ActionCapabilities,
                       history: list[dict], goal: str) -> Decision: ...
+
+    def observe_action_outcome(self, obs: Observation, action: ExtendedAction,
+                               outcome: Outcome, reward_source: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -48,7 +52,8 @@ def create_algorithm(identifier: str, **options) -> LearningAlgorithm:
     if spec.trajectory:
         if set(options) not in ({"values", "seed"}, {"values", "seed", "training"}):
             raise ValueError("Credit algorithm requires values and seed")
-        if type(options["seed"]) is not int or type(options.get("training", False)) is not bool:
+        if (not isinstance(options["values"], Mapping) or type(options["seed"]) is not int
+                or type(options.get("training", False)) is not bool):
             raise ValueError("Invalid credit algorithm options")
         from .credit import CreditPolicy
         return CreditPolicy(**options)
@@ -61,7 +66,11 @@ def create_algorithm(identifier: str, **options) -> LearningAlgorithm:
         from .demo import ActionExplorationModel
         return ActionExplorationModel()
     from .discovery import AdaptiveActionModel, RelativeActionModel
-    return RelativeActionModel() if identifier == "relative-v1" else AdaptiveActionModel()
+    if identifier == "relative-v1":
+        return RelativeActionModel()
+    if identifier == "adaptive-v1":
+        return AdaptiveActionModel()
+    raise ValueError("No factory for learning algorithm version")
 
 
 def exploration_algorithm(explorer: str, *, extended: bool) -> str:
