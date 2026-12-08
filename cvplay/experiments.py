@@ -75,9 +75,11 @@ class ExperimentStore:
             db.execute("INSERT OR IGNORE INTO experiments VALUES (?,?, 'queued',NULL,NULL)", (ident, raw))
         return ident
 
-    def propose(self, environment, seed=20001, trials=6):
+    def propose(self, environment, seed=20001, trials=6, *, capabilities=None):
         # Validate before assigning an environment or enqueuing any proposal.
         candidates = self.profile.candidates()
+        if capabilities is not None:
+            candidates = [s for s in candidates if action_authorized(capabilities, s.action)]
         proposals = [Experiment.parse(Experiment(environment, "Candidate skill produces positive native reward",
                                        skill, "positive_reward", seed, trials).describe()) for skill in candidates]
         self.profile.check_environment(environment)
