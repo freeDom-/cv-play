@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import time
 
 from .actions import capabilities_for
-from .core import Action, Skill
+from .core import Skill
 
 MAX_STEPS = 16
 
@@ -27,7 +27,7 @@ class ControllerCommand:
             if type(pair) is not tuple or len(pair) != 2:
                 raise ValueError("Invalid controller axis")
             name, value = pair
-            if (name not in ("lx","ly","rx","ry") or type(value) not in (int,float)
+            if (type(name) is not str or name not in ("lx","ly","rx","ry") or type(value) not in (int,float)
                     or not -1 <= value <= 1 or name in names):
                 raise ValueError("Invalid controller axis")
             names.append(name)
@@ -60,7 +60,7 @@ def controller_pulse(driver, scope, command, *, guard, cancelled=lambda:False, c
     guard must revalidate operator authorization/focus. Always attempt neutral
     after a state injection, including partially failed driver calls.
     """
-    if type(scope) is not ControllerScope:
+    if type(scope) is not ControllerScope or not callable(guard) or not callable(cancelled):
         raise ValueError("Invalid controller scope")
     scope.authorize(command)
     if cancelled():
@@ -69,8 +69,8 @@ def controller_pulse(driver, scope, command, *, guard, cancelled=lambda:False, c
     if cancelled():
         return False
     try:
-        driver.set_state(command.buttons, dict(command.axes))
         deadline = clock()+command.duration_ms/1000
+        driver.set_state(command.buttons, dict(command.axes))
         while True:
             if cancelled():
                 return False

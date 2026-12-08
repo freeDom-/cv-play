@@ -86,3 +86,15 @@ def test_sequence_preflight_and_cancel():
     assert run_sequence(env,[Skill(.5,.5,(255,0,0),0,Action("a"))],
                         cancelled=lambda:True)["completed"]==0
     assert env.closed and env.captures==0
+
+
+def test_guard_failure_neutralizes():
+    driver=Driver()
+    checks=iter((None,RuntimeError("focus lost")))
+    def guard():
+        error=next(checks)
+        if error:
+            raise error
+    with pytest.raises(RuntimeError,match="focus lost"):
+        controller_pulse(driver,ControllerScope(("a",),()),ControllerCommand(("a",)),guard=guard)
+    assert driver.events[-1]=="neutral"
