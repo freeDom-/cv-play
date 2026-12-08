@@ -110,7 +110,8 @@ class DemonstrationStore:
         if not events or any(not isinstance(e,dict) for e in events):
             raise ValueError("Invalid demonstration recording")
         config=[e for e in events if e.get("event")=="configuration"]
-        if (len(config)!=1 or config[0].get("mode")!="demonstration-"+record["split"] or
+        context=dict(game=self.game,seed=record["seed"],split=record["split"],source=record["source"],source_id=record["source_id"])
+        if (len(config)!=1 or config[0].get("demonstration")!=context or config[0].get("mode")!="demonstration-"+record["split"] or
                 config[0].get("learn") is not True or config[0].get("action_capabilities")!=self.caps.describe() or
                 config[0].get("objective") is not None or config[0].get("temporal_samples")):
             raise ValueError("Demonstration recording scope or split differs")
@@ -134,6 +135,7 @@ class DemonstrationStore:
         finally:
             env.close()
         examples=[]
+        executed=[]
         total=0.
         size=0
         for i,(step,before,after,key,reward,source) in enumerate(rows):
@@ -147,6 +149,7 @@ class DemonstrationStore:
             action=_action(key,self.caps)
             if request.get("action")!=action_dict(action):
                 raise ValueError("Demonstration action representation differs")
+            executed.append(action_dict(action))
             png=_frame(path,request.get("before"),before)
             _frame(path,outcome.get("after"),after)
             size+=len(png)
@@ -154,23 +157,27 @@ class DemonstrationStore:
                 raise ValueError("Demonstration byte budget exceeded")
             examples.append((png,_label(policy,key)))
             total+=reward
+        if record["source"]=="operator-sequence" and sha256(canonical(executed).encode()).hexdigest()!=record["source_id"]:
+            raise ValueError("Executed operator demonstration differs from declared sequence")
         if total<=0 or total!=record["reward"] or events[-1].get("reward")!=total:
             raise ValueError("Demonstration must have positive native return")
         return examples
 
     def add(self,record,policy):
-        self._examples(record,policy)
+        examples=self._examples(record,policy)
+        size=sum(len(png) for png,_ in examples)
         payload=canonical(record)
         with closing(self.connect(write=True)) as db,db:
             db.execute("CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK(id=1),scope TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS demonstrations (session TEXT PRIMARY KEY,record TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS demonstrations (session TEXT PRIMARY KEY,record TEXT NOT NULL,bytes INTEGER NOT NULL)")
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR IGNORE INTO metadata VALUES (1,?)",(canonical(self.scope),))
             if db.execute("SELECT scope FROM metadata WHERE id=1").fetchone()[0]!=canonical(self.scope):
                 raise ValueError("Demonstration store scope differs")
-            if db.execute("SELECT COUNT(*) FROM demonstrations").fetchone()[0]>=MAX_SESSIONS:
-                raise ValueError("Demonstration session budget exhausted")
-            db.execute("INSERT INTO demonstrations VALUES (?,?)",(record["session"],payload))
+            count,used=db.execute("SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM demonstrations").fetchone()
+            if count>=MAX_SESSIONS or used+size>MAX_DATA_BYTES:
+                raise ValueError("Demonstration storage budget exhausted")
+            db.execute("INSERT INTO demonstrations VALUES (?,?,?)",(record["session"],payload,size))
 
     def records(self):
         with closing(self.connect()) as db:
@@ -195,7 +202,8 @@ class DemonstrationStore:
     def dataset(self,policy,*,selected=None):
         records=self.records()
         if selected is not None:
-            if not isinstance(selected,list) or len(set(selected))!=len(selected):
+            if (not isinstance(selected,list) or not 1<=len(selected)<=MAX_SESSIONS or
+                    any(not isinstance(s,str) or not SESSION.fullmatch(s) for s in selected) or len(set(selected))!=len(selected)):
                 raise ValueError("Invalid selected demonstration IDs")
             records=[record for record in records if record["session"] in selected]
             if {r["session"] for r in records}!=set(selected):
@@ -223,6 +231,8 @@ def record_demonstration(profile,game,*,split,seed,operator_actions=None,teacher
         raise ValueError("Choose exactly one explicit operator sequence or frozen teacher")
     profile.bind_environment(game)
     store=DemonstrationStore(profile,game)
+    if (profile.root/"demonstrations.sqlite3").exists() and len(store.records())>=MAX_SESSIONS:
+        raise ValueError("Demonstration session budget exhausted")
     base=new_policy(store.scope,store.caps,0,"cpu")
     if operator:
         actions=parse_actions(operator_actions,base,GAMES_ALLOWED[game])
@@ -241,7 +251,8 @@ def record_demonstration(profile,game,*,split,seed,operator_actions=None,teacher
         env.close()
         raise
     result=run_episode(env,profile,model,GAMES[game][1],learn=True,mode="demonstration-"+split,
-                       max_steps=GAMES_ALLOWED[game],expected_capabilities=store.caps)
+                       max_steps=GAMES_ALLOWED[game],expected_capabilities=store.caps,
+                       demonstration=dict(game=game,seed=seed,split=split,source=source,source_id=source_id))
     record=dict(session=result.session,split=split,seed=seed,source=source,source_id=source_id,
                 steps=result.steps,reward=result.reward,initial_frame=result.initial_frame)
     store.add(record,base)
