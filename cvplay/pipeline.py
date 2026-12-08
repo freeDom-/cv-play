@@ -1,6 +1,5 @@
 """Bounded offline experimentation and feedback inside durable training iterations."""
 from collections import Counter
-import math
 
 from .hypotheses import HypothesisScheduler
 from .mechanics import MechanicsStore
@@ -13,17 +12,27 @@ def experiment_phase(profile, environment, factory, goal, previous=None):
     responsibility of the existing paired native-reward evaluation gate.
     """
     stagnant = previous is not None and previous.get("promoted") is None
+    prior_pipeline = (previous or {}).get("pipeline") or {}
+    prior = prior_pipeline.get("experiments") or {}
+    weaknesses = prior_pipeline.get("weaknesses") or {}
+    # Repeated no-change or incomplete sessions merit extra controlled trials.
+    needs_diagnostics = bool(weaknesses.get("investigate_no_visual_change") or
+                             weaknesses.get("investigate_incomplete_objective"))
+    trial_limit = 8 if stagnant or needs_diagnostics else 4
     scheduler = HypothesisScheduler(profile)
     discovered = scheduler.discover(environment, factory, limit=4, trials=2)
-    result = scheduler.run(environment, factory, limit=8 if stagnant else 4)
-    report = dict(discovered=discovered, trials=result["executed"],
+    result = scheduler.run(environment, factory, limit=trial_limit)
+    report = dict(discovered=discovered, trials=result["executed"], trial_budget=trial_limit,
                   statuses=dict(Counter(h["status"] for h in result["hypotheses"])),
                   curriculum="mechanics" if stagnant else "skill_hypotheses")
-    if stagnant:
-        # Keep a bounded, same-catalog lineage rather than repeatedly testing
-        # the same initial prefix. A changed scope requires operator attention.
-        prior = (previous.get("pipeline") or {}).get("experiments") or {}
-        parent = prior.get("mechanics_lineage")
+    parent = prior.get("mechanics_lineage")
+    if parent is not None:
+        report["mechanics_lineage"] = parent
+    if prior.get("mechanics_exhausted"):
+        report["mechanics_exhausted"] = True
+    if stagnant and not report.get("mechanics_exhausted"):
+        # Keep a bounded, same-catalog lineage even after intervening promotions.
+        # A changed scope requires operator attention.
         store = MechanicsStore(profile)
         try:
             mechanics = store.discover(environment, factory, goal, length=2,
