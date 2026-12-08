@@ -17,7 +17,7 @@ cv-play play-demo
 cv-play knowledge
 ```
 
-The offline reference policy receives screenshots and action outcomes only; it is not an LLM. It explores a small visual game, proposes pixel-based tools, gathers evidence and promotes an improved agent on separate evaluation episodes. Gameplay then uses the stored champion without a model. The reference environment is intentionally small, and benchmark seeds cover only three initial states; results are not evidence of cross-game generalization.
+The offline reference policy receives screenshots and action outcomes only; it is not an LLM. It explores a small visual game, proposes pixel-based tools, gathers evidence and promotes an improved agent on separate evaluation episodes. Gameplay then uses the stored champion without a model. Both reference environments are intentionally small. Four fixed benchmark seeds cover all starting states of the current fixtures; results do not establish generalization to real games.
 
 Use a real multimodal model for the same experiment:
 
@@ -39,7 +39,7 @@ cv-play --profile .cv-play/gates experiments
 cv-play --profile .cv-play/gates experiment-run EXPERIMENT_ID --game gates --limit 3
 ```
 
-Run the last command again to resume at the next uncommitted trial. An interrupted claim can be recovered with `experiment-recover EXPERIMENT_ID --confirm-worker-stopped` only after verifying that the original worker has stopped. Profiles are bound to their selected environment; older unbound profiles are assigned on first use, so select their original environment. Use a distinct profile for each real game.
+Run the last command again to resume at the next uncommitted trial. An interrupted claim can be recovered with `experiment-recover EXPERIMENT_ID --confirm-worker-stopped` only after verifying that the original worker has stopped. Profiles are bound to their selected environment; older unbound profiles are assigned when a valid game operation is accepted, so select their original environment. Rejected CLI commands do not assign an unused profile. Use a distinct profile for each real game.
 
 To queue an explicit hypothesis, save a JSON specification and run `cv-play --profile PROFILE experiment-queue FILE.json`:
 
@@ -47,7 +47,7 @@ To queue an explicit hypothesis, save a JSON specification and run `cv-play --pr
 {"environment":"stages","hypothesis":"Red cue responds to s","skill":{"x":0.5,"y":0.5,"rgb":[220,40,40],"tolerance":0,"key":"s"},"expected":"positive_reward","seed":20001,"trials":6}
 ```
 
-Predictions are `positive_reward`, `nonpositive_reward`, `screen_changed` or `screen_unchanged`. Each trial resets the environment and executes at most one matching, authorized action. A missing precondition or unknown reward is inconclusive; screen changes alone do not verify game progress. Experiment results live in `experiments.sqlite3` and link to normal session recordings. They do not automatically modify skills or promotion evidence. Only resettable reference games are exposed through this CLI; live Windows experiments are not supported.
+Seeds 10001–10004 are reserved for promotion benchmarks. If an experiment queued before this change uses seed 10004, queue a replacement with non-overlapping seeds; existing results remain inspectable. Predictions are `positive_reward`, `nonpositive_reward`, `screen_changed` or `screen_unchanged`. Each trial resets the environment and executes at most one matching, authorized action. A missing precondition or unknown reward is inconclusive; screen changes alone do not verify game progress. Experiment results live in `experiments.sqlite3` and link to normal session recordings. They do not automatically modify skills or promotion evidence. Only resettable reference games are exposed through this CLI; live Windows experiments are not supported.
 
 ## Experimental Windows gameplay
 

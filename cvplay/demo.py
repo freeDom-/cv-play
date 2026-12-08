@@ -43,20 +43,13 @@ class ExplorationModel:
     """
     def __init__(self):
         self.attempts = {}
-        self.previous = None
 
     def decide(self, obs, allowed_keys, history, goal):
         signature = obs.pixels(PROBES)
-        if self.previous and history:
-            old_signature, old_key, old_digest = self.previous
-            last = history[-1]
-            if last["before"] == old_digest and last["key"] == old_key and last["reward"] is not None:
-                self.attempts.setdefault(old_signature, {})[old_key] = last["reward"]
         outcomes = self.attempts.setdefault(signature, {})
         positive = [key for key in allowed_keys if outcomes.get(key, 0) > 0]
         unseen = [key for key in allowed_keys if key not in outcomes]
         key = (positive or unseen or list(allowed_keys))[0]
-        self.previous = (signature, key, obs.digest)
         # Propose reusable tools only after observing success for this visual cue.
         skill = None
         if key in positive and len(self.attempts) > 1:
@@ -65,3 +58,8 @@ class ExplorationModel:
                     skill = Skill(x, y, signature[i], 0, Action(key))
                     break
         return Decision(Action(key), f"Key {key} may advance the current visual state", skill)
+
+    def observe_outcome(self, obs, action, outcome, reward_source):
+        """Consume only directly observed native feedback, including final actions."""
+        if reward_source == "native" and outcome.reward is not None:
+            self.attempts.setdefault(obs.pixels(PROBES), {})[action.key] = outcome.reward

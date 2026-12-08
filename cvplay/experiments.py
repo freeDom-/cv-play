@@ -9,7 +9,7 @@ import uuid
 
 from .analysis import analyze_session
 from .core import Skill
-from .engine import run_episode
+from .engine import EVALUATION_SEEDS, run_episode
 from .storage import canonical
 
 
@@ -34,7 +34,7 @@ class Experiment:
             raise ValueError("Invalid prediction")
         if type(raw["seed"]) is not int or not 0 <= raw["seed"] <= 10**9 or type(raw["trials"]) is not int or not 1 <= raw["trials"] <= 100:
             raise ValueError("Invalid seed or trial count")
-        if set(range(raw["seed"], raw["seed"] + raw["trials"])).intersection((10001, 10002, 10003)):
+        if set(range(raw["seed"], raw["seed"] + raw["trials"])).intersection(EVALUATION_SEEDS):
             raise ValueError("Experiment seeds overlap promotion benchmark")
         return cls(raw["environment"], raw["hypothesis"], Skill.parse(raw["skill"]), raw["expected"], raw["seed"], raw["trials"])
 
@@ -72,9 +72,12 @@ class ExperimentStore:
         return ident
 
     def propose(self, environment, seed=20001, trials=6):
-        self.profile.bind_environment(environment)
-        return [self.enqueue(Experiment(environment, "Candidate skill produces positive native reward",
-                                       skill, "positive_reward", seed, trials)) for skill in self.profile.candidates()]
+        # Validate before assigning an environment or enqueuing any proposal.
+        candidates = self.profile.candidates()
+        proposals = [Experiment.parse(Experiment(environment, "Candidate skill produces positive native reward",
+                                       skill, "positive_reward", seed, trials).describe()) for skill in candidates]
+        self.profile.check_environment(environment)
+        return [self.enqueue(spec) for spec in proposals]
 
     def list(self):
         with closing(self.connect()) as db:
@@ -107,12 +110,13 @@ class ExperimentStore:
             spec = Experiment.parse(json.loads(row[0]))
             if spec.environment != environment:
                 raise ValueError("Experiment environment mismatch")
-            self.profile.bind_environment(environment)
+            self.profile.check_environment(environment)
             if row[1] == "complete":
                 return False
             if row[1] == "running":
                 raise RuntimeError("Experiment already claimed; recover only after worker stops")
             number = db.execute("SELECT COUNT(*) FROM trials WHERE experiment=?", (ident,)).fetchone()[0]
+            self.profile.bind_environment(environment)
             db.execute("UPDATE experiments SET state='running',token=?,error=NULL WHERE id=?", (token, ident))
         try:
             env = factory()

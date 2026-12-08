@@ -43,6 +43,13 @@ class Profile:
     def connect(self):
         return sqlite3.connect(self.root / "knowledge.sqlite3", timeout=10)
 
+    def check_environment(self, environment):
+        """Check compatibility without assigning an unused profile."""
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
+        if row and row[0] != environment:
+            raise ValueError("Profile belongs to a different environment")
+
     def bind_environment(self, environment):
         """Prevent mixing knowledge across explicitly selected environments."""
         with closing(self.connect()) as db, db:

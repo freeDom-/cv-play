@@ -102,3 +102,80 @@ def test_cli_profile_binding(tmp_path, capsys):
     assert len(json.loads(capsys.readouterr().out)["results"]) == 2
     with pytest.raises(ValueError, match="different environment"):
         main(["--profile", profile, "play-demo"])
+
+
+def test_benchmark_covers_four_gate_starting_states(tmp_path):
+    from cvplay.engine import EVALUATION_SEEDS
+    assert {seed % 4 for seed in EVALUATION_SEEDS} == set(range(4))
+    assert {seed % 3 for seed in EVALUATION_SEEDS} == set(range(3))
+    with pytest.raises(ValueError, match="overlap"):
+        spec(seed=10004, trials=1)
+    with pytest.raises(ValueError, match="overlap"):
+        train_iteration(GatePuzzle, Profile(tmp_path), ExplorationModel(), "gates", seed=10004, episodes=1)
+
+
+def test_offline_policy_only_consumes_current_native_feedback(tmp_path):
+    model = ExplorationModel()
+    env = DemoGame()
+    from cvplay.core import Action
+    from cvplay.demo import PROBES
+    obs = env.observe()
+    signature = obs.pixels(PROBES)
+    decision = model.decide(obs, env.allowed_keys, [], "goal")
+    model.decide(obs, env.allowed_keys, [{"before": obs.digest, "key": decision.action.key, "reward": 1}], "goal")
+    assert not model.attempts[signature]
+    model.observe_outcome(obs, Action("s"), Outcome(1), "visual_proxy")
+    assert not model.attempts[signature]
+    model.observe_outcome(obs, Action("s"), Outcome(1), "native")
+    assert model.attempts[signature] == {"s": 1}
+    # No subsequent decision is needed to consume the last recorded outcome.
+    fresh = ExplorationModel()
+    run_episode(env, Profile(tmp_path), fresh, "goal", learn=True, max_steps=1)
+    assert fresh.attempts[signature] == {"a": -1}
+
+
+def test_rejected_commands_do_not_bind_profile(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = Profile(tmp_path / "unused")
+    with pytest.raises(SystemExit):
+        main(["--profile", str(p.root), "train-demo", "--iterations", "0"])
+    with pytest.raises(SystemExit):
+        main(["--profile", str(p.root), "play-demo"])
+    with pytest.raises(ValueError, match="Unknown experiment"):
+        main(["--profile", str(p.root), "experiment-run", "absent", "--game", "stages"])
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps(spec(skill={"x": .5, "y": .5, "rgb": [220,40,40], "tolerance": 0, "key": "f12"}).describe()))
+    with pytest.raises(SystemExit):
+        main(["--profile", str(p.root), "experiment-queue", str(path)])
+    p.bind_environment("gates")
+    with pytest.raises(SystemExit):
+        main(["--profile", str(tmp_path / ".cv-play/demo"), "train-demo", "--game", "gates"])
+
+
+
+def test_concurrent_trial_claim_executes_once(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+    store = ExperimentStore(Profile(tmp_path))
+    ident = store.enqueue(spec(trials=1))
+
+    class Slow(DemoGame):
+        def act(self, action):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test release")
+            return super().act(action)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(store.run_one, ident, "stages", Slow)
+        try:
+            assert entered.wait(5)
+            other = ExperimentStore(Profile(tmp_path))
+            with pytest.raises(RuntimeError, match="claimed"):
+                other.run_one(ident, "stages", DemoGame)
+        finally:
+            release.set()
+        assert future.result(timeout=5)
+    assert store.get(ident)["counts"] == {"supported": 1, "contradicted": 0, "inconclusive": 0}

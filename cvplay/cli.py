@@ -58,7 +58,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     games = {"stages": (DemoGame, "Complete three stages"), "gates": (GatePuzzle, "Open four gates")}
     game = getattr(args, "game", None)
-    if game == "gates" and args.profile == Path(".cv-play/demo"):
+    default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
+    if game == "gates" and default_profile:
         parser.error("Specify a separate --profile before using gates")
     if args.command == "windows":
         from .windows import list_windows
@@ -68,22 +69,25 @@ def main(argv=None):
     if args.command == "live":
         if not args.authorize:
             parser.error("--authorize is required for capture, external model requests and input")
-        if args.profile == Path(".cv-play/demo"):
+        if default_profile:
             parser.error("Specify a separate --profile before the live subcommand")
     profile = Profile(args.profile)
     if game:
-        profile.bind_environment(game)
+        profile.check_environment(game)
     if args.command.startswith("experiment"):
         store = ExperimentStore(profile)
         if args.command == "experiment-queue":
-            if args.spec.stat().st_size > 65536:
+            with args.spec.open("rb") as fp:
+                payload = fp.read(65537)
+            if len(payload) > 65536:
                 parser.error("Experiment specification too large")
-            spec = Experiment.parse(json.loads(args.spec.read_text(encoding="utf-8")))
+            spec = Experiment.parse(json.loads(payload.decode("utf-8")))
             if spec.environment not in games:
                 parser.error("Only resettable reference environments are supported by this CLI")
-            if spec.environment == "gates" and args.profile == Path(".cv-play/demo"):
+            if spec.environment == "gates" and default_profile:
                 parser.error("Specify a separate --profile for gates")
-            profile.bind_environment(spec.environment)
+            if spec.skill.action.key not in games[spec.environment][0].allowed_keys:
+                parser.error("Experiment key not authorized for this environment")
             print(store.enqueue(spec))
         elif args.command == "experiment-propose":
             print(json.dumps(store.propose(game)))
@@ -108,20 +112,26 @@ def main(argv=None):
             parser.error("--endpoint and --model must be supplied together")
         model = (OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=args.max_calls)
                  if args.endpoint else ExplorationModel())
+        profile.bind_environment(game)
         for i in range(args.iterations):
             print(json.dumps(train_iteration(games[game][0], profile, model, games[game][1], episodes=args.episodes, seed=i*args.episodes)))
     elif args.command == "play-demo":
         version, skills = profile.champion()
         if not skills:
             parser.error("No champion; run train-demo first")
+        profile.bind_environment(game)
         env = games[game][0]()
-        env.reset(args.seed)
+        try:
+            env.reset(args.seed)
+        except BaseException:
+            env.close()
+            raise
         print(json.dumps(asdict(run_episode(env, profile, None, games[game][1], skills=skills, version=version))))
     elif args.command == "knowledge":
         version, skills = profile.champion()
         print(json.dumps({"version": version, "skills": [s.to_dict() for s in skills], "evidence": profile.history(), "hypotheses": profile.hypotheses(), "candidate_skills": [s.to_dict() for s in profile.candidates()]}, indent=2))
     elif args.command == "live":
-        profile.bind_environment("windows")
+        profile.check_environment("windows")
         from .windows import WindowsGame
         from .objectives import VisualObjective
         objective = VisualObjective.load(args.objective) if args.objective else None
@@ -130,6 +140,11 @@ def main(argv=None):
         time.sleep(5)
         version, skills = profile.champion()
         env = WindowsGame(args.hwnd, tuple(k.strip().lower() for k in args.keys.split(",")))
+        try:
+            profile.bind_environment("windows")
+        except BaseException:
+            env.close()
+            raise
         print(json.dumps(asdict(run_episode(env, profile, model, args.goal, skills=skills, learn=args.learn,
                                               max_steps=args.steps, max_age=35, settle=.25, version=version, objective=objective))))
 
