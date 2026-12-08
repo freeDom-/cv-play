@@ -196,3 +196,7 @@ Bounded DQN updates use native reward transitions only, a periodically synchroni
 ## PR #38 — Parameterized-action actor-critic
 
 Optional shared pixel encoder, actor logits and critic value estimates. A versioned finite catalog contains capability-authorized key taps, normalized point bins, holds/chords, moves, clicks, scrolls and bounded drags; on-policy updates use complete native trajectories, generalized advantages, a fixed exploration floor and a native-positive auxiliary objective for this dense-reward fixture. Initial pure policy-gradient CI failed; the learning acceptance criterion was retained. Dedicated click-then-hold benchmark uses disjoint public seed/layout ranges and frozen evaluation. Finite bins are not continuous coordinate or duration optimization. No live input, self-play or automatic promotion.
+
+## PR #39 — Recorded demonstration imitation
+
+Explicit operator-supplied action sequences or frozen agent checkpoints are executed in reserved offline fixtures through the existing broker. Only complete positive native trajectories without negative feedback are admitted; frame hashes, action labels, seed/split identity and evidence are checked. Behavior cloning uses training sessions only, reports development accuracy separately, and evaluates immutable policies on public holdout layouts. Operator sequences are not live human input recording, and a teacher's prior training history is not verified.
