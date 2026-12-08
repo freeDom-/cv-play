@@ -267,10 +267,12 @@ def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episo
         env = create(seed + i)
         training.append(run_episode(env, profile, model, goal, learn=True, max_steps=max_steps, mode="train",
                                     max_age=max_age, refresh_unchanged=True))
-    experiments = before_evaluation() if before_evaluation is not None else None
     candidate = profile.candidates()
     if allow_efficient_ties:
         candidate = compact_skills(candidate)
+    # Freeze the candidate before diagnostics; diagnostic evidence cannot
+    # expand this iteration's evaluated policy.
+    experiments = before_evaluation() if before_evaluation is not None else None
     # Fixed disjoint evaluation seeds; policies frozen, no LLM and no knowledge writes.
     def evaluate(skills):
         results = []
