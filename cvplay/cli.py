@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 import time
 
-from .demo import DemoGame, ExplorationModel, ActionExplorationModel
-from .discovery import AdaptiveActionModel, RelativeActionModel
+from .demo import DemoGame
+from .algorithms import create_algorithm, exploration_algorithm
 from .anchor_game import AnchorPuzzle
 from .moving import MovingPuzzle
 from .tictactoe import TicTacToe
@@ -817,9 +817,7 @@ def _main(argv=None):
         explorer = args.explorer or ("relative" if game in ("anchors", "moving") else "adaptive" if game in ("markers", "tictactoe") else "finite")
         model = (configured_model(profile, args, max_calls=args.max_calls)
                  if use_endpoint else
-                 (RelativeActionModel() if explorer == "relative" else
-                  AdaptiveActionModel() if explorer == "adaptive" else ActionExplorationModel())
-                 if game in extended_games else ExplorationModel())
+                 create_algorithm(exploration_algorithm(explorer, extended=game in extended_games)))
         if args.resume_explorer:
             if use_endpoint or game not in extended_games or explorer not in ("adaptive", "relative"):
                 parser.error("--resume-explorer requires an offline adaptive or relative explorer")
