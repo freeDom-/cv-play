@@ -123,6 +123,12 @@ def _main(argv=None):
         plan_parser.add_argument("--steps", type=int, default=30)
         if command == "plan-play-demo":
             plan_parser.add_argument("--seed", type=int, default=0)
+    recovery = sub.add_parser("recovery-play", help="Run a hierarchy with bounded alternative recovery")
+    recovery.add_argument("plan", type=Path)
+    recovery.add_argument("--game", choices=game_choices, required=True)
+    recovery.add_argument("--seed", type=int, default=0)
+    recovery.add_argument("--steps", type=int, default=32)
+    recovery.add_argument("--recoveries", type=int, default=3)
     for command in ("hierarchy-play-demo", "hierarchy-benchmark"):
         hp = sub.add_parser(command, help="Execute or benchmark a bounded hierarchy")
         hp.add_argument("spec", type=Path)
@@ -543,6 +549,12 @@ def _main(argv=None):
             else:
                 print(json.dumps(asdict(store.play(game, games[game][0], games[game][1], runtime=runtime,
                                                     seed=args.seed, max_steps=args.steps))))
+    elif args.command == "recovery-play":
+        from .hierarchy import Hierarchy
+        from .recovery import run_recovery
+        factory, goal = games[game]
+        print(json.dumps(asdict(run_recovery(profile, game, factory, goal, Hierarchy.load(args.plan),
+                                             seed=args.seed, max_steps=args.steps, max_recoveries=args.recoveries))))
     elif args.command.startswith("hierarchy-"):
         from .hierarchy import Hierarchy, freeze_catalog
         from .plans import benchmark_plan
