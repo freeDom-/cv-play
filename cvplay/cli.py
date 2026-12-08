@@ -45,6 +45,24 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    hybrid_live = sub.add_parser("hybrid-live", help="Supervised native hybrid gameplay (experimental)")
+    hybrid_live.add_argument("--hwnd", type=int, required=True)
+    hybrid_live.add_argument("--keys", required=True)
+    hybrid_live.add_argument("--actions", default="")
+    hybrid_live.add_argument("--buttons", default="")
+    hybrid_live.add_argument("--goal", required=True)
+    hybrid_live.add_argument("--skills", type=Path)
+    hybrid_live.add_argument("--objective", type=Path)
+    hybrid_live.add_argument("--endpoint")
+    hybrid_live.add_argument("--model")
+    hybrid_live.add_argument("--authorize", action="store_true", required=True)
+    hybrid_live.add_argument("--authorize-model", action="store_true")
+    hybrid_live.add_argument("--seconds", type=float, default=10)
+    hybrid_live.add_argument("--interval-ms", type=int, default=50)
+    hybrid_live.add_argument("--max-age-ms", type=int, default=500)
+    hybrid_live.add_argument("--max-actions", type=int, default=20)
+    hybrid_live.add_argument("--max-requests", type=int, default=10)
+    hybrid_live.add_argument("--watchdog-ms", type=int, default=3000)
     watchdog = sub.add_parser("watchdog-demo", help="Test independent cooperative stop watchdog")
     watchdog.add_argument("--timeout-ms", type=int, default=500)
     capture = sub.add_parser("capture-demo", help="Measure bounded asynchronous offline capture")
@@ -472,6 +490,39 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command == "hybrid-live":
+        from .actions import ActionCapabilities
+        from .native_hybrid import run_native_hybrid, supported
+        from .reactive import load_catalog
+        from .objectives import VisualObjective
+        if default_profile or not supported():
+            parser.error("Separate profile and native Windows Python required")
+        if (args.endpoint or args.model) and not args.authorize_model:
+            parser.error("--authorize-model is required for external requests")
+        try:
+            caps = ActionCapabilities(tuple(k.strip().lower() for k in args.keys.split(",") if k.strip()),
+                                      tuple(k.strip() for k in args.actions.split(",") if k.strip()),
+                                      tuple(k.strip() for k in args.buttons.split(",") if k.strip()))
+            profile = Profile(args.profile)
+            profile.check_environment("windows")
+            skills = load_catalog(args.skills) if args.skills else profile.champion()[1]
+            objective = VisualObjective.load(args.objective) if args.objective else None
+            model = None
+            if args.authorize_model:
+                # A real-time result cannot use the long synchronous gateway defaults.
+                args.timeout, args.deadline, args.retries = .75, .9, 0
+                model = configured_model(profile,args,max_calls=args.max_requests)
+            print("Focus the authorized offline game window now. F12 stops input.",flush=True)
+            time.sleep(5)
+            report = run_native_hybrid(profile,args.hwnd,caps,skills,goal=args.goal,
+                authorize=args.authorize,model=model,authorize_model=args.authorize_model,
+                objective=objective,seconds=args.seconds,interval_ms=args.interval_ms,
+                max_age_ms=args.max_age_ms,max_actions=args.max_actions,
+                max_requests=args.max_requests,watchdog_ms=args.watchdog_ms)
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command == "watchdog-demo":
         from .watchdog import watchdog_demo
         try:
