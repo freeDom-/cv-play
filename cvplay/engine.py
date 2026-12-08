@@ -9,6 +9,7 @@ from .action_tools import ApprovedActionTool
 from .core import Action, Decision, Environment, Model, Skill, matching_skills, compact_skills
 from .storage import Profile, Recording
 from .relative import RelativeSkill, regions
+from .exploration_memory import PersistentExplorer
 from .analysis import analyze_session
 from .objectives import VisualObjective
 
@@ -50,6 +51,8 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             raise ValueError("Freshness renewal is limited to resettable training/evaluation")
         request_start = _http_requests(model)
         caps = capabilities_for(env)
+        if isinstance(model, PersistentExplorer):
+            model.check_profile(profile, caps)
         if expected_capabilities is not None and caps != expected_capabilities:
             raise ValueError("Benchmark environment action scope differs from approved scope")
         if isinstance(tool, ApprovedActionTool):
@@ -158,8 +161,11 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             history.append(evidence)
             rec.event("action_result", step=step, after=after_file, reward=outcome.reward, terminal=terminal, reward_source=reward_source, geometry=after.geometry)
             if learn:
+                memory = (model.memory_update(obs, decision.action, outcome, reward_source)
+                          if source == "model" and isinstance(model, PersistentExplorer) else None)
                 profile.record(rec.id, step, obs.digest, after.digest, decision.action.key,
-                               decision.hypothesis, outcome.reward, skill, reward_source=reward_source)
+                               decision.hypothesis, outcome.reward, skill, reward_source=reward_source,
+                               **({"exploration": memory} if memory is not None else {}))
             # Optional feedback hook: only the outcome of this model decision,
             # after it was recorded, never a guess based on historical frame hashes.
             if learn and source == "model":

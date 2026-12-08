@@ -36,6 +36,7 @@ def _main(argv=None):
     demo.add_argument("--episodes", type=int, default=4)
     demo.add_argument("--explorer", choices=("finite", "adaptive", "relative"),
                       help="Offline extended-action policy (default: relative for anchors/moving, adaptive for markers, finite for targets)")
+    demo.add_argument("--resume-explorer", action="store_true", help="Persist offline adaptive/relative trial memory across invocations")
     demo.add_argument("--endpoint", help="Optional real OpenAI-compatible vision endpoint")
     demo.add_argument("--model", help="Model identifier for the endpoint")
     demo.add_argument("--max-calls", type=int, default=200)
@@ -358,6 +359,12 @@ def _main(argv=None):
                  (RelativeActionModel() if explorer == "relative" else
                   AdaptiveActionModel() if explorer == "adaptive" else ActionExplorationModel())
                  if game in ("targets", "markers", "anchors", "moving") else ExplorationModel())
+        if args.resume_explorer:
+            if use_endpoint or game not in ("targets", "markers", "anchors", "moving") or explorer not in ("adaptive", "relative"):
+                parser.error("--resume-explorer requires an offline adaptive or relative explorer")
+            from .exploration_memory import PersistentExplorer
+            from .actions import capabilities_for
+            model = PersistentExplorer(profile, game, explorer, capabilities_for(games[game][0]))
         profile.bind_environment(game)
         for i in range(args.iterations):
             print(json.dumps(train_iteration(games[game][0], profile, model, games[game][1],

@@ -148,11 +148,13 @@ class Profile:
                        (cursor.lastrowid, canonical(dict(reason="rollback", restored=version, previous=current))))
             return cursor.lastrowid
 
-    def record(self, session, step, before, after, key, hypothesis, reward, skill, *, reward_source="native"):
+    def record(self, session, step, before, after, key, hypothesis, reward, skill, *, reward_source="native", exploration=None):
         if reward_source not in ("native", "visual_proxy"):
             raise ValueError("Invalid reward source")
         with closing(self.connect()) as db, db:
             db.execute("INSERT INTO evidence VALUES (?,?,?,?,?,?,?,?,?)", (session, step, before, after, key, hypothesis, reward, canonical(skill.to_dict()) if skill else None, reward_source))
+            if exploration is not None:
+                exploration.write(db)
 
     def history(self, limit=20):
         with closing(self.connect()) as db:
