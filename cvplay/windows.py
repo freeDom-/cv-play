@@ -4,7 +4,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 import sys
-import time
+import threading
 from PIL import ImageGrab
 from .core import Action, Observation, Outcome
 
@@ -30,10 +30,43 @@ class WindowsGame:
         self.user.GetAsyncKeyState.restype = ctypes.c_short
         self.user.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
         self.user.keybd_event.restype = None
-        self._check()
+        self._stopped = threading.Event()
+        self._closed = threading.Event()
+        self._watcher = None
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        self.kernel.CreateMutexW.restype = wintypes.HANDLE
+        self.kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        self._lease = self.kernel.CreateMutexW(None, False, "Local\\cv-play-input-v1")
+        error = ctypes.get_last_error()
+        if not self._lease:
+            raise ctypes.WinError(error)
+        if error == 183:  # ERROR_ALREADY_EXISTS: another session owns the named handle.
+            self.kernel.CloseHandle(self._lease)
+            self._lease = None
+            raise RuntimeError("Another cv-play input session is active")
+        try:
+            self._check()
+            self._watcher = threading.Thread(target=self._watch_stop, daemon=True)
+            self._watcher.start()
+        except BaseException:
+            self.close()
+            raise
+
+    def _watch_stop(self):
+        try:
+            while not self._closed.wait(.02):
+                if self.user.GetAsyncKeyState(0x7B) & 0x8000:
+                    self._stopped.set()
+                    return
+        except Exception:
+            self._stopped.set()  # Fail closed if polling fails.
 
     def _check(self):
+        if self._closed.is_set() or self._stopped.is_set():
+            raise InterruptedError("Input session stopped")
         if self.user.GetAsyncKeyState(0x7B) & 0x8000:
+            self._stopped.set()
             raise InterruptedError("F12 stop requested")
         if not self.user.IsWindow(self.hwnd) or not self.user.IsWindowVisible(self.hwnd) or self.user.IsIconic(self.hwnd) or self.user.GetForegroundWindow() != self.hwnd:
             raise RuntimeError("Authorized game is not the visible foreground window")
@@ -55,7 +88,7 @@ class WindowsGame:
         flags = 1 if action.key in ("up", "down", "left", "right") else 0
         self.user.keybd_event(vk, 0, flags, 0)
         try:
-            time.sleep(.025)
+            self._stopped.wait(.025)
         finally:
             self.user.keybd_event(vk, 0, flags | 2, 0)
         return Outcome()  # No trusted objective/reward source for arbitrary windows.
@@ -64,7 +97,12 @@ class WindowsGame:
         raise NotImplementedError("Automatic Windows game reset is not supported")
 
     def close(self):
-        pass
+        self._closed.set()
+        if self._watcher is not None and self._watcher.is_alive():
+            self._watcher.join()
+        if self._lease:
+            self.kernel.CloseHandle(self._lease)
+            self._lease = None
 
 
 def list_windows():

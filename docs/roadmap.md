@@ -3,12 +3,12 @@
 | Phase | Current status | Next acceptance criteria |
 |---|---|---|
 | P0 architecture | Initial specification and ADRs | Expand versioned schemas, threat model and platform contracts |
-| P1 environment | Partial: CLI, demo, experimental Windows window/key capture, session recording | Tested native capture/input; mouse/controller, independent stop and exclusive input ownership, capability negotiation |
+| P1 environment | Partial: CLI, demo, experimental Windows window/key capture, session recording, latched F12 polling and Windows session-local input lease | Interactive native validation, mouse/controller, process-external watchdog, capability negotiation |
 | P2 model gateway | Partial: vision chat completions, strict JSON, model budget, basic loop | Actual endpoint integration tests, deadline/retry policy, provider capability detection, UI, stream capture |
-| P3 discovery | Partial: evidence, hypotheses, basic outcome-driven exploration | Explicit hypothesis lifecycle, controlled experiment scheduler, curriculum, knowledge retrieval, reward discovery |
+| P3 discovery | Partial: evidence, hypotheses, basic outcome-driven exploration, grouped hypothesis outcomes and optional visual proxy objectives | Explicit hypothesis lifecycle, controlled experiment scheduler, curriculum, knowledge retrieval, reward discovery |
 | P4 tool generation | Partial: declarative pixel tools | Independent tool regression suites, tool registry and versioning, OS-enforced Python sandbox, composable skills |
 | P5 gameplay | Partial: frozen skill-only or model-assisted loop | Hierarchical plans, action arbitration, recovery and human takeover |
-| P6 training/evaluation | Partial: episode iterations, champion comparison, persisted versions, logs and analysis | Resumable jobs, checkpoints, robust held-out evaluation, rollback, replay UI, improvement proposals integrated into training |
+| P6 training/evaluation | Partial: episode iterations, champion comparison, persisted versions, provenance-aware rewards, promotion compare-and-swap, logs and analysis | Resumable jobs, checkpoints, robust held-out evaluation, rollback, replay UI, improvement proposals integrated into training |
 | P7 advanced learning | Planned | Validated simulator generation, algorithm registry, RL/imitation/self-play |
 | P8 real-time | Planned | Timestamped streaming, reactive policies, latency benchmarks |
 | P9 transfer | Planned | Global skill library, held-out games and applicability checks |

@@ -36,7 +36,8 @@ def main(argv=None):
     live.add_argument("--endpoint", required=True, help="OpenAI-compatible base URL, typically ending in /v1")
     live.add_argument("--model", required=True)
     live.add_argument("--steps", type=int, default=10)
-    live.add_argument("--learn", action="store_true", help="Record hypotheses and evidence; rewards remain unknown")
+    live.add_argument("--learn", action="store_true", help="Record hypotheses and evidence")
+    live.add_argument("--objective", type=Path, help="Optional user-configured visual objective JSON (experimental proxy)")
     live.add_argument("--authorize", action="store_true", help="Authorize keyboard control and sending game screenshots to the selected endpoint")
     args = parser.parse_args(argv)
     if args.command == "windows":
@@ -63,24 +64,26 @@ def main(argv=None):
         for i in range(args.iterations):
             print(json.dumps(train_iteration(DemoGame, profile, model, "Complete three stages", episodes=args.episodes, seed=i*args.episodes)))
     elif args.command == "play-demo":
-        env = DemoGame()
-        env.reset(args.seed)
         version, skills = profile.champion()
         if not skills:
             parser.error("No champion; run train-demo first")
+        env = DemoGame()
+        env.reset(args.seed)
         print(json.dumps(asdict(run_episode(env, profile, None, "Complete three stages", skills=skills, version=version))))
     elif args.command == "knowledge":
         version, skills = profile.champion()
-        print(json.dumps({"version": version, "skills": [s.to_dict() for s in skills], "evidence": profile.history()}, indent=2))
+        print(json.dumps({"version": version, "skills": [s.to_dict() for s in skills], "evidence": profile.history(), "hypotheses": profile.hypotheses(), "candidate_skills": [s.to_dict() for s in profile.candidates()]}, indent=2))
     elif args.command == "live":
         from .windows import WindowsGame
+        from .objectives import VisualObjective
+        objective = VisualObjective.load(args.objective) if args.objective else None
         model = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""), max_calls=args.steps)
-        print("Focus the authorized game window now. Hold F12 to stop at the next safety check.", flush=True)
+        print("Focus the authorized game window now. Press F12 to latch a stop request.", flush=True)
         time.sleep(5)
-        env = WindowsGame(args.hwnd, tuple(k.strip().lower() for k in args.keys.split(",")))
         version, skills = profile.champion()
+        env = WindowsGame(args.hwnd, tuple(k.strip().lower() for k in args.keys.split(",")))
         print(json.dumps(asdict(run_episode(env, profile, model, args.goal, skills=skills, learn=args.learn,
-                                              max_steps=args.steps, max_age=35, settle=.25, version=version))))
+                                              max_steps=args.steps, max_age=35, settle=.25, version=version, objective=objective))))
 
 
 if __name__ == "__main__":

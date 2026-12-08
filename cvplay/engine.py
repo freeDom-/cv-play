@@ -7,6 +7,7 @@ import time
 from .core import Action, Decision, Environment, Model, Skill
 from .storage import Profile, Recording
 from .analysis import analyze_session
+from .objectives import VisualObjective
 
 
 @dataclass(frozen=True)
@@ -16,21 +17,26 @@ class Result:
     reward: float | None
     terminal: bool
     model_calls: int
+    unknown_rewards: int = 0
 
 
 def run_episode(env: Environment, profile: Profile, model: Model | None, goal: str, *,
                 skills: list[Skill] | None = None, learn: bool = False, max_steps: int = 30,
-                max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None) -> Result:
-    if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
-        raise ValueError("Invalid execution limits")
-    skills = list(skills or [])
-    rec = Recording(profile.root)
-    rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills], max_steps=max_steps)
-    total, known, terminal, calls, steps = 0.0, False, False, 0, 0
-    history = profile.history() if learn else []
+                max_age: float = 30, settle: float = 0, mode: str = "play", version: int | None = None,
+                objective: VisualObjective | None = None) -> Result:
+    rec = None
     try:
+        if not 1 <= max_steps <= 1000 or not 0 < max_age <= 120 or not 0 <= settle <= 10:
+            raise ValueError("Invalid execution limits")
+        skills = list(skills or [])
+        rec = Recording(profile.root)
+        rec.event("configuration", mode=mode, version=version, skills=[s.to_dict() for s in skills],
+                  max_steps=max_steps, objective=objective.describe() if objective else None)
+        total, known, terminal, calls, steps, unknown = 0.0, False, False, 0, 0, 0
+        history = profile.history() if learn else []
         obs = env.observe()
-        for step in range(max_steps):
+        terminal = objective.initial_terminal(obs) if objective else False
+        for step in range(0 if terminal else max_steps):
             before = rec.frame(obs)
             matches = [s for s in skills if s.action.key in env.allowed_keys and s.matches(obs)]
             keys = {s.action.key for s in matches}
@@ -54,9 +60,12 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             # Re-observe before executing: window changes during a model call must not
             # cause an action based on a different screen. Live animations may require
             # a future validated state comparator instead of this conservative check.
-            if env.observe().digest != obs.digest:
+            fresh = env.observe()
+            if fresh.digest != obs.digest:
                 rec.event("stop", reason="screen changed before action")
                 break
+            if time.monotonic() - obs.captured_at > max_age:
+                raise RuntimeError("Stale observation; refusing action")
             skill = decision.skill if decision.skill and decision.skill.matches(obs) and decision.skill.action == decision.action else None
             rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
                       hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None)
@@ -64,28 +73,35 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             if settle:
                 time.sleep(settle)
             after = env.observe()
+            reward_source = "native"
+            if objective and outcome.reward is None and not outcome.terminal:
+                outcome = objective.assess(obs, after, outcome)
+                reward_source = "visual_proxy"
             after_file = rec.frame(after)
             steps += 1
             terminal = outcome.terminal
             if outcome.reward is not None:
                 known = True
                 total += outcome.reward
+            else:
+                unknown += 1
             evidence = {"before": obs.digest, "after": after.digest, "key": decision.action.key,
-                        "hypothesis": decision.hypothesis, "reward": outcome.reward}
+                        "hypothesis": decision.hypothesis, "reward": outcome.reward, "reward_source": reward_source}
             history.append(evidence)
-            rec.event("action_result", step=step, after=after_file, reward=outcome.reward, terminal=terminal)
+            rec.event("action_result", step=step, after=after_file, reward=outcome.reward, terminal=terminal, reward_source=reward_source)
             if learn:
                 profile.record(rec.id, step, obs.digest, after.digest, decision.action.key,
-                               decision.hypothesis, outcome.reward, skill)
+                               decision.hypothesis, outcome.reward, skill, reward_source=reward_source)
             obs = after
             if terminal:
                 break
-        result = Result(rec.id, steps, total if known else None, terminal, calls)
-        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls)
+        result = Result(rec.id, steps, total if known else None, terminal, calls, unknown)
+        rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown)
         return result
     except BaseException as exc:
         try:
-            rec.event("session_error", error_type=type(exc).__name__)
+            if rec is not None:
+                rec.event("session_error", error_type=type(exc).__name__)
         except Exception:
             pass
         raise
@@ -96,28 +112,38 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
 def train_iteration(factory, profile: Profile, model: Model, goal: str, *, episodes=3, max_steps=20, seed=0) -> dict:
     if not 1 <= episodes <= 100:
         raise ValueError("Invalid episode count")
+    evaluation_seeds = (10001, 10002, 10003)
+    if set(range(seed, seed + episodes)).intersection(evaluation_seeds):
+        raise ValueError("Training seeds overlap evaluation seeds")
     version, champion = profile.champion()
+    def create(seed):
+        env = factory()
+        try:
+            env.reset(seed)
+        except BaseException:
+            env.close()
+            raise
+        return env
+
     training = []
     for i in range(episodes):
-        env = factory()
-        env.reset(seed + i)
+        env = create(seed + i)
         training.append(run_episode(env, profile, model, goal, learn=True, max_steps=max_steps, mode="train"))
     candidate = profile.candidates()
     # Fixed disjoint evaluation seeds; policies frozen, no LLM and no knowledge writes.
     def evaluate(skills):
         results = []
-        for value in (10001, 10002, 10003):
-            env = factory()
-            env.reset(value)
+        for value in evaluation_seeds:
+            env = create(value)
             results.append(run_episode(env, profile, None, goal, skills=skills, max_steps=max_steps, mode="evaluate", version=version))
-        if any(r.reward is None and r.steps for r in results):
+        if any(r.unknown_rewards for r in results):
             raise ValueError("Evaluation requires observable objective rewards")
         return sum(r.reward or 0 for r in results) / len(results), results
     baseline, old = evaluate(champion)
     score, new = evaluate(candidate)
     promoted = None
     if score > baseline and all(r.terminal for r in new):
-        promoted = profile.promote(candidate, score, baseline)
+        promoted = profile.promote(candidate, score, baseline, expected_version=version)
     return {"training_sessions": [r.session for r in training], "baseline": baseline,
             "candidate_score": score, "candidate_skills": len(candidate), "promoted": promoted,
             "baseline_sessions": [r.session for r in old], "candidate_sessions": [r.session for r in new],

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import time
 import uuid
@@ -13,6 +14,9 @@ from .core import Observation, Skill
 
 def canonical(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+_UNSET = object()
 
 
 class Profile:
@@ -30,23 +34,42 @@ class Profile:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, skills TEXT NOT NULL,
                     score REAL NOT NULL, baseline REAL NOT NULL);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(evidence)")}
+            if "reward_source" not in columns:
+                db.execute("ALTER TABLE evidence ADD COLUMN reward_source TEXT NOT NULL DEFAULT 'native'")
 
     def connect(self):
         return sqlite3.connect(self.root / "knowledge.sqlite3", timeout=10)
 
-    def record(self, session, step, before, after, key, hypothesis, reward, skill):
+    def record(self, session, step, before, after, key, hypothesis, reward, skill, *, reward_source="native"):
+        if reward_source not in ("native", "visual_proxy"):
+            raise ValueError("Invalid reward source")
         with closing(self.connect()) as db, db:
-            db.execute("INSERT INTO evidence VALUES (?,?,?,?,?,?,?,?)", (session, step, before, after, key, hypothesis, reward, canonical(skill.to_dict()) if skill else None))
+            db.execute("INSERT INTO evidence VALUES (?,?,?,?,?,?,?,?,?)", (session, step, before, after, key, hypothesis, reward, canonical(skill.to_dict()) if skill else None, reward_source))
 
     def history(self, limit=20):
         with closing(self.connect()) as db:
-            rows = db.execute("SELECT before_hash,key,hypothesis,reward,after_hash FROM evidence ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
-        return [dict(zip(("before", "key", "hypothesis", "reward", "after"), row)) for row in reversed(rows)]
+            rows = db.execute("SELECT before_hash,key,hypothesis,reward,after_hash,reward_source FROM evidence ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(zip(("before", "key", "hypothesis", "reward", "after", "reward_source"), row)) for row in reversed(rows)]
+
+    def hypotheses(self, limit=100):
+        """Outcome counts for hypotheses, not calibrated truth probabilities."""
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT hypothesis,key,reward_source,COUNT(*),
+                SUM(CASE WHEN reward > 0 THEN 1 ELSE 0 END),
+                SUM(CASE WHEN reward <= 0 THEN 1 ELSE 0 END),
+                SUM(CASE WHEN reward IS NULL THEN 1 ELSE 0 END)
+                FROM evidence WHERE hypothesis != '' GROUP BY hypothesis,key,reward_source
+                ORDER BY MAX(rowid) DESC LIMIT ?""", (limit,)).fetchall()
+        return [dict(hypothesis=h, key=k, reward_source=source, observations=n, positive=p, nonpositive=f, unknown=u,
+                     status="mixed" if p and f else "positive_outcomes" if p else
+                     "nonpositive_outcomes" if f else "unverified") for h,k,source,n,p,f,u in rows]
 
     def candidates(self) -> list[Skill]:
         # Evidence of positive/negative outcomes; unknown outcomes never qualify.
         with closing(self.connect()) as db:
-            rows = db.execute("""SELECT skill FROM evidence WHERE skill IS NOT NULL GROUP BY skill
+            rows = db.execute("""SELECT skill FROM evidence WHERE skill IS NOT NULL AND reward_source = 'native' GROUP BY skill
                 HAVING SUM(CASE WHEN reward > 0 THEN 1 ELSE 0 END) >= 1
                 AND SUM(CASE WHEN reward <= 0 THEN 1 ELSE 0 END) = 0 ORDER BY skill LIMIT 100""").fetchall()
         return [Skill.parse(json.loads(row[0])) for row in rows]
@@ -56,10 +79,14 @@ class Profile:
             row = db.execute("SELECT id,skills FROM versions ORDER BY id DESC LIMIT 1").fetchone()
         return (None, []) if row is None else (row[0], [Skill.parse(s) for s in json.loads(row[1])])
 
-    def promote(self, skills: list[Skill], score: float, baseline: float) -> int:
-        if score <= baseline or not skills:
+    def promote(self, skills: list[Skill], score: float, baseline: float, *, expected_version=_UNSET) -> int:
+        if not math.isfinite(score) or not math.isfinite(baseline) or score <= baseline or not skills:
             raise ValueError("Candidate must improve benchmark")
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT MAX(id) FROM versions").fetchone()[0]
+            if expected_version is not _UNSET and current != expected_version:
+                raise RuntimeError("Champion changed during evaluation; retry training")
             cursor = db.execute("INSERT INTO versions(created,skills,score,baseline) VALUES (?,?,?,?)", (time.time(), canonical([s.to_dict() for s in skills]), score, baseline))
             return cursor.lastrowid
 

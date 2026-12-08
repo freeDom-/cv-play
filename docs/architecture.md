@@ -12,6 +12,7 @@ A game-independent framework for learning rules, controls and strategies from ob
 | `models` | OpenAI-compatible multimodal gateway and bounded structured outputs |
 | `storage` | SQLite evidence, immutable champion versions and JSONL/PNG recordings |
 | `engine` | Observation-action loop, evaluation, candidate promotion |
+| `objectives` | User-configured visual progress and terminal proxy; never native promotion evidence |
 | `analysis` | Deterministic session analysis and improvement suggestions |
 | `demo` | Isolated visual reference environment and offline exploration policy |
 | `windows` | Experimental foreground window capture and keyboard adapter |
@@ -29,7 +30,7 @@ Environment -> Observation -> skill matcher / model -> validated Decision -> all
 - `Profile`: persistent evidence records and immutable version records in SQLite. Current champion is the latest promoted version; explicit rollback selection is not exposed yet.
 - `Recording`: per-session JSONL events and content-addressed PNG files; action requests and results correlated by step.
 
-A successful visual rule is eligible for evaluation when its proposed predicate actually matches the observation and the independently supplied reward is positive. Contradictory non-positive observations exclude the exact candidate. The rule is not assumed to be a universally valid game mechanic. Candidate policies are evaluated without LLM assistance or training writes on fixed benchmark seeds; improvement and terminal success are required for promotion. The benchmark is small and must be replaced with robust held-out evaluation before production.
+A successful visual rule is eligible for evaluation when its proposed predicate actually matches the observation and the independently supplied reward is positive. Contradictory non-positive observations exclude the exact candidate. The rule is not assumed to be a universally valid game mechanic. Candidate policies are evaluated without LLM assistance or training writes on fixed benchmark seeds; improvement, terminal success and complete reward observations are required for promotion. Promotion checks that the evaluated champion has not changed. Proxy rewards are recorded separately and excluded from candidate qualification; grouped hypothesis outcomes are descriptive, not calibrated truth. The benchmark is small and must be replaced with robust held-out evaluation before production.
 
 ## ADRs
 

@@ -41,9 +41,15 @@ Replace `123456` with the actual game window handle, supply an appropriate goal 
 cv-play --profile .cv-play/my-game live --hwnd 123456 --keys a,s,d,w,up,down,left,right --goal "Explore basic movement" --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL --steps 10 --learn --authorize
 ```
 
-Focus the game in the five-second startup interval. Hold F12 to request stop at the next safety check, or use Ctrl+C in the terminal. The agent stops when foreground focus is lost, the observation changes before an action, or limits are reached. It only sends discrete keyboard taps, not mouse or controller input. Focus checks cannot eliminate the OS-level race between checking focus and global keyboard input. Keep the environment supervised; F12 is polled, not an instantaneous independent emergency stop. Native capture and input are **not verified on Windows** in this initial delivery. Do not run unattended.
+Focus the game in the five-second startup interval. Press F12 to latch a stop request (hold briefly to ensure polling detects it), or use Ctrl+C in the terminal. The agent stops when foreground focus is lost, the observation changes before an action, or limits are reached. It only sends discrete keyboard taps, not mouse or controller input. Focus checks cannot eliminate the OS-level race between checking focus and global keyboard input. Keep the environment supervised. An independent polling thread latches F12 even during a model request; it does not cancel the HTTP request. A named Windows session-local lease excludes other cv-play input sessions. Neither mechanism eliminates the global keyboard focus race. Native capture and input are **not verified on Windows** in this initial delivery. Do not run unattended.
 
-Live sessions record hypotheses but cannot validate rewards without an independent objective evaluator; no live skills are automatically promoted. Current exact-frame checks are deliberately conservative and will stop on continuously animated games. No anti-cheat bypass or process-memory access is implemented.
+Live sessions record hypotheses; by default their rewards remain unknown. An optional `--objective objective.json` defines an experimental user-configured visual proxy for progress and terminal detection. For example:
+
+```json
+{"progress":[{"x":0.5,"y":0.5,"rgb":[40,180,60],"tolerance":5}],"terminal":{"x":0.5,"y":0.5,"rgb":[40,80,220],"tolerance":5}}
+```
+
+Coordinates are normalized within the captured frame. Each matching progress cue contributes one point; reward is the change in total points after an action. A matching terminal cue stops the session, including if present initially. Choose cues from observed screenshots; these example colors are illustrative only. Proxy rewards are labeled in logs and knowledge and cannot qualify skills for automatic promotion. `cv-play knowledge` includes grouped hypothesis outcome counts and native candidate skills. No live skills are automatically promoted. Current exact-frame checks are deliberately conservative and will stop on continuously animated games. No anti-cheat bypass or process-memory access is implemented.
 
 ## Logs and analysis
 
@@ -53,7 +59,7 @@ Each profile has `knowledge.sqlite3` and `sessions/<session-id>/` containing PNG
 cv-play analyze SESSION_ID
 ```
 
-Use the same `--profile` as the original session. Logs may contain sensitive screen content; store them locally and do not publish them without reviewing them. Per-session recording size is capped, but there is no global retention policy yet. Monitor disk usage across repeated runs.
+Use the same `--profile` as the original session. Logs may contain sensitive screen content; store them locally and do not publish them without reviewing them. Per-session recording size is capped, but there is no global retention policy yet. Existing evidence databases are migrated automatically to add reward provenance. Monitor disk usage across repeated runs.
 
 ## Architecture and status
 
