@@ -45,6 +45,10 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    strategy=sub.add_parser("strategy-train",help="Development-only curriculum and strategy selection")
+    strategy.add_argument("--library",type=Path)
+    strategy_eval=sub.add_parser("strategy-evaluate",help="Evaluate frozen selected strategy on holdout")
+    strategy_eval.add_argument("id")
     skill_refine=sub.add_parser("skill-refine-train",help="Bounded autonomous declarative skill refinement")
     skill_refine.add_argument("--rounds",type=int,default=2)
     skill_refine.add_argument("--steps",type=int,default=12)
@@ -512,6 +516,17 @@ def _main(argv=None):
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
         parser.error("Specify a separate --profile before using this game")
+    if args.command in ("strategy-train","strategy-evaluate"):
+        from .adaptive_strategy import train_strategy,evaluate_strategy
+        if default_profile:
+            parser.error("Specify a separate profile for strategy evaluation")
+        try:
+            report=(train_strategy(args.profile,library=args.library) if args.command=="strategy-train"
+                    else evaluate_strategy(args.profile,args.id))
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command in ("skill-refine-train","skill-refine-evaluate"):
         from .skill_refinement import train_refinement,evaluate_refinement
         if default_profile:
