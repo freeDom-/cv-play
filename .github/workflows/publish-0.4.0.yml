@@ -1,0 +1,70 @@
+name: Publish cv-play 0.4.0
+on:
+  push:
+    branches:
+      - release/publish-0.4.0
+    paths:
+      - .github/workflows/publish-0.4.0.yml
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: freeDom-/cv-play
+      TARGET: c66369e0bc6077070c3689b842cfa02735a6b1d7
+      REVIEWED: 8ce4fa501fb21d71a796ae42b11058fbe974a4b6
+    steps:
+      - name: Verify merged revision and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/pulls/45" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/45" --jq .merge_commit_sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$REVIEWED" --jq .tree.sha)"
+          test "$(gh api "repos/$GH_REPO/actions/runs/48176631354" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/48176631354" --jq .head_sha)" = "$REVIEWED"
+          test "$(gh api "repos/$GH_REPO/contents/pyproject.toml?ref=$TARGET" --jq .content | base64 -d | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')" = 0.4.0
+          test "$(gh api "repos/$GH_REPO/contents/cvplay/__init__.py?ref=$TARGET" --jq .content | base64 -d | python -c 'import ast,sys; print(next(ast.literal_eval(n.value) for n in ast.parse(sys.stdin.read()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="__version__" for t in n.targets)))')" = 0.4.0
+          if ! gh release view v0.4.0 >/dev/null 2>&1; then
+            if gh api "repos/$GH_REPO/git/ref/tags/v0.4.0" >/dev/null 2>&1; then
+              test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.4.0" --jq .object.sha)" = "$TARGET"
+            fi
+            gh release create v0.4.0 --target "$TARGET" --title "cv-play 0.4.0" --latest --notes "$(cat <<'NOTES'
+          ## Autonomous visual reasoning (PRs #41–45)
+
+          - #41: Session-local object tracking, tentative identity association, motion estimates, spatial relationships, occlusion handling and read-only recording diagnostics.
+          - #42: Native-feedback visual objective discovery with separate training, development and holdout observations; misleading cues are rejected.
+          - #43: Empirical action-conditioned world models with next-state, reward and terminal predictions, uncertainty-aware abstention and independently evaluated accuracy.
+          - #44: Automatically generated bounded declarative simulators, validated against actual observed one-step and multi-step trajectories.
+          - #45: Receding-horizon planning, native-feedback replanning and bounded recovery, adaptive subgoal curriculum, and paired held-out comparison against random controls.
+          - Synchronized package and runtime version 0.4.0.
+
+          All seven CI jobs passed on the reviewed release tree: Linux and Windows on Python 3.11 and 3.13, Docker isolation, external-game integration and CPU neural learning.
+
+          ## Installation
+
+          Python 3.11 or newer. From the extracted source archive, install with `python -m pip install -e ".[dev]"`. Optional extras include neural and external.
+
+          ## Reasoning workflow
+
+          - `cv-play --profile .cv-play/reasoning objective-discover` and `objective-evaluate ID`.
+          - `cv-play --profile .cv-play/world world-train`, then `world-evaluate ID`.
+          - With the world profile, `simulator-generate WORLD_ID`, then `simulator-evaluate SIMULATOR_ID`.
+          - With the same profile, `planning-train SIMULATOR_ID`, then `planning-evaluate PLANNING_ID`.
+
+          ## Limitations
+
+          Research preview. Visual identities are hypotheses, and objective validation requires native-labelled observations. World models use finite descriptor-count states; generated simulators are data-only and cannot dispatch input or supply native rewards. Curriculum scheduling does not update neural parameters. Public synthetic holdouts do not establish commercial-game generalization, native desktop performance or GPU operation.
+
+          Next priorities: cross-game knowledge transfer, isolated parallel environments and scalable learning.
+          NOTES
+          )"
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.4.0" --jq .object.sha)" = "$TARGET"
+          gh release view v0.4.0 --json url,tagName,isDraft,isPrerelease
