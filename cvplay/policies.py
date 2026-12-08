@@ -9,7 +9,7 @@ from .action_tools import ACTION_CONTRACT, KEY_CONTRACT, ApprovedActionTool
 from .core import Skill
 from .engine import EVALUATION_SEEDS, run_episode
 from .plans import Plan
-from .hierarchy import Hierarchy
+from .hierarchy import Hierarchy, MAX_EXECUTED_STEPS
 from .storage import canonical
 from .tools import ApprovedTool, ToolRegistry
 
@@ -115,8 +115,8 @@ class PolicyStore:
             db.execute("INSERT INTO policy_runs VALUES (?,?,?)", (ident, time.time(), canonical(report)))
         return report
 
-    def select(self, environment, factory, goal, *, runtime=None, tool_ids=(), plans=(), max_steps=30):
-        if type(max_steps) is not int or not 1 <= max_steps <= 30:
+    def select(self, environment, factory, goal, *, runtime=None, tool_ids=(), plans=(), max_steps=MAX_EXECUTED_STEPS):
+        if type(max_steps) is not int or not 1 <= max_steps <= MAX_EXECUTED_STEPS:
             raise ValueError("Invalid policy evaluation step limit")
         if len(tool_ids) + len(plans) > MAX_CANDIDATES-1 or len(set(tool_ids)) != len(tool_ids):
             raise ValueError("Too many or duplicate policy candidates")
@@ -217,8 +217,8 @@ class PolicyStore:
         return self._commit(current, decl["version"], environment, caps, seeds,
                             dict(reason="manual_reset", selected=decl), decl)
 
-    def play(self, environment, factory, goal, *, runtime=None, seed=0, max_steps=30):
-        if type(max_steps) is not int or not 1 <= max_steps <= 30:
+    def play(self, environment, factory, goal, *, runtime=None, seed=0, max_steps=MAX_EXECUTED_STEPS):
+        if type(max_steps) is not int or not 1 <= max_steps <= MAX_EXECUTED_STEPS:
             raise ValueError("Invalid policy playback step limit")
         current = self.current()
         caps, _ = self._scope(environment, factory, current)

@@ -48,6 +48,8 @@ class Hierarchy:
         if (sum(len(p.steps) for g in self.subgoals for p in g.alternatives)>MAX_TOTAL_STEPS
                 or sum(max(len(p.steps) for p in g.alternatives) for g in self.subgoals)>MAX_EXECUTED_STEPS):
             raise ValueError("Hierarchy exceeds action budget")
+        if len(json.dumps(self.to_dict(),indent=2).encode("utf-8"))+1>MAX_SPEC_BYTES:
+            raise ValueError("Expanded hierarchy exceeds file size limit")
 
     def to_dict(self):
         return dict(schema_version=1,name=self.name,subgoals=[g.to_dict() for g in self.subgoals])
@@ -134,6 +136,7 @@ class HierarchyRunner:
     def __init__(self,plan,caps):
         self.plan=Hierarchy.parse(plan.to_dict())
         self.plan.validate_scope(caps)
+        self.capabilities=caps
         self.index=0
         self.subgoal_index=0
         self.active=None
@@ -144,6 +147,8 @@ class HierarchyRunner:
         return self.subgoal_index==len(self.plan.subgoals) and self.reason is None
 
     def propose(self,obs,caps):
+        if caps!=self.capabilities:
+            raise ValueError("Hierarchy capability scope changed")
         if self.reason or self.complete:
             return None
         if self.active is not None:
