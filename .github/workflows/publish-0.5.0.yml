@@ -1,0 +1,70 @@
+name: Publish cv-play 0.5.0
+on:
+  push:
+    branches:
+      - release/publish-0.5.0
+    paths:
+      - .github/workflows/publish-0.5.0.yml
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: freeDom-/cv-play
+      TARGET: 654f6c475912c25d81af9d288097c060567707e7
+      REVIEWED: e750c21e6b4ed48a6e1f8c829ff94ced90e9e966
+    steps:
+      - name: Verify merged revision and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/pulls/51" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/51" --jq .merge_commit_sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$REVIEWED" --jq .tree.sha)"
+          test "$(gh api "repos/$GH_REPO/actions/runs/48182853537" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/48182853537" --jq .head_sha)" = "$REVIEWED"
+          test "$(gh api "repos/$GH_REPO/actions/runs/48182853537/jobs" --jq '[.jobs[] | select(.conclusion=="success")] | length')" = 7
+          test "$(gh api "repos/$GH_REPO/contents/pyproject.toml?ref=$TARGET" --jq .content | base64 -d | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')" = 0.5.0
+          test "$(gh api "repos/$GH_REPO/contents/cvplay/__init__.py?ref=$TARGET" --jq .content | base64 -d | python -c 'import ast,sys; print(next(ast.literal_eval(n.value) for n in ast.parse(sys.stdin.read()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="__version__" for t in n.targets)))')" = 0.5.0
+          if ! gh release view v0.5.0 >/dev/null 2>&1; then
+            if gh api "repos/$GH_REPO/git/ref/tags/v0.5.0" >/dev/null 2>&1; then
+              test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.5.0" --jq .object.sha)" = "$TARGET"
+            fi
+            gh release create v0.5.0 --target "$TARGET" --title "cv-play 0.5.0 — Knowledge transfer and scalable learning" --latest --notes "$(cat <<'NOTES'
+          ## Knowledge transfer and scalable learning
+
+          This release completes the transfer and scaling milestone (PRs #46–50), with version synchronization in PR #51.
+
+          - #46: Global bounded, content-addressed declarative skill library with source-version provenance, capability-aware search and explicit candidate-only semantics.
+          - #47: Cross-game skill transfer validated using native target-game rewards, matched scratch-learning budgets, development and frozen holdout layouts.
+          - #48: Up to four isolated spawned offline workers, separate persistent episode profiles, deterministic seed assignment, parent-side native trajectory verification, and serial/parallel throughput comparison.
+          - #49: Shared frozen neural inference across workers, bounded microbatch requests, CPU/CUDA device selection, batch and queue latency metrics, and single-vs-batched trajectory equivalence checks.
+          - #50: Bounded automated comparison of supervised warm start and DQN at two learning rates, with a shared native training dataset, equal optimizer-update budgets, development-only selection and frozen holdout evaluation.
+          - #51: Synchronized distribution metadata, runtime version, README and roadmap to 0.5.0.
+
+          ## Validation
+
+          All seven CI jobs passed on the reviewed release tree: Linux and Windows on Python 3.11 and 3.13, Docker isolation, external-game integration and CPU neural learning. The release tag identifies the merged main commit.
+
+          ## Installation
+
+          Python 3.11 or newer. From the extracted source archive, run `python -m pip install -e ".[dev]"`. For neural features use `python -m pip install -e ".[neural]"`; the external extra remains optional.
+
+          See the README for the knowledge-export, knowledge-search, transfer-train, parallel-collect, batch-benchmark and tuning-train workflows.
+
+          ## Limitations
+
+          Research preview, not universal commercial-game mastery. Cross-game transfer is validated on a controlled subtask; parallel workers are bounded offline processes, not shared mutable learners. The inference coalescing window is not a hard latency guarantee, and CPU CI does not establish GPU performance. Tuning is a fixed budget search, and no transferred skill or selected neural checkpoint automatically replaces a game champion. Native desktop validation remains outstanding.
+
+          Next milestone: practical desktop gameplay, asynchronous capture, real-time control and supervised native testing.
+          NOTES
+          )"
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.5.0" --jq .object.sha)" = "$TARGET"
+          gh release view v0.5.0 --json url,tagName,isDraft,isPrerelease
