@@ -88,12 +88,19 @@ def _gate(report,split):
     if (not isinstance(results,dict) or set(results)!=set(summary) or
             not isinstance(seeds,list) or not seeds or len(set(seeds))!=len(seeds)):
         raise ValueError("Invalid paired evaluation evidence")
-    for rows in results.values():
+    for name,rows in results.items():
         if not isinstance(rows,list) or [row["seed"] for row in rows]!=seeds:
             raise ValueError("Evaluation seed pairing differs")
-        if any(row["unknown_rewards"] or type(row["reward"]) not in (int,float) or
-               not math.isfinite(row["reward"]) for row in rows):
-            return False
+        for row in rows:
+            if row["unknown_rewards"]:
+                return False
+            # The intentionally empty comparator may stop without an action.
+            # Only this zero-step comparator may contribute a zero score
+            # without a native reward; do not extend this to actual actions.
+            if name=="empty" and row.get("steps")==0 and row["reward"] is None:
+                continue
+            if type(row["reward"]) not in (int,float) or not math.isfinite(row["reward"]):
+                return False
     if any(len({rows[i]["initial_frame"] for rows in results.values()})!=1 for i in range(len(seeds))):
         raise ValueError("Evaluation initial frames differ")
     candidate=summary["candidate"]
