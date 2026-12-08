@@ -13,7 +13,7 @@ from cvplay.core import Action, Observation
 from cvplay.demo import DemoGame
 from cvplay.engine import run_episode
 from cvplay.models import OpenAIModel
-from cvplay.sandbox import DockerSandbox, bounded_process, checked_source, load_frame, parse_proposal, payload
+from cvplay.sandbox import DockerSandbox, RUNTIME_POLICY, bounded_process, checked_source, load_frame, parse_proposal, payload
 from cvplay.storage import Profile
 from cvplay.tools import ApprovedTool, Fixture, ToolRegistry, load_fixtures
 
@@ -64,7 +64,10 @@ def test_tool_lifecycle_and_playback(tmp_path):
     result = run_episode(DemoGame(), p, None, "goal", tool=ApprovedTool(registry, ident, sandbox))
     assert result.terminal and result.reward == 3 and result.model_calls == 0 and result.tool_calls == 3
     events = [json.loads(line) for line in (p.root / "sessions" / result.session / "events.jsonl").read_text().splitlines()]
-    assert next(e for e in events if e["event"] == "configuration")["tool"] == {"id": ident, "image": IMAGE}
+    recorded = next(e for e in events if e["event"] == "configuration")["tool"]
+    assert recorded["id"] == ident and recorded["image"] == IMAGE
+    assert recorded["validation"] == report["id"] and recorded["runtime_policy"] == RUNTIME_POLICY
+    assert recorded["approval_generation"] == registry.approval(ident, IMAGE)[1]
     assert {e["source"] for e in events if e["event"] == "action_request"} == {"tool"}
     assert p.champion() == (None, [])
     registry.revoke(ident)
@@ -218,3 +221,181 @@ def test_real_docker_tool_lifecycle(tmp_path):
     registry.approve(ident, report["id"])
     result = run_episode(DemoGame(), profile, None, "goal", tool=ApprovedTool(registry, ident, sandbox), max_age=120)
     assert result.reward == 3 and result.terminal and result.tool_calls == 3 and result.model_calls == 0
+
+
+def test_approval_generation_changes_during_execution(tmp_path):
+    registry = ToolRegistry(Profile(tmp_path))
+    ident = registry.stage("sample", SOURCE)
+    cases = fixtures()
+    sandbox = fake_sandbox({f.frame.digest: f.expected for f in cases})
+    report = registry.validate(ident, cases, sandbox)
+    registry.approve(ident, report["id"])
+    tool = ApprovedTool(registry, ident, sandbox)
+
+    def reapprove(*args):
+        registry.revoke(ident)
+        registry.approve(ident, report["id"])
+        return Action("s")
+
+    sandbox.propose.side_effect = reapprove
+    with pytest.raises(ValueError, match="approval changed"):
+        tool.propose(cases[0].frame, cases[0].keys)
+    with pytest.raises(ValueError, match="approval changed"):
+        tool.check_approval()
+
+
+def test_revocation_after_fresh_observation_prevents_action(tmp_path):
+    profile = Profile(tmp_path)
+    registry = ToolRegistry(profile)
+    ident = registry.stage("sample", SOURCE)
+    cases = fixtures()
+    sandbox = fake_sandbox({f.frame.digest: f.expected for f in cases})
+    report = registry.validate(ident, cases, sandbox)
+    registry.approve(ident, report["id"])
+
+    class RevokingGame(DemoGame):
+        observed = 0
+        actions = 0
+
+        def observe(self):
+            self.observed += 1
+            if self.observed == 2:
+                registry.revoke(ident)
+            return super().observe()
+
+        def act(self, action):
+            self.actions += 1
+            return super().act(action)
+
+    env = RevokingGame()
+    with pytest.raises(ValueError, match="not approved"):
+        run_episode(env, profile, None, "goal", tool=ApprovedTool(registry, ident, sandbox))
+    assert env.actions == 0
+
+
+def test_standalone_tool_run_rechecks_approval(tmp_path, monkeypatch, capsys):
+    from cvplay.cli import main
+    import cvplay.sandbox as runtime
+
+    registry = ToolRegistry(Profile(tmp_path / "profile"))
+    ident = registry.stage("sample", SOURCE)
+    cases = fixtures()
+    sandbox = fake_sandbox({f.frame.digest: f.expected for f in cases})
+    report = registry.validate(ident, cases, sandbox)
+    registry.approve(ident, report["id"])
+    frame_path = tmp_path / "frame.png"
+    frame_path.write_bytes(cases[0].frame.png)
+
+    def revoke(*args):
+        registry.revoke(ident)
+        return Action("s")
+
+    sandbox.propose.side_effect = revoke
+    monkeypatch.setattr(runtime, "DockerSandbox", lambda image: sandbox)
+    with pytest.raises(ValueError, match="not approved"):
+        main(["--profile", str(registry.profile.root), "tool-run", ident, str(frame_path), "--keys", "s", "--image", IMAGE])
+    assert not capsys.readouterr().out
+
+
+def test_old_approval_requires_revalidation(tmp_path):
+    import sqlite3
+
+    profile = Profile(tmp_path)
+    registry = ToolRegistry(profile)
+    ident = registry.stage("sample", SOURCE)
+    cases = fixtures()
+    sandbox = fake_sandbox({f.frame.digest: f.expected for f in cases})
+    report = registry.validate(ident, cases, sandbox)
+    with closing(sqlite3.connect(profile.root / "tools.sqlite3")) as db, db:
+        db.execute("DROP TABLE approvals")
+        db.execute("CREATE TABLE approvals (tool TEXT PRIMARY KEY, validation TEXT NOT NULL)")
+        db.execute("INSERT INTO approvals VALUES (?,?)", (ident, report["id"]))
+        old = dict(report)
+        del old["runtime_policy"]
+        db.execute("UPDATE validations SET report=? WHERE id=?", (json.dumps(old), report["id"]))
+    registry = ToolRegistry(Profile(tmp_path))
+    assert registry.list()[0]["approved_validation"] is None
+    assert registry.get(ident) == SOURCE
+    with pytest.raises(ValueError, match="current runtime policy"):
+        registry.approve(ident, report["id"])
+    new = registry.validate(ident, cases, sandbox)
+    registry.approve(ident, new["id"])
+    assert registry.approved_source(ident, IMAGE) == SOURCE
+
+
+def test_duplicate_decoded_fixture_inputs(tmp_path):
+    from io import BytesIO
+    from PIL.PngImagePlugin import PngInfo
+
+    registry = ToolRegistry(Profile(tmp_path))
+    ident = registry.stage("sample", SOURCE)
+    cases = fixtures()
+    metadata = PngInfo()
+    metadata.add_text("comment", "different encoding")
+    buffer = BytesIO()
+    with Image.open(BytesIO(cases[0].frame.png)) as im:
+        im.save(buffer, format="PNG", pnginfo=metadata)
+    other = Observation(buffer.getvalue(), cases[0].frame.captured_at)
+    assert other.digest != cases[0].frame.digest
+    sandbox = fake_sandbox({f.frame.digest: f.expected for f in cases})
+    with pytest.raises(ValueError, match="Duplicate or contradictory"):
+        registry.validate(ident, cases + [Fixture(other, cases[0].keys, "a")], sandbox)
+    with pytest.raises(ValueError, match="distinct decoded frames"):
+        registry.validate(ident, [cases[0], Fixture(other, cases[0].keys, "a")], sandbox)
+    with pytest.raises(ValueError, match="unauthorized"):
+        registry.validate(ident, [Fixture(other, ("s",), "a"), cases[1]], sandbox)
+    assert registry.reports(ident) == []
+    sandbox.propose.assert_not_called()
+
+
+def test_docker_client_uses_private_config(monkeypatch, tmp_path):
+    import cvplay.sandbox as runtime
+
+    monkeypatch.setattr(runtime.sys, "platform", "linux")
+    monkeypatch.setattr(Path, "is_socket", lambda self: True)
+    monkeypatch.setattr(runtime.shutil, "which", lambda binary: "/usr/bin/docker")
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "credentials"))
+    monkeypatch.setenv("HTTP_PROXY", "http://secret:test@localhost")
+    responses = [dict(OSType="linux", MemoryLimit=True, SwapLimit=True, CpuCfsQuota=True,
+                      PidsLimit=True, SecurityOptions=["name=seccomp,profile=builtin"]),
+                 dict(Id=IMAGE, Config={})]
+    control = Mock(side_effect=[json.dumps(value).encode() for value in responses])
+    monkeypatch.setattr(DockerSandbox, "_control", control)
+    sandbox = DockerSandbox(IMAGE)
+    config = Path(sandbox.command[sandbox.command.index("--config") + 1])
+    try:
+        assert config.is_dir() and not list(config.iterdir())
+        assert sandbox.env["HOME"] == str(config)
+        assert "DOCKER_CONFIG" not in sandbox.env and "HTTP_PROXY" not in sandbox.env
+    finally:
+        sandbox._config.cleanup()
+
+
+def test_uncertain_create_and_cleanup_fail_closed(monkeypatch):
+    import cvplay.sandbox as runtime
+
+    sandbox = DockerSandbox.__new__(DockerSandbox)
+    sandbox.image = IMAGE
+    sandbox._poisoned = False
+    sandbox.command = ["docker"]
+    sandbox.env = {}
+    sandbox.timeout = 1
+    frame = fixtures()[0].frame
+    control = Mock(side_effect=[subprocess.TimeoutExpired("create", 1), b""])
+    sandbox._control = control
+    attach = Mock()
+    monkeypatch.setattr(runtime, "bounded_process", attach)
+    with pytest.raises(subprocess.TimeoutExpired):
+        sandbox.propose(SOURCE, frame, ("s",))
+    assert control.call_args_list[1].args[:2] == ("rm", "-f")
+    attach.assert_not_called()
+    control.reset_mock(side_effect=True)
+    control.side_effect = [subprocess.TimeoutExpired("create", 1), RuntimeError("daemon down")]
+    with pytest.raises(RuntimeError, match="cleanup uncertain"):
+        sandbox.propose(SOURCE, frame, ("s",))
+    assert sandbox._poisoned
+    count = control.call_count
+    with pytest.raises(RuntimeError, match="cleanup uncertain"):
+        sandbox.propose(SOURCE, frame, ("s",))
+    assert control.call_count == count
+    attach.assert_not_called()

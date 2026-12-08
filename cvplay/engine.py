@@ -82,6 +82,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
             skill = decision.skill if decision.skill and decision.skill.matches(obs) and decision.skill.action == decision.action else None
             rec.event("action_request", step=step, before=before, key=decision.action.key, source=source,
                       hypothesis=decision.hypothesis, candidate=skill.to_dict() if skill else None)
+            if source == "tool":
+                tool.check_approval()
+                if time.monotonic() - obs.captured_at > max_age:
+                    raise RuntimeError("Stale observation; refusing action")
             outcome = env.act(decision.action)
             if settle:
                 time.sleep(settle)

@@ -152,8 +152,9 @@ def main(argv=None):
             print(json.dumps(asdict(run_episode(env, profile, None, games[game][1], tool=tool,
                                                   max_steps=args.steps, max_age=120, mode="tool-play"))))
         else:
-            source = registry.approved_source(args.id, args.image)
-            action = DockerSandbox(args.image).propose(source, load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
+            registry.approved_source(args.id, args.image)
+            tool = ApprovedTool(registry, args.id, DockerSandbox(args.image))
+            action = tool.propose(load_frame(args.frame), checked_keys(tuple(args.keys.split(","))))
             print(json.dumps(dict(key=action.key if action else None)))
     elif args.command.startswith("experiment"):
         store = ExperimentStore(profile)

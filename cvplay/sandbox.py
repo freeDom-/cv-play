@@ -14,6 +14,7 @@ import selectors
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -25,6 +26,8 @@ from .storage import canonical
 
 MAX_SOURCE = 32 * 1024
 MAX_OUTPUT = 16 * 1024
+# Increment whenever the isolation or execution contract changes.
+RUNTIME_POLICY = "docker-screenshot-key-v2"
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
 RUNNER = '''import json, sys
 request = json.load(sys.stdin)
@@ -62,15 +65,18 @@ def load_frame(path: Path) -> Observation:
         return Observation.from_image(im)
 
 
-def payload(source, observation, keys):
+def frame_data(observation):
     if len(observation.png) > MAX_FRAME_BYTES:
         raise ValueError("Frame exceeds size limit")
     with Image.open(BytesIO(observation.png)) as im:
         if im.format != "PNG" or not 1 <= im.width <= 1280 or not 1 <= im.height <= 960:
             raise ValueError("Invalid frame dimensions")
         rgb = base64.b64encode(im.convert("RGB").tobytes()).decode("ascii")
-        frame = dict(width=im.width, height=im.height, rgb=rgb)
-    return canonical(dict(source=checked_source(source), frame=frame, allowed_keys=checked_keys(keys))).encode()
+        return dict(width=im.width, height=im.height, rgb=rgb)
+
+
+def payload(source, observation, keys):
+    return canonical(dict(source=checked_source(source), frame=frame_data(observation), allowed_keys=checked_keys(keys))).encode()
 
 
 def parse_proposal(output, keys):
@@ -144,9 +150,12 @@ class DockerSandbox:
         if not binary:
             raise RuntimeError("Docker CLI unavailable; no fallback")
         self.image, self.timeout = image, timeout
-        self.command = [binary, "--host", "unix:///var/run/docker.sock"]
-        # Do not forward API credentials, Docker context overrides or proxy settings.
-        self.env = {"PATH": os.defpath, "LANG": "C.UTF-8"}
+        # Docker can otherwise read default client config (including proxy
+        # credentials) even with a scrubbed environment. Use a private empty config.
+        self._config = tempfile.TemporaryDirectory(prefix="cvplay-docker-")
+        self.command = [os.path.abspath(binary), "--config", self._config.name, "--host", "unix:///var/run/docker.sock"]
+        self.env = {"PATH": os.defpath, "LANG": "C.UTF-8", "HOME": self._config.name}
+        self._poisoned = False
         capabilities = json.loads(self._control("info", "--format", "{{json .}}"))
         if (capabilities.get("OSType") != "linux" or
                 not all(capabilities.get(k) is True for k in ("MemoryLimit", "SwapLimit", "CpuCfsQuota", "PidsLimit")) or
@@ -173,16 +182,22 @@ class DockerSandbox:
                 "--entrypoint=python", self.image, "-I", "-S", "-B", "-u", "-c", RUNNER]
 
     def propose(self, source, observation, keys):
+        if self._poisoned:
+            raise RuntimeError("Sandbox cleanup uncertain; inspect abandoned containers before retrying")
         data = payload(source, observation, keys)
         name = "cvplay-tool-" + uuid.uuid4().hex
-        # A failed create cannot have started untrusted code. Once created, always
-        # remove the container, including on timeout, overflow or interruption.
-        self._control(*self.create_args(name))
+        # Creation can time out after the daemon has created the container.
+        # Attempt cleanup even then; a failed create is never followed by start.
         try:
+            self._control(*self.create_args(name))
             output = bounded_process(self.command + ["start", "-a", "-i", name], data, self.timeout, env=self.env)
             # Docker attach status is not a substitute for checking the container exit code.
             if self._control("inspect", "--format", "{{.State.ExitCode}}", name).strip() != b"0":
                 raise RuntimeError("Tool container failed")
             return parse_proposal(output, keys)
         finally:
-            self._control("rm", "-f", name)
+            try:
+                self._control("rm", "-f", name)
+            except BaseException:
+                self._poisoned = True
+                raise RuntimeError(f"Sandbox cleanup uncertain for {name}; inspect Docker before retrying") from None

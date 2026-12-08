@@ -70,7 +70,7 @@ cv-play --profile .cv-play/tools-demo tool-play-demo TOOL_ID --game stages --ima
 cv-play --profile .cv-play/tools-demo tool-revoke TOOL_ID
 ```
 
-Review staged source and prepare independently authored fixtures (2–16 PNGs with distinct frames and expected outputs, at most 1280×960 each). Paths are relative to the manifest directory:
+Review staged source and prepare independently authored fixtures (2–16 PNGs with distinct decoded frames and expected outputs, at most 1280×960 each). Duplicate or contradictory decoded-frame/key-list inputs are rejected, even when PNG metadata differs. Paths are relative to the manifest directory:
 
 ```json
 [
@@ -79,7 +79,7 @@ Review staged source and prepare independently authored fixtures (2–16 PNGs wi
 ]
 ```
 
-Approval is tied to the latest successful validation and exact image ID. Revalidation invalidates approval; approve again after inspecting the report. Source and reports are stored in `tools.sqlite3`. The registry only validates screenshot-to-key behavior on supplied fixtures, not arbitrary future states. `tool-run` proposes a key without sending input; `tool-play-demo` executes through the existing guarded loop in synthetic reference environments only, records tool calls separately, and does not promote a champion. Use a separate profile per game. See [security](docs/security.md) for limitations before executing untrusted code.
+Approval is tied to the latest successful validation, exact image ID, current sandbox policy and a unique approval generation. Revalidation or revocation invalidates the pinned approval of an active session; approve again after inspecting the report, and start a new session. Tools validated before the sandbox policy update require revalidation and explicit approval; source versions and historical reports are preserved. Source and reports are stored in `tools.sqlite3`. The registry only validates screenshot-to-key behavior on supplied fixtures, not arbitrary future states. `tool-run` proposes a key without sending input; `tool-play-demo` executes through the existing guarded loop in synthetic reference environments only, records tool calls separately, and does not promote a champion. Use a separate profile per game. See [security](docs/security.md) for limitations before executing untrusted code.
 
 ## Experimental Windows gameplay
 
