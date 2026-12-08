@@ -5,7 +5,7 @@ torch=pytest.importorskip("torch")
 
 from cvplay.algorithms import create_algorithm
 from cvplay.benchmark_games import SPLIT_SEEDS
-from cvplay.dqn import DQNTrainer,bellman_targets,train_dqn,evaluate_dqn
+from cvplay.dqn import DQNTrainer,bellman_targets,train_dqn,evaluate_dqn,TARGET_INTERVAL
 from cvplay.neural_benchmark import NeuralChain
 from cvplay.replay import Transition
 from cvplay.storage import Profile
@@ -74,3 +74,19 @@ def test_reserved_dqn_learns_delayed_native_reward(tmp_path,monkeypatch):
     profile.set_setting("dqn_manifest",{})
     with pytest.raises(ValueError,match="manifest"):
         evaluate_dqn(root,report["checkpoint"])
+
+
+def test_target_network_sync_interval():
+    env=NeuralChain()
+    env.reset(SPLIT_SEEDS["train"][0])
+    frame=env.observe().png
+    policy=create_algorithm("neural-v1",keys=env.allowed_keys,seed=5)
+    trainer=DQNTrainer(policy)
+    original=trainer.target.export_state()
+    transition=Transition("a"*32,0,frame,frame,"a",1,"native",True)
+    for _ in range(TARGET_INTERVAL-1):
+        trainer.update([transition])
+    assert trainer.target.export_state()==original
+    assert policy.export_state()!=original
+    trainer.update([transition])
+    assert trainer.target.export_state()==policy.export_state()
