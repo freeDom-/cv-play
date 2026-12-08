@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from PIL import Image
 
 from cvplay.actions import ActionCapabilities, ExtendedAction, action_authorized
@@ -79,9 +81,9 @@ def test_state_and_trial_budgets_are_bounded():
 
 
 def test_adaptive_fixture_train_and_frozen_replay(tmp_path):
-    old = run_episode(MarkerPuzzle(), Profile(tmp_path / "finite"), ActionExplorationModel(),
-                      "goal", learn=True)
-    assert not old.terminal
+    old = train_iteration(MarkerPuzzle, Profile(tmp_path / "finite"), ActionExplorationModel(),
+                          "goal", episodes=6)
+    assert old["promoted"] is None and old["candidate_score"] == 0
     profile = Profile(tmp_path / "adaptive")
     result = train_iteration(MarkerPuzzle, profile, AdaptiveActionModel(), "goal", episodes=6)
     assert result["promoted"] == 1 and result["candidate_score"] == 3
@@ -98,7 +100,7 @@ def test_adaptive_fixture_train_and_frozen_replay(tmp_path):
 def test_marker_cli_workflows(tmp_path, capsys):
     from cvplay.cli import main
     prefix = ["--profile", str(tmp_path / "markers")]
-    main(prefix + ["train-demo", "--game", "markers", "--offline", "--episodes", "6", "--iterations", "1"])
+    main(prefix + ["train-demo", "--game", "markers", "--offline", "--explorer", "adaptive", "--episodes", "6", "--iterations", "1"])
     assert json.loads(capsys.readouterr().out)["promoted"] == 1
     main(prefix + ["play-demo", "--game", "markers", "--seed", "2"])
     assert json.loads(capsys.readouterr().out)["terminal"]
@@ -107,3 +109,17 @@ def test_marker_cli_workflows(tmp_path, capsys):
     assert len(ids) == 3
     main(prefix + ["experiment-run", ids[0], "--game", "markers", "--limit", "3"])
     assert json.loads(capsys.readouterr().out)["counts"]["supported"] == 1
+
+
+def test_cli_explorer_selection_and_profile_guard(tmp_path, capsys, monkeypatch):
+    from cvplay.cli import main
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        main(["train-demo", "--game", "markers", "--explorer", "adaptive"])
+    with pytest.raises(SystemExit):
+        main(["--profile", str(tmp_path / "stages"), "train-demo", "--explorer", "adaptive"])
+    prefix = ["--profile", str(tmp_path / "finite")]
+    main(prefix + ["train-demo", "--game", "markers", "--offline", "--explorer", "finite",
+                   "--episodes", "6", "--iterations", "1"])
+    result = json.loads(capsys.readouterr().out)
+    assert result["promoted"] is None and result["candidate_score"] == 0
