@@ -461,3 +461,8 @@ native replay manifests, completed-stage admission, atomic CPU optimizer and
 RNG update boundaries, stale-writer rejection, exact resumed training tests
 and numeric checkpoint export. Original source recordings remain required;
 no mixed-precision resume or independent source-seed claim.
+
+#97 adds [continuous supervised offline gameplay](continuous-play.md):
+shared bounded run budgets, owner-thread dispatch, separate recording
+boundaries and native-terminal-only automatic resets in registered offline
+adapters. Native desktop resets and automatic policy updates remain excluded.

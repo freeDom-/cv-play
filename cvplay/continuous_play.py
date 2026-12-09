@@ -1,0 +1,134 @@
+"""Bounded continuous offline supervision through the existing input broker.
+
+Only a registered in-process offline adapter may be reset automatically, and
+only after a completed native terminal observation. No desktop reset, remote
+reasoning, inferred rewards, implicit learning, or promotion.
+"""
+from pathlib import Path
+import time
+
+from .actions import capabilities_for
+from .hybrid import run_hybrid
+from .knowledge_library import environments
+from .reactive import freeze
+from .storage import Recording
+from .visual_exploration import VisualExplorer
+
+MAX_EPISODES=8
+MAX_SECONDS=120
+MAX_ACTIONS=256
+EPISODE_SECONDS=30
+EPISODE_ACTIONS=32
+START_SEED=60000
+
+
+def validate_limits(seconds,episodes,actions):
+    if (type(seconds) is not int or not 1<=seconds<=MAX_SECONDS or
+            type(episodes) is not int or not 1<=episodes<=MAX_EPISODES or
+            type(actions) is not int or not 1<=actions<=MAX_ACTIONS):
+        raise ValueError("Invalid continuous offline budget")
+
+
+def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
+        skills=(),cancelled=None,preview=None,progress=None):
+    if authorize is not True:
+        raise ValueError("Explicit continuous offline authorization required")
+    validate_limits(seconds,episodes,actions)
+    factories=environments()
+    if type(game) is not str or game not in factories or game=="windows":
+        raise ValueError("Continuous supervision requires a registered offline adapter")
+    if any(fn is not None and not callable(fn) for fn in (cancelled,preview,progress)):
+        raise ValueError("Invalid continuous supervision callbacks")
+    factory=factories[game]
+    caps=capabilities_for(factory)
+    profile.check_environment(game)
+    # Scope is pinned before any environment construction.
+    profile.bind_environment(game)
+    catalog=freeze(skills,caps) if skills else ()
+    root=Path(profile.root)
+    if root.is_symlink() or (root/"sessions").is_symlink():
+        raise ValueError("Continuous recording path must be local")
+    start=time.monotonic()
+    deadline=start+seconds
+    reports=[]
+    total=0
+    latched=False
+    stop="episode budget"
+
+    def stopping():
+        nonlocal latched
+        latched=latched or bool(cancelled and cancelled())
+        return latched or time.monotonic()>=deadline
+
+    for index in range(episodes):
+        if stopping():
+            stop="cancelled" if latched else "deadline"
+            break
+        if total>=actions:
+            stop="action budget"
+            break
+        remaining=min(EPISODE_SECONDS,deadline-time.monotonic())
+        if remaining<.1:
+            stop="deadline"
+            break
+        env=factory()
+        try:
+            if type(env) is not factory or capabilities_for(env)!=caps:
+                raise ValueError("Continuous environment capability scope differs")
+            if stopping():
+                stop="cancelled" if latched else "deadline"
+                env.close()
+                break
+            seed=START_SEED+index
+            env.reset(seed)
+            remaining=min(EPISODE_SECONDS,deadline-time.monotonic())
+            if stopping() or remaining<.1:
+                stop="cancelled" if latched else "deadline"
+                env.close()
+                break
+            recording=Recording(root)
+        except BaseException:
+            env.close()
+            raise
+        def show(obs,count):
+            if preview is not None:
+                preview(obs,total+count)
+        try:
+            if progress is not None:
+                progress(stage="continuous-episode",episode=index+1,actions=total)
+            report=run_hybrid(env,catalog,lambda obs:None,
+                seconds=remaining,max_actions=min(EPISODE_ACTIONS,actions-total),
+                max_requests=0,max_age_ms=500,cancelled=stopping,
+                expected_capabilities=caps,recording=recording,preview=show,
+                local_policy=None if catalog else VisualExplorer(caps))
+            recording.event("session_end",steps=report["actions"],**report)
+        except InterruptedError:
+            recording.event("session_error",error_type="InterruptedError")
+            # A request without an outcome is not complete evidence; do not
+            # guess its action count or permit a subsequent reset.
+            return dict(game=game,episodes=reports,actions=None,
+                        completed_actions=total,stop="interrupted recording",
+                        incomplete_session=recording.id,recording_complete=False,
+                        native_desktop=False,automatic_promotion=False)
+        except BaseException as exc:
+            recording.event("session_error",error_type=type(exc).__name__)
+            raise
+        total+=report["actions"]
+        reports.append(dict(seed=seed,session=recording.id,**report))
+        if progress is not None:
+            progress(stage="continuous-episode-complete",episode=index+1,actions=total)
+        if stopping():
+            stop="cancelled" if latched else "deadline"
+            break
+        if total>=actions:
+            stop="action budget"
+            break
+        # A nonterminal/stale/uncertain/no-action stop is not a reset signal.
+        if (report["terminal"] is not True or report["stop"]!="terminal"
+                or report["actions"]<1 or report["reward"] is None):
+            stop="nonterminal or uncertain episode stop"
+            break
+    return dict(game=game,episodes=reports,actions=total,stop=stop,
+                recording_complete=True,native_desktop=False,
+                automatic_promotion=False,holdout_evaluated=False,
+                elapsed_seconds=time.monotonic()-start)
