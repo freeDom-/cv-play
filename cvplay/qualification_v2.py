@@ -30,7 +30,8 @@ KIND = "genre-qualification-v2"
 CLASSICAL = ("finite-v1", "adaptive-v1", "relative-v1", "credit-v1")
 NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1")
 DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1")
-ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",)
+RELATIONAL = ("relational-v1", "relational-transfer-v1")
+ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",) + RELATIONAL
 
 
 class OpeningBoard(TicTacToe):
@@ -152,6 +153,21 @@ def _fit(name, algorithm, spec, repetition):
         return None, dict(status="unsupported", reason="DQN requires key-only capabilities")
     rows, updates = [], 0
     values = {}
+    source_report = None
+    source_values = {}
+    source_proposals = 0
+    if algorithm in RELATIONAL:
+        from .relational_learning import RelationalPolicy, learn_values, snapshot, restore_values
+        if algorithm == "relational-transfer-v1":
+            # Select a distinct source by fixed registry order and exact scope,
+            # never from target development or holdout results.
+            source = next((other for other in GAMES if other != name and
+                           capabilities_for(GAMES[other][0]) == caps), None)
+            if source is None:
+                return None, dict(status="unsupported", reason="No distinct source with exact action scope")
+            frozen_source, source_row = _fit(source, "relational-v1", spec, repetition)
+            source_values = restore_values(frozen_source[1])
+            source_report = dict(game=source, **source_row)
     rng = random.Random(30_000 + repetition)
     if algorithm in CLASSICAL[:3]:
         policy = create_algorithm(algorithm)
@@ -175,7 +191,9 @@ def _fit(name, algorithm, spec, repetition):
             from .novelty import NoveltyExplorer
             policy = NoveltyExplorer(profile, name, caps)
         for i in range(episodes):
-            if algorithm == "credit-v1":
+            if algorithm in RELATIONAL:
+                model = RelationalPolicy(values, rng.randrange(10**9), training=True, source=source_values)
+            elif algorithm == "credit-v1":
                 model = CreditPolicy(values, rng.randrange(10**9), training=True)
             elif algorithm in DQN_ALGORITHMS:
                 model = EpsilonPolicy(policy, rng, max(.05, 1 - i / max(1, episodes * .7)))
@@ -186,7 +204,12 @@ def _fit(name, algorithm, spec, repetition):
             row, batch, audit = _run(factory, goal, profile, seeds[i % len(seeds)], steps,
                               model=model, learn=True, transitions=algorithm in DQN_ALGORITHMS)
             rows.append(row)
-            if algorithm == "credit-v1":
+            if algorithm in RELATIONAL:
+                if model.pending is not None or model.native_audit != audit:
+                    raise ValueError("Relational feedback differs from recorded evidence")
+                source_proposals += model.source_proposals
+                updates += int(learn_values(values, model.trials))
+            elif algorithm == "credit-v1":
                 if [(t.state, t.action, t.reward, t.terminal, t.source) for t in model.trials] != audit:
                     raise ValueError("Credit feedback differs from recorded evidence")
                 estimates = returns(model.trials) if model.trials else None
@@ -223,6 +246,10 @@ def _fit(name, algorithm, spec, repetition):
             raw = [s.to_dict() for s in profile.candidates()]
             size = len(raw)
             frozen = ("skills", raw)
+        elif algorithm in RELATIONAL:
+            raw = snapshot(values)
+            size = len(raw)
+            frozen = ("relational", raw)
         elif algorithm == "credit-v1":
             raw = [[state, action, total, count] for (state, action), (total, count)
                    in sorted(values.items())]
@@ -238,7 +265,10 @@ def _fit(name, algorithm, spec, repetition):
                         **({"sequence_replay": dict(horizon=3, alpha=.6, beta=.4, windows=len(windows),
                            multi_step=sum(len(w.transitions) > 1 for w in windows),
                            terminal_windows=sum(w.last.terminal for w in windows))}
-                           if algorithm == "dqn-nstep-v1" else {}))
+                           if algorithm == "dqn-nstep-v1" else {}),
+                        **({"relational": dict(source=source_report, source_proposals=source_proposals,
+                                               source_authority="candidate-only")}
+                           if algorithm in RELATIONAL else {}))
 
 
 def _arguments(frozen, seed, caps):
@@ -250,6 +280,9 @@ def _arguments(frozen, seed, caps):
         return dict(skills=skills)
     if kind == "credit":
         return dict(model=CreditPolicy({(s, a): (t, n) for s, a, t, n in raw}, seed))
+    if kind == "relational":
+        from .relational_learning import RelationalPolicy, restore_values
+        return dict(model=RelationalPolicy(restore_values(raw), seed))
     if kind == "neural":
         return dict(model=raw)
     raise ValueError("Unknown frozen comparison policy")
@@ -305,6 +338,14 @@ def _rank(repetitions):
             sum(s["mean_reward"] if s["mean_reward"] is not None else -1e6 for s in summaries))
 
 
+def _training_frames(run):
+    frames = {row["initial_frame"] for row in run["training"]}
+    source = run.get("relational", {}).get("source")
+    if source is not None:
+        frames.update(row["initial_frame"] for row in source["training"])
+    return frames
+
+
 def _build(spec):
     records, selected_policies = {}, {}
     for name in spec["games"]:
@@ -317,7 +358,7 @@ def _build(spec):
                     reports.append(row)
                     continue
                 dev = _evaluate(name, frozen, spec, repetition, "development")
-                overlap = len({r["initial_frame"] for r in row["training"]} & _frames(dev))
+                overlap = len(_training_frames(row) & _frames(dev))
                 reports.append(dict(row, development=dev, train_development_overlap=overlap,
                                     development_pass=overlap == 0 and _pass(dev)))
                 frozen_runs.append(frozen)
@@ -326,8 +367,8 @@ def _build(spec):
                 policies[algorithm] = frozen_runs
         # A development frame shared with any inspected training run is not
         # independent, even when the matching seed belongs to another repeat.
-        training_frames = {r["initial_frame"] for runs in candidates.values()
-                           for run in runs if run["status"] == "trained" for r in run["training"]}
+        training_frames = {frame for runs in candidates.values()
+                           for run in runs if run["status"] == "trained" for frame in _training_frames(run)}
         for runs in candidates.values():
             for run in runs:
                 if run["status"] == "trained":
@@ -381,7 +422,7 @@ def evaluate_comparison(root, ident):
             for runs in record["algorithms"].values():
                 for run in runs:
                     if run["status"] == "trained":
-                        seen.update(r["initial_frame"] for r in run["training"])
+                        seen.update(_training_frames(run))
                         seen.update(_frames(run["development"]))
             for repetition, frozen in enumerate(policies[name]):
                 dev = record["algorithms"][selected][repetition]

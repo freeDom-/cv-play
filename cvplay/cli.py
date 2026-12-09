@@ -63,7 +63,7 @@ def _main(argv=None):
     qualification_eval.add_argument("id")
     comparison=sub.add_parser("qualification-compare-train",help="Train repeated multi-algorithm public comparisons")
     comparison.add_argument("--games",nargs="+",choices=("board","platformer","management","racing","rpg","strategy"),default=None)
-    comparison.add_argument("--algorithms",nargs="+",choices=("finite-v1","adaptive-v1","relative-v1","credit-v1","dqn-v1","actor-critic-v1","novelty-v1","dqn-nstep-v1"),default=None)
+    comparison.add_argument("--algorithms",nargs="+",choices=("finite-v1","adaptive-v1","relative-v1","credit-v1","dqn-v1","actor-critic-v1","novelty-v1","dqn-nstep-v1","relational-v1","relational-transfer-v1"),default=None)
     comparison.add_argument("--episodes",type=int,default=4)
     comparison.add_argument("--steps",type=int,default=24)
     comparison.add_argument("--repetitions",type=int,default=3)
