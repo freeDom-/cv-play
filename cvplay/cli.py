@@ -145,6 +145,11 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    transfer_probe=sub.add_parser("active-transfer-evaluate",help="Evaluate frozen active policies on a reserved adapter and visual variants")
+    transfer_probe.add_argument("id")
+    transfer_probe.add_argument("--source",required=True)
+    transfer_probe.add_argument("--target",required=True)
+    transfer_probe.add_argument("--authorize",action="store_true",required=True)
     active=sub.add_parser("active-learning-train",help="Run matched longer-budget active DQN learning curves")
     active.add_argument("--games",nargs="+",required=True)
     active.add_argument("--horizons",type=int,nargs="+",default=[16,32,64])
@@ -930,6 +935,20 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command=="active-transfer-evaluate":
+        if default_profile:
+            parser.error("Specify the existing active learning --profile")
+        try:
+            from .transfer_probe import evaluate
+            report=evaluate(args.profile,args.id,source=args.source,target=args.target,authorize=args.authorize)
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for active transfer")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("active-learning-train","active-learning-evaluate"):
         if default_profile:

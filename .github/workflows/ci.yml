@@ -120,7 +120,7 @@ jobs:
       - run: python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -e ".[dev,neural]"
       - run: python -c "import torch; assert torch.version.cuda is None"
-      - run: python -m pytest -q tests/test_neural.py tests/test_dqn.py tests/test_dqn_resume.py tests/test_iterative_learning.py tests/test_actor_critic.py tests/test_imitation.py tests/test_selfplay.py tests/test_batched_inference.py tests/test_tuning.py tests/test_algorithms.py tests/test_qualification_v2.py tests/test_long_horizon.py tests/test_relational_learning.py tests/test_unified_learning.py tests/test_temporal_dqn.py tests/test_ppo.py tests/test_accelerated_dqn.py tests/test_learning_search.py tests/test_continual_dqn.py tests/test_longitudinal.py tests/test_active_collection.py tests/test_active_experiment.py
+      - run: python -m pytest -q tests/test_neural.py tests/test_dqn.py tests/test_dqn_resume.py tests/test_iterative_learning.py tests/test_actor_critic.py tests/test_imitation.py tests/test_selfplay.py tests/test_batched_inference.py tests/test_tuning.py tests/test_algorithms.py tests/test_qualification_v2.py tests/test_long_horizon.py tests/test_relational_learning.py tests/test_unified_learning.py tests/test_temporal_dqn.py tests/test_ppo.py tests/test_accelerated_dqn.py tests/test_learning_search.py tests/test_continual_dqn.py tests/test_longitudinal.py tests/test_active_collection.py tests/test_active_experiment.py tests/test_transfer_probe.py
 
       - name: Fresh adaptive six-genre qualification
         run: |
@@ -187,4 +187,20 @@ jobs:
               result=evaluate(profile,trained["artifact"])
               assert result["holdout_evaluated"] and not result["promotion"]
               print("ACTIVE_LEARNING "+json.dumps(summary(result),sort_keys=True))
+          PY
+
+      - name: Reserved adapter and visual variation evaluation
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from cvplay.active_experiment import train
+          from cvplay.transfer_probe import evaluate,summary
+          with TemporaryDirectory() as root:
+              profile=Path(root)/"source"
+              trained=train(profile,games=("stages",),horizons=(8,16),episodes=4,updates=4)
+              result=evaluate(profile,trained["artifact"],source="stages",target="platformer",authorize=True)
+              assert result["target_training_actions"]==0 and not result["promotion"]
+              print("TRANSFER_PROBE "+json.dumps(summary(result),sort_keys=True))
           PY
