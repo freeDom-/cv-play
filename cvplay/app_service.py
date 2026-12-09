@@ -67,13 +67,14 @@ class JobQueue:
                     data=canonical(value)
                     if len(data.encode())>MAX_RESPONSE//2:
                         raise ValueError("Job result exceeds limit")
-                    with self.lock:
-                        row.update(result=json.loads(data),state="cancelled" if stop.is_set() else "complete")
+                    final=dict(result=json.loads(data))
                 except BaseException as exc:
-                    with self.lock:
-                        row.update(state="failed",error=type(exc).__name__)
+                    final=dict(state="failed",error=type(exc).__name__)
                 finally:
                     with self.lock:
+                        if "state" not in final:
+                            final["state"]="cancelled" if stop.is_set() else "complete"
+                        row.update(final)
                         self.active=None
             worker=threading.Thread(target=execute,name="cv-play-job",daemon=False)
             self.jobs[ident]=(row,stop,worker)

@@ -58,3 +58,17 @@ def test_incomplete_recording_not_marked_complete(tmp_path):
         rec.event("session_error",error_type="InterruptedError")
         row=call(server,"GET","profiles/"+p["id"]+"/sessions/"+rec.id+"/page/0")
         assert not row["complete_recording"]
+
+
+def test_catalog_validation_does_not_promote_proxy_evidence(tmp_path):
+    with running(tmp_path) as server:
+        p=call(server,"POST","profiles",{"label":"Demo","game":"stages","capabilities":None})
+        _,profile=server.app.profiles.open(p["id"])
+        skill=Skill(.5,.5,(255,0,0),0,Action("a"))
+        profile.record("a"*32,0,"a"*64,"b"*64,"a","proxy",1,skill,reward_source="visual_proxy")
+        report=call(server,"GET","profiles/"+p["id"]+"/knowledge")
+        assert report["candidates"]==[] and report["champion"] is None
+        assert report["evidence"][0]["reward_source"]=="visual_proxy"
+        result=call(server,"POST","profiles/"+p["id"]+"/catalog/validate",{"skills":[skill.to_dict()]})
+        assert not result["promotion"] and not result["native_evidence"]
+        assert call(server,"GET","profiles/"+p["id"]+"/knowledge")["candidates"]==[]

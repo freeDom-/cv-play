@@ -9,7 +9,6 @@ from io import BytesIO
 import json
 import math
 import os
-import re
 import sqlite3
 
 from PIL import Image
@@ -109,9 +108,11 @@ class KnowledgeDashboard:
     def sessions(self,ident):
         root,_=self._profile(ident)
         directory=root/"sessions"
+        if directory.is_symlink():
+            raise ValueError("Invalid sessions directory")
         if not directory.exists():
             return dict(sessions=[],truncated=False)
-        if directory.is_symlink() or not directory.is_dir():
+        if not directory.is_dir():
             raise ValueError("Invalid sessions directory")
         rows=[]
         truncated=False
@@ -155,7 +156,7 @@ class KnowledgeDashboard:
                 e["event"] in ("session_error","action_skipped") for e in events):
             return False
         actions=[e for e in events if e["event"] in ("action_request","action_result")]
-        return (len(actions)%2==0 and events[-1].get("steps")==len(actions)//2 and
+        return (len(actions)%2==0 and type(events[-1].get("steps")) is int and events[-1]["steps"]==len(actions)//2 and
                 all(e["event"]==("action_request" if i%2==0 else "action_result") and
                     type(e.get("step")) is int and e["step"]==i//2 for i,e in enumerate(actions)))
 
