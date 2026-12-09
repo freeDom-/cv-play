@@ -531,11 +531,18 @@ def _main(argv=None):
     sub.add_parser("tool-workflows", help="List recent tool repair and benchmark runs")
     workflow = sub.add_parser("tool-workflow", help="Inspect a tool workflow audit record")
     workflow.add_argument("id")
-    for model_parser in (demo, live, generate, refine, register, check, planner, perceive, mechanics, integration_parser):
+    for model_parser in (demo, live, generate, refine, register, check, planner, perceive, mechanics, integration_parser, skill_refine, hybrid_live):
         model_parser.add_argument("--timeout", type=float, default=None)
         model_parser.add_argument("--deadline", type=float, default=None)
         model_parser.add_argument("--retries", type=int, default=None)
-        model_parser.add_argument("--structured-json", action=argparse.BooleanOptionalAction, default=None)
+        mode = model_parser.add_mutually_exclusive_group()
+        mode.add_argument("--structured-json", action=argparse.BooleanOptionalAction, default=None)
+        mode.add_argument("--structured-json-mode", choices=("off","auto","required"))
+        model_parser.add_argument("--reasoning-effort", choices=("auto","off","low","medium","high"))
+        model_parser.add_argument("--reasoning-backend", choices=("auto","reasoning_effort","reasoning","chat_template_kwargs"))
+        model_parser.add_argument("--max-tokens", type=int)
+        model_parser.add_argument("--max-retry-tokens", type=int)
+        model_parser.add_argument("--adaptive-tokens", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args(argv)
     if args.command=="resource-plan" or getattr(args,"workers",None)=="auto":
         from .resources import discover,plan
@@ -626,6 +633,9 @@ def _main(argv=None):
             parser.error("Specify a separate profile for skill refinement")
         try:
             if args.command=="skill-refine-train":
+                from .model_config import MODEL_OPTIONS
+                if any(getattr(args,k,None) is not None for k in MODEL_OPTIONS) and not args.authorize_model:
+                    parser.error("Model options require explicit authorization")
                 if bool(args.endpoint or args.model)!=args.authorize_model:
                     parser.error("Endpoint/model and explicit authorization must be paired")
                 model=None
@@ -682,7 +692,8 @@ def _main(argv=None):
         from .objectives import VisualObjective
         if default_profile or not supported():
             parser.error("Separate profile and native Windows Python required")
-        if (args.endpoint or args.model) and not args.authorize_model:
+        from .model_config import MODEL_OPTIONS
+        if (args.endpoint or args.model or any(getattr(args,k,None) is not None for k in MODEL_OPTIONS)) and not args.authorize_model:
             parser.error("--authorize-model is required for external requests")
         try:
             caps = ActionCapabilities(tuple(k.strip().lower() for k in args.keys.split(",") if k.strip()),
@@ -857,19 +868,13 @@ def _main(argv=None):
     if args.command == "perceive":
         from .sandbox import load_frame
         from .perception import LocalPerception, similarity
-        from .models import OpenAIModel
-        import os
         if bool(args.endpoint) != bool(args.model):
             parser.error("--endpoint and --model must be supplied together")
         if bool(args.endpoint) != args.authorize:
             parser.error("Remote perception requires an explicit endpoint, model and --authorize")
         detector = LocalPerception()
         if args.endpoint:
-            detector = OpenAIModel(args.endpoint, args.model, os.environ.get("CV_PLAY_API_KEY", ""),
-                                   max_calls=6, timeout=args.timeout if args.timeout is not None else 30,
-                                   deadline=args.deadline if args.deadline is not None else 60,
-                                   retries=args.retries if args.retries is not None else 2,
-                                   structured_json=bool(args.structured_json))
+            detector = configured_model(None,args,max_calls=6)
         frames = [load_frame(args.frame)]
         if args.compare:
             frames.append(load_frame(args.compare))
@@ -954,7 +959,8 @@ def _main(argv=None):
         from .validation import validate_integrations, ReadOnlyModelProfile
         if args.model_probe != args.authorize_model:
             parser.error("--model-probe and --authorize-model must be paired")
-        model_options = (args.endpoint, args.model, args.timeout, args.deadline, args.retries, args.structured_json)
+        from .model_config import MODEL_OPTIONS
+        model_options = (args.endpoint,args.model,*(getattr(args,key,None) for key in MODEL_OPTIONS))
         if not args.model_probe and any(option is not None for option in model_options):
             parser.error("Model options require an authorized model probe")
         if bool(args.endpoint) != bool(args.model):
@@ -1493,7 +1499,8 @@ def _main(argv=None):
             parser.error("Iterations or episodes outside limits")
         if not 1 <= args.max_calls <= 10000:
             parser.error("Invalid model request budget")
-        if args.offline and (args.endpoint or args.model or args.authorize):
+        from .model_config import MODEL_OPTIONS
+        if args.offline and (args.endpoint or args.model or args.authorize or any(getattr(args,k,None) is not None for k in MODEL_OPTIONS)):
             parser.error("--offline cannot be combined with endpoint selection or authorization")
         if bool(args.endpoint) != bool(args.model):
             parser.error("--endpoint and --model must be supplied together")

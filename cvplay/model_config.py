@@ -4,32 +4,55 @@ import re
 
 from .models import OpenAIModel
 
+# Old profiles remain valid without rewriting their database. New keys are
+# optional, but unknown fields (including arbitrary payload overrides) are not.
+MODEL_OPTION_DEFAULTS = dict(structured_json_mode=None, reasoning_effort="auto",
+                             reasoning_backend="auto", max_tokens=None,
+                             max_retry_tokens=None, adaptive_tokens=True)
+BASE_FIELDS = {"endpoint","model","key_env","timeout","deadline","retries","structured_json"}
+MODEL_OPTIONS = ("timeout","deadline","retries","structured_json",*MODEL_OPTION_DEFAULTS)
+
+
+def _overrides(config, args):
+    config = dict(config)
+    legacy = getattr(args,"structured_json",None)
+    mode = getattr(args,"structured_json_mode",None)
+    if legacy is not None and mode is not None:
+        raise ValueError("Use either --structured-json/--no-structured-json or --structured-json-mode")
+    for key in MODEL_OPTIONS:
+        value = getattr(args,key,None)
+        if value is not None:
+            config[key] = value
+    if legacy is not None:
+        config["structured_json_mode"] = None
+    elif mode is not None:
+        config["structured_json"] = mode != "off"
+    return config
+
 
 def register_model(profile, args):
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", args.key_env):
-        raise ValueError("Invalid credential environment variable name")
     config = dict(endpoint=args.endpoint, model=args.model, key_env=args.key_env,
-                  timeout=args.timeout if args.timeout is not None else 120,
-                  deadline=args.deadline if args.deadline is not None else 300,
-                  retries=args.retries if args.retries is not None else 2,
-                  structured_json=bool(args.structured_json))
+                  timeout=120, deadline=300, retries=2, structured_json=False, **MODEL_OPTION_DEFAULTS)
+    config = _overrides(config,args)
     _build(config, 1)
     profile.set_setting("model_config", config)
     return config
 
 
 def _build(config, max_calls):
-    if not isinstance(config,dict) or set(config) != {
-            "endpoint","model","key_env","timeout","deadline","retries","structured_json"}:
+    if (not isinstance(config,dict) or not BASE_FIELDS <= set(config) or
+            set(config) - BASE_FIELDS - set(MODEL_OPTION_DEFAULTS)):
         raise ValueError("Invalid stored model configuration")
+    config = {**MODEL_OPTION_DEFAULTS, **config}
     if not isinstance(config["key_env"],str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", config["key_env"]):
         raise ValueError("Invalid credential environment variable name")
+    if not isinstance(config["endpoint"],str) or not isinstance(config["model"],str):
+        raise ValueError("Invalid stored model configuration")
     key = os.environ.get(config["key_env"], "")
     if key and (key in config["endpoint"] or key in config["model"]):
         raise ValueError("Credentials must not be embedded in the endpoint or model")
     return OpenAIModel(config["endpoint"], config["model"], key,
-                       timeout=config["timeout"], max_calls=max_calls, retries=config["retries"],
-                       deadline=config["deadline"], structured_json=config["structured_json"])
+                       max_calls=max_calls, **{name:config[name] for name in MODEL_OPTIONS})
 
 
 def configured_model(profile, args, *, max_calls):
@@ -37,20 +60,16 @@ def configured_model(profile, args, *, max_calls):
         raise ValueError("--endpoint and --model must be supplied together")
     if args.endpoint:
         config = dict(endpoint=args.endpoint, model=args.model, key_env="CV_PLAY_API_KEY",
-                      timeout=30 if getattr(args,"command",None) == "live" else 120,
-                      deadline=35 if getattr(args,"command",None) == "live" else 300,
-                      retries=2, structured_json=False)
+                      timeout=30 if getattr(args,"command",None) in ("live","perceive") else 120,
+                      deadline=35 if getattr(args,"command",None) == "live" else
+                               60 if getattr(args,"command",None) == "perceive" else 300,
+                      retries=2, structured_json=False, **MODEL_OPTION_DEFAULTS)
     else:
-        config = profile.setting("model_config")
+        config = profile.setting("model_config") if profile is not None else None
         if not config:
             raise ValueError("Provide --endpoint and --model or register a profile model")
-    for key in ("timeout", "deadline", "retries", "structured_json"):
-        value = getattr(args, key, None)
-        if value is not None:
-            config[key] = value
+    config = _overrides(config,args)
     if getattr(args,"command",None) == "live":
-        # Live freshness is capped at 35s. Do not spend minutes waiting for
-        # a response that will necessarily be stale.
         config["deadline"] = min(config["deadline"], 35)
         config["timeout"] = min(config["timeout"], config["deadline"])
     return _build(config, max_calls)

@@ -169,3 +169,5 @@ Release 0.8.0 covers these local application foundations. Next priorities: repro
 Native hardware, provider and unseen-game validation remain separate qualification requirements.
 
 Release 0.9.0 completes the qualification infrastructure, not game mastery. The full public benchmark in PR #73 CI qualified 0 of 6 games. Next priorities: improve exploration and long-horizon credit assignment, learn transferable policies with native feedback, qualify real model providers and supervised native hardware, then independently evaluate unseen games. A 1.0 release should be evidence-gated rather than inferred from feature completion.
+
+Integration feedback F10–F12: bounded structured-output fallback, profile reasoning controls, adaptive completion budgets and capability-specific decision prompts/normalization. Real provider compatibility/latency measurements remain required. See [reasoning gateway](reasoning-gateway.md).

@@ -434,3 +434,5 @@ Backup uses SQLite's snapshot API and hashes every copied regular file; it publi
 ## Local system qualification
 
 Run `cv-play system-qualify` for bounded local HTTP latency and observation capture metrics plus authorization/security-header checks. The JSON report includes latency percentiles, capture statistics and functional pass/fail checks, not hardware-independent speed thresholds. The service has a fixed request-read deadline in addition to its inactivity timeout; incomplete requests cannot keep a connection slot indefinitely. No model calls, native input, external requests or GPU activity are performed by this command. CI runs the diagnostic on Linux and Windows.
+
+See [reasoning model and structured-output compatibility](docs/reasoning-gateway.md) for provider-specific reasoning controls, automatic JSON fallback, adaptive token budgets and diagnostics.
