@@ -89,6 +89,7 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 - 0.3.0: advanced neural learning, PRs #36–40.
 - 0.4.0: autonomous reasoning, PRs #41–45.
 - 0.5.0: transfer and scaling, PRs #46–50.
+- 0.6.0: real-time desktop foundations, PRs #52–56.
 
 ## Autonomous reasoning increments #41–45
 
@@ -114,7 +115,7 @@ Retain the action broker and native reward authority. Predictions and simulation
 
 Release 0.5.0 covers the transfer and scaling increment. Next priorities: asynchronous capture, real-time desktop control, advanced input and supervised native desktop validation. Preserve all native-evidence and input-authorization boundaries.
 
-## Real-time desktop increments #52–56 (proposed v0.6.0)
+## Real-time desktop increments #52–56 (v0.6.0)
 
 | PR | Target | Acceptance |
 |---|---|---|
@@ -124,4 +125,4 @@ Release 0.5.0 covers the transfer and scaling increment. Next priorities: asynch
 | #55 | External watchdog | Independent liveness monitoring, emergency stop and fault-injection validation |
 | #56 | Supervised native integration | Explicit authorization, endpoint and desktop validation, demonstrations and diagnostics |
 
-Native Windows input, actual endpoints and physical controllers require separate operator validation.
+Native Windows input, actual endpoints and physical controllers require separate operator validation. Release 0.6.0 covers the bounded real-time foundations, not validated native learning or guaranteed hard-crash input release.

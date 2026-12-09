@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.5.0 adds cross-game declarative knowledge transfer, isolated parallel rollouts, shared batched neural inference and bounded algorithm optimization; it is not a universal game-playing solution yet.
+Visual-first game learning and playing framework. Version 0.6.0 adds bounded asynchronous capture, hybrid gameplay, supervised input sequences, a cooperative watchdog and experimental native Windows integration. Native desktop validation remains outstanding; this is a research preview.
 
 ## Quick start
 
