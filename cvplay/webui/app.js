@@ -107,7 +107,7 @@ async function init(){
 }
 init();
 
-let trainingJob=null,learningRun=null,trainingTimer=null,trainingGeneration=0;
+let trainingJob=null,learningRun=null,qualificationRun=null,trainingTimer=null,trainingGeneration=0;
 function jobButton(title,detail,fn){
     const button=document.createElement("button");button.type="button";button.className="job-row";
     const text=document.createElement("span");text.textContent=title;
@@ -120,6 +120,7 @@ async function refreshTraining(){
     const profile=$("training-profile").value;
     const jobs=profile?await api("profiles/"+profile+"/training"):[];
     const runs=await api("learning");
+    const qualifications=await api("qualification");
     if(generation!==trainingGeneration)return;
     const list=$("training-jobs");list.replaceChildren();
     if(!jobs.length)list.textContent=profile?"No jobs yet.":"Create an offline game profile first.";
@@ -128,6 +129,9 @@ async function refreshTraining(){
     const learning=$("learning-runs");learning.replaceChildren();
     if(!runs.length)learning.textContent="No learning runs yet.";
     for(const row of runs)learning.append(jobButton(row.spec.algorithm,row.state,async()=>{learningRun=row.id;await refreshTraining();}));
+    const qualificationList=$("qualification-runs");qualificationList.replaceChildren();
+    if(!qualifications.length)qualificationList.textContent="No qualification runs yet.";
+    for(const row of qualifications)qualificationList.append(jobButton("Adaptive · "+row.completed+"/"+row.total,row.state,async()=>{qualificationRun=row.id;await refreshTraining();}));
     const active=(await api("status")).active_job;
     if(generation!==trainingGeneration)return;
     if(trainingJob?.profile!==profile)trainingJob=null;
@@ -150,6 +154,16 @@ async function refreshTraining(){
         $("learning-advance").disabled=!!active||!["created","trained"].includes(row.state);
         $("learning-holdout").disabled=!!active||row.state!=="accepted";
         $("learning-result").textContent=JSON.stringify(row,null,2);
+    }
+    $("qualification-detail").hidden=!qualificationRun;
+    if(qualificationRun){
+        const row=await api("qualification/"+qualificationRun);
+        if(generation!==trainingGeneration)return;
+        $("qualification-state").textContent=row.state+" · "+row.completed+" / "+row.total+(row.qualified_games===null?"":" · "+row.qualified_games+" qualified");
+        $("qualification-progress").max=row.total;$("qualification-progress").value=row.completed;
+        $("qualification-advance").disabled=!!active||row.state!=="created";
+        $("qualification-holdout").disabled=!!active||row.state!=="ready";
+        $("qualification-result").textContent=JSON.stringify(row.games,null,2);
     }
     if(active)trainingTimer=setTimeout(guard(refreshTraining),750);
 }
@@ -178,6 +192,12 @@ $("learning-form").addEventListener("submit",guard(async()=>{
 }));
 $("learning-advance").addEventListener("click",guard(async()=>{if(learningRun){await api("learning/"+learningRun+"/advance",{holdout:false});await refreshTraining();}}));
 $("learning-holdout").addEventListener("click",guard(async()=>{if(learningRun&&confirm("Evaluate only this frozen candidate on the public holdout?")){await api("learning/"+learningRun+"/advance",{holdout:true});await refreshTraining();}}));
+$("qualification-form").addEventListener("submit",guard(async()=>{
+    const row=await api("qualification",{games:["board","platformer","management","racing","rpg","strategy"],episodes:Number($("qualification-episodes").value),steps:Number($("qualification-steps").value),repetitions:Number($("qualification-repetitions").value),neural:$("qualification-neural").checked});
+    qualificationRun=row.id;await refreshTraining();
+}));
+$("qualification-advance").addEventListener("click",guard(async()=>{if(qualificationRun){await api("qualification/"+qualificationRun+"/advance",{holdout:false});await refreshTraining();}}));
+$("qualification-holdout").addEventListener("click",guard(async()=>{if(qualificationRun&&confirm("Reproduce development evidence and evaluate frozen policies on public holdout?")){await api("qualification/"+qualificationRun+"/advance",{holdout:true});await refreshTraining();}}));
 $("algorithm").dispatchEvent(new Event("change"));
 
 let liveJob=null,liveWindows=[],liveTimer=null,liveSequence=0,liveUrl=null,liveEnabled=false,liveGeneration=0;

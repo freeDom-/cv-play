@@ -103,4 +103,22 @@ jobs:
       - run: python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -e ".[dev,neural]"
       - run: python -c "import torch; assert torch.version.cuda is None"
-      - run: python -m pytest -q tests/test_neural.py tests/test_dqn.py tests/test_dqn_resume.py tests/test_iterative_learning.py tests/test_actor_critic.py tests/test_imitation.py tests/test_selfplay.py tests/test_batched_inference.py tests/test_tuning.py tests/test_algorithms.py tests/test_qualification_v2.py tests/test_long_horizon.py
+      - run: python -m pytest -q tests/test_neural.py tests/test_dqn.py tests/test_dqn_resume.py tests/test_iterative_learning.py tests/test_actor_critic.py tests/test_imitation.py tests/test_selfplay.py tests/test_batched_inference.py tests/test_tuning.py tests/test_algorithms.py tests/test_qualification_v2.py tests/test_long_horizon.py tests/test_relational_learning.py tests/test_unified_learning.py
+
+      - name: Fresh adaptive six-genre qualification
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from cvplay.unified_learning import UnifiedRun
+          with TemporaryDirectory() as root:
+              run = UnifiedRun.create(Path(root) / "unified", episodes=2, steps=24,
+                                      repetitions=2, neural=True)
+              while run.status()["state"] == "created":
+                  run.advance()
+              result = run.advance(holdout=True)
+              assert result["total"] == 6 and result["holdout_evaluated"]
+              assert not result["promotion"]
+              print(json.dumps(result, indent=2))
+          PY
