@@ -127,19 +127,26 @@ class JobQueue:
         
 
 class Application:
-    def __init__(self,root):
+    def __init__(self,root,*,enable_native=False):
         self.root=Path(root).resolve()
         self.jobs=JobQueue()
         from .app_profiles import ManagedProfiles
         self.profiles=ManagedProfiles(self.root)
         from .app_training import DashboardTraining
         self.training=DashboardTraining(self.profiles,self.jobs)
+        from .app_live import LiveDashboard
+        self.live=LiveDashboard(self.profiles,self.jobs,enable_native)
 
     def api(self,method,path,body):
         if method=="GET" and path==["status"]:
             with self.jobs.lock:
                 return dict(api_version=1,version=__version__,local_only=True,
-                            active_job=self.jobs.active,job_limit=MAX_JOBS)
+                            active_job=self.jobs.active,job_limit=MAX_JOBS,native_enabled=self.live.native_enabled())
+        if method=="GET" and path==["live","windows"]:
+            with self.jobs.idle():
+                return self.live.windows()
+        if method=="POST" and path==["live","start"]:
+            return self.live.start(body)
         if method=="GET" and path==["games"]:
             from .app_profiles import games
             return games()
@@ -345,8 +352,8 @@ class Server(ThreadingHTTPServer):
             self.slots.release()
 
 
-def serve(root,port=8765):
-    app=Application(root)
+def serve(root,port=8765,*,enable_native=False):
+    app=Application(root,enable_native=enable_native)
     with Server(app,port) as server:
         print(f"Open {server.origin}/#token={server.token}",flush=True)
         try:
