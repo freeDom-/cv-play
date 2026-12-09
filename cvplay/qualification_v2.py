@@ -28,7 +28,8 @@ from .tictactoe import TicTacToe
 
 KIND = "genre-qualification-v2"
 CLASSICAL = ("finite-v1", "adaptive-v1", "relative-v1", "credit-v1")
-NEURAL = ("dqn-v1", "actor-critic-v1")
+NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1")
+DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1")
 ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",)
 
 
@@ -147,19 +148,22 @@ def _fit(name, algorithm, spec, repetition):
     caps = capabilities_for(factory)
     steps, episodes = spec["steps"], spec["episodes"]
     seeds = _seeds(spec, "train", repetition)
-    if algorithm == "dqn-v1" and (caps.extended or not caps.keys):
+    if algorithm in DQN_ALGORITHMS and (caps.extended or not caps.keys):
         return None, dict(status="unsupported", reason="DQN requires key-only capabilities")
     rows, updates = [], 0
     values = {}
     rng = random.Random(30_000 + repetition)
     if algorithm in CLASSICAL[:3]:
         policy = create_algorithm(algorithm)
-    elif algorithm == "dqn-v1":
+    elif algorithm in DQN_ALGORITHMS:
         from .dqn import DQNTrainer, EpsilonPolicy, BATCH
         policy = create_algorithm("neural-v1", keys=caps.keys, seed=30_000 + repetition, device="cpu")
         trainer = DQNTrainer(policy)
         replay = []
         replay_bytes = 0
+        windows = []
+        if algorithm == "dqn-nstep-v1":
+            from .long_horizon import episode_windows, prioritized_sample, update_windows
     elif algorithm == "actor-critic-v1":
         from .actor_critic import ActorCriticTrainer, SamplingActor
         policy = create_algorithm(algorithm, capabilities=caps, seed=30_000 + repetition, device="cpu")
@@ -173,14 +177,14 @@ def _fit(name, algorithm, spec, repetition):
         for i in range(episodes):
             if algorithm == "credit-v1":
                 model = CreditPolicy(values, rng.randrange(10**9), training=True)
-            elif algorithm == "dqn-v1":
+            elif algorithm in DQN_ALGORITHMS:
                 model = EpsilonPolicy(policy, rng, max(.05, 1 - i / max(1, episodes * .7)))
             elif algorithm == "actor-critic-v1":
                 model = SamplingActor(policy, rng)
             else:
                 model = policy
             row, batch, audit = _run(factory, goal, profile, seeds[i % len(seeds)], steps,
-                              model=model, learn=True, transitions=algorithm == "dqn-v1")
+                              model=model, learn=True, transitions=algorithm in DQN_ALGORITHMS)
             rows.append(row)
             if algorithm == "credit-v1":
                 if [(t.state, t.action, t.reward, t.terminal, t.source) for t in model.trials] != audit:
@@ -191,14 +195,21 @@ def _fit(name, algorithm, spec, repetition):
                         total, count = values.get(key, (0., 0))
                         values[key] = (total + value, count + 1)
                     updates += 1
-            elif algorithm == "dqn-v1":
+            elif algorithm in DQN_ALGORITHMS:
                 replay_bytes += sum(len(t.before) + len(t.after) for t in batch)
                 if replay_bytes > 32 * 1024 * 1024:
                     raise ValueError("Comparison replay byte budget exceeded")
-                replay.extend(batch)
-                if replay:
-                    trainer.update(rng.sample(replay, min(BATCH, len(replay))))
-                    updates += 1
+                if algorithm == "dqn-nstep-v1":
+                    if batch:
+                        windows.extend(episode_windows(batch, horizon=3))
+                    if windows:
+                        update_windows(trainer, prioritized_sample(windows, rng, min(BATCH, len(windows))))
+                        updates += 1
+                else:
+                    replay.extend(batch)
+                    if replay:
+                        trainer.update(rng.sample(replay, min(BATCH, len(replay))))
+                        updates += 1
             elif algorithm == "actor-critic-v1":
                 if (model.pending is not None or
                         [(sha256(t.png).hexdigest(), policy.actions[t.action].key, t.reward,
@@ -223,7 +234,11 @@ def _fit(name, algorithm, spec, repetition):
             frozen = ("neural", policy)
     return frozen, dict(status="trained", policy_sha256=_digest(raw), policy_size=size,
                         updates=updates, training=rows,
-                        **({"novelty": policy.diagnostics()} if algorithm == "novelty-v1" else {}))
+                        **({"novelty": policy.diagnostics()} if algorithm == "novelty-v1" else {}),
+                        **({"sequence_replay": dict(horizon=3, alpha=.6, beta=.4, windows=len(windows),
+                           multi_step=sum(len(w.transitions) > 1 for w in windows),
+                           terminal_windows=sum(w.last.terminal for w in windows))}
+                           if algorithm == "dqn-nstep-v1" else {}))
 
 
 def _arguments(frozen, seed, caps):
