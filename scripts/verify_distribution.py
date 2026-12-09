@@ -7,6 +7,7 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -78,8 +79,16 @@ def verify():
         work=Path(work)
         products=[]
         for index in range(2):
+            # Independent clean trees, not a second build on stale egg-info.
+            checkout=work/f"source-{index}"
+            checkout.mkdir()
+            for name in ("pyproject.toml","README.md","MANIFEST.in","requirements-build.txt"):
+                shutil.copyfile(ROOT/name,checkout/name)
+            for name in ("cvplay","tests","scripts"):
+                shutil.copytree(ROOT/name,checkout/name,
+                                ignore=shutil.ignore_patterns("__pycache__","*.pyc","*.egg-info"))
             out=work/str(index)
-            run(sys.executable,"-m","build","--no-isolation","--outdir",str(out),str(ROOT),env=env,cwd=work)
+            run(sys.executable,"-m","build","--no-isolation","--outdir",str(out),str(checkout),env=env,cwd=work)
             wheel,=out.glob("*.whl")
             source,=out.glob("*.tar.gz")
             products.append((wheel,source))
