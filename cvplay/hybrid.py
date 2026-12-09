@@ -86,7 +86,8 @@ class Reasoner:
 
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
-               expected_capabilities=None, recording=None, objective=None, preview=None):
+               expected_capabilities=None, recording=None, objective=None, preview=None,
+               local_policy=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -111,6 +112,13 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         if objective is not None and recording is None:
             raise ValueError("Visual proxy diagnostics require recording")
         skills = freeze(skills,caps) if skills else ()
+        if local_policy is not None:
+            from .visual_exploration import VisualExplorer, MAX_ACTIONS, MAX_SECONDS
+            if (type(local_policy) is not VisualExplorer or local_policy.caps != caps
+                    or local_policy.started or local_policy.actions or skills or max_requests or objective is not None
+                    or recording is None or max_actions > MAX_ACTIONS or seconds > MAX_SECONDS):
+                raise ValueError("Invalid supervised exploration scope or budget")
+            local_policy.start()
         worker = Reasoner(decide)
         start = time.monotonic()
         deadline = start+seconds
@@ -124,7 +132,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         if recording is not None:
             recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
-                            max_requests=max_requests,objective=objective.describe() if objective else None)
+                            max_requests=max_requests,objective=objective.describe() if objective else None,
+                            **({"exploration":"visual-novelty-v1"} if local_policy is not None else {}))
 
         def stopping():
             nonlocal latched
@@ -147,6 +156,11 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             result = worker.poll()
             candidate = None
             local = propose(frame.observation,skills,caps) if skills and fresh(frame) else None
+            if local_policy is not None and fresh(frame):
+                local = local_policy.propose(frame.observation,caps)
+                if local is None:
+                    stop = local_policy.reason or "exploration abstained"
+                    break
             if result is not None:
                 if (result.generation != generation or not fresh(result.frame) or
                         result.frame.digest != frame.digest or
@@ -180,7 +194,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             recording.event("action_request",step=generation,
                                             before=recording.frame(check.observation),
                                             key=candidate.action.key,action=action_dict(candidate.action),
-                                            source="skill" if local is not None else "model",
+                                            source="exploration" if local_policy is not None else "skill" if local is not None else "model",
                                             geometry=check.observation.geometry)
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
@@ -202,6 +216,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                                 after=recording.frame(after),reward=outcome.reward,
                                                 reward_source="native",terminal=terminal,
                                                 geometry=after.geometry)
+                                if local_policy is not None:
+                                    effect = local_policy.observe(check.observation,candidate.action,after)
+                                    recording.event("visual_effect",step=generation-1,**effect)
                                 if objective is not None and outcome.reward is None and not outcome.terminal:
                                     proxy = objective.assess(check.observation,after,outcome)
                                     recording.event("objective_diagnostic",step=generation-1,
@@ -231,6 +248,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
                     reward=reward if known else None,stop=stop,
                     elapsed_seconds=time.monotonic()-start,promotion=False,
+                    **({"exploration":local_policy.report()} if local_policy is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
                         mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
     finally:

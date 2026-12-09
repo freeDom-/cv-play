@@ -337,3 +337,8 @@ isolation. Actual autonomous interpretation of unlabeled cues remains open.
 operator-labeled phase prototypes, ambiguity abstention, and exact recorded
 menu/resume/restart candidate actions. Native input, active restart execution
 and automatic semantic phase discovery remain separate tasks.
+
+#84 adds [supervised visual exploration](visual-exploration.md) through the
+existing owner-thread hybrid action broker and local dashboard. The native
+path is explicitly authorized key-only exploration, no automatic restart or
+learning promotion. Visual state changes never become native reward.

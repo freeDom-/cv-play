@@ -125,3 +125,23 @@ def test_visual_objective_remains_diagnostic(tmp_path,mocked_native):
     proxy=next(e for e in events if e["event"]=="objective_diagnostic")
     assert proxy["terminal"] and not proxy["native_evidence"]
     assert result["reward"] is None and not result["terminal"]
+
+
+def test_key_only_native_exploration_requires_window_identity(tmp_path,mocked_native,monkeypatch):
+    from cvplay import windows
+    from cvplay.visual_exploration import VisualExplorer
+    class IdentityGame(Game):
+        def __init__(self,*args,expected_identity=None,**kwargs):
+            assert expected_identity==(12,34)
+            super().__init__(*args,**kwargs)
+    monkeypatch.setattr(windows,"WindowsGame",IdentityGame)
+    profile=Profile(tmp_path)
+    caps=ActionCapabilities(("a",))
+    with pytest.raises(ValueError,match="identity"):
+        native_hybrid.run_native_hybrid(profile,1,caps,(),goal="test",authorize=True,
+            max_requests=0,local_policy=VisualExplorer(caps))
+    result=native_hybrid.run_native_hybrid(profile,1,caps,(),goal="test",authorize=True,
+            max_requests=0,expected_identity=(12,34),local_policy=VisualExplorer(caps),
+            max_actions=1,seconds=1,max_age_ms=1000)
+    assert result["actions"]==1 and result["reward"] is None
+    assert not result["game_learning_verified"] and not result["network_authorized"]

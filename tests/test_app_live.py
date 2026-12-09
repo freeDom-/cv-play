@@ -78,3 +78,15 @@ def test_native_window_identity_mismatch(tmp_path,monkeypatch):
         assert not app.jobs.list()
     finally:
         app.close()
+
+
+def test_offline_visual_exploration_requires_authorization(tmp_path):
+    with running(tmp_path) as server:
+        profile=call(server,"POST","profiles",{"label":"Demo","game":"stages","capabilities":None})
+        body={"profile":profile["id"],"mode":"explore","seconds":1,"window":None,"authorize":True,"catalog":[]}
+        assert request(server,"POST","/api/v1/live/start",body|{"authorize":False})[0]==400
+        job=call(server,"POST","live/start",body)
+        row=wait(server,job["id"])
+        assert row["state"]=="complete",row
+        assert row["result"]["actions"]>0 and row["result"]["reasoning_requests"]==0
+        assert not row["result"]["exploration"]["promotion"]

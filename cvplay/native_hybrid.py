@@ -18,7 +18,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       model=None, authorize_model=False, objective=None,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
-                      preview_only=False, stop_event=None, preview=None, expected_identity=None):
+                      preview_only=False, stop_event=None, preview=None, expected_identity=None,
+                      local_policy=None):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -42,7 +43,16 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     if (type(preview_only) is not bool or (stop_event is not None and not isinstance(stop_event,threading.Event)) or
             (preview is not None and not callable(preview)) or (preview_only and (frozen or model is not None))):
         raise ValueError("Invalid native preview or stop options")
-    if not preview_only and not frozen and (model is None or max_requests == 0):
+    if local_policy is not None:
+        from .visual_exploration import VisualExplorer, MAX_SECONDS, MAX_ACTIONS
+        if (type(local_policy) is not VisualExplorer or local_policy.caps != caps or
+                caps.extended or caps.buttons or not caps.keys or "f12" in caps.keys or
+                local_policy.started or local_policy.actions or frozen or model is not None or preview_only or
+                objective is not None or max_requests or seconds > MAX_SECONDS or max_actions > MAX_ACTIONS
+                or type(expected_identity) is not tuple or len(expected_identity)!=2
+                or any(type(v) is not int or not 1<=v<=2**32-1 for v in expected_identity)):
+            raise ValueError("Native exploration requires an exact window identity and key-only scope")
+    if not preview_only and not frozen and local_policy is None and (model is None or max_requests == 0):
         raise ValueError("A local catalog or authorized model is required")
     if not supported():
         raise RuntimeError("Native Windows Python is required")
@@ -88,7 +98,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 max_age_ms=max_age_ms,max_actions=max_actions,
                                 max_requests=max_requests if model is not None else 0,
                                 cancelled=cancelled,expected_capabilities=caps,
-                                recording=recording,objective=objective,preview=preview)
+                                recording=recording,objective=objective,preview=preview,local_policy=local_policy)
             watchdog_stopped = monitor.stopped()
         report.update(session=recording.id,watchdog_stop=watchdog_stopped,
                       network_authorized=authorize_model,
