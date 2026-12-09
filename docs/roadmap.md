@@ -93,6 +93,7 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 - 0.7.0: unified offline learning foundations, PRs #57–61.
 - 0.8.0: local application service and graphical workspace, PRs #63–67.
 - 0.9.0: production-readiness and qualification foundations, PRs #69–73.
+- 0.10.0 target: adaptive autonomous learning, PRs #75–80.
 
 ## Autonomous reasoning increments #41–45
 
@@ -302,3 +303,12 @@ game report on each poll. Validate durable state/game boundaries and report
 byte lengths, and require the complete frozen repetition set before holdout.
 The dashboard returns compact summaries; detailed per-game evidence remains
 available through the CLI. This remains a serial CPU reference workflow.
+
+## Next priorities after v0.10.0
+
+Proposed next milestone: visual-only objective discovery, menu and restart
+recognition, supervised native exploration, operator demonstrations and
+independent real-game evaluation. Actual provider, Windows and GPU
+qualification remain outstanding. Stacked/recurrent visual input,
+parallel adaptive rollout collection and stronger exploration/credit learning
+remain research tasks. Version 1.0 is evidence-gated, not feature-count-gated.

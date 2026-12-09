@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.9.0 adds reproducible distribution checks, resource planning, verified offline workspace backup and restore, public multi-genre qualification and local reliability diagnostics. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.10.0 adds reasoning-gateway compatibility, novelty-driven exploration, multi-step neural credit, relational transfer candidates and durable adaptive public qualification. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -455,3 +455,23 @@ are reported, not silently substituted. CPU neural runs can be expensive.
 Evaluation replays training/development and checks exact policy digests first;
 use the same runtime and thread settings. See [roadmap](docs/roadmap.md)
 for budget, split, qualification and interpretation limits.
+
+### Unified adaptive qualification (v3)
+
+The training dashboard includes an adaptive six-genre run. CLI equivalents:
+
+```sh
+cv-play --profile .cv-play/unified qualification-unified-create --neural
+cv-play --profile .cv-play/unified qualification-unified-advance
+# repeat the advance command until the state is ready
+cv-play --profile .cv-play/unified qualification-unified-advance --holdout
+cv-play --profile .cv-play/unified qualification-unified-status --game racing
+```
+
+Omit `--neural` for dependency-free learners (install `.[neural]` for CPU
+neural candidates). Each game is a durable boundary; a partially interrupted
+claim is not automatically repeated. Selection uses only development feedback.
+Holdout requires explicit authorization and replays all training/development
+evidence before accessing any holdout seed. A completed evaluation may qualify
+zero games. See [release notes](docs/releases/v0.10.0.md) for measured results
+and limitations.

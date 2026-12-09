@@ -310,3 +310,16 @@ These are production-readiness foundations, not proof of arbitrary-game mastery 
 ### v0.9.0 qualification result
 
 The full six-genre reference run in [PR #73 CI](https://github.com/freeDom-/cv-play/actions/runs/48242906109/job/148094141576) completed successfully as a procedure but qualified **0 of 6** games. The frozen declarative candidates did not achieve positive terminal outcomes on the reserved seeds; the board fixture also reported initial-frame overlap. This is a negative learning result, not a software CI failure. Do not equate packaging/security checks with autonomous-game mastery.
+
+## Adaptive learning increments #75–80
+
+- #75: bounded structured-output fallback, validated reasoning controls and completion-budget retries, decision-schema normalization for reported gateway responses. Real endpoint retest remains outstanding.
+- #76: repeated multi-algorithm public comparison with native evidence diagnostics and development-only selection.
+- #77: bounded persistent novelty exploration, periodic exploitation and recent-repeat suppression.
+- #78: contiguous native multi-step DQN targets and reward-prioritized replay, compatible numeric optimizer continuation.
+- #79: relational visual context, bounded progress hierarchy and candidate-only source transfer with target-native values and negative-transfer suppression.
+- #80: adaptive pilot/retraining selection, new public seed ranges, durable per-game boundaries, all-game replay before holdout, CLI and local dashboard.
+
+### v0.10.0 qualification (release preparation)
+
+The initial [PR #80 neural CPU qualification](https://github.com/freeDom-/cv-play/actions/runs/48299987484/job/148289393748) completed the full six-genre v3 suite with two repetitions, two pilot episodes, twelve pilot steps, a twenty-four-step full budget, optional CPU neural learners and up to four retraining episodes. It qualified **0 of 6 games**. The strategy candidate achieved positive terminal outcomes on all four holdout episodes but tied the seeded random comparator; board and RPG candidates had occasional positive outcomes without meeting the native qualification gate. Final reviewed-revision results must be recorded before release preparation is merged.
