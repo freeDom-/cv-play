@@ -107,7 +107,7 @@ async function init(){
 }
 init();
 
-let trainingJob=null,learningRun=null,qualificationRun=null,trainingTimer=null,trainingGeneration=0;
+let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,trainingTimer=null,trainingGeneration=0;
 function jobButton(title,detail,fn){
     const button=document.createElement("button");button.type="button";button.className="job-row";
     const text=document.createElement("span");text.textContent=title;
@@ -121,6 +121,7 @@ async function refreshTraining(){
     const jobs=profile?await api("profiles/"+profile+"/training"):[];
     const runs=await api("learning");
     const qualifications=await api("qualification");
+    const activeRuns=await api("active-learning");
     if(generation!==trainingGeneration)return;
     const list=$("training-jobs");list.replaceChildren();
     if(!jobs.length)list.textContent=profile?"No jobs yet.":"Create an offline game profile first.";
@@ -132,8 +133,13 @@ async function refreshTraining(){
     const qualificationList=$("qualification-runs");qualificationList.replaceChildren();
     if(!qualifications.length)qualificationList.textContent="No qualification runs yet.";
     for(const row of qualifications)qualificationList.append(jobButton("Adaptive · "+row.completed+"/"+row.total,row.state,async()=>{qualificationRun=row.id;await refreshTraining();}));
+    const activeList=$("active-runs");activeList.replaceChildren();
+    $("active-availability").textContent=activeRuns.available?"Optional CPU neural runtime available.":"Install cv-play[neural] to enable active learning.";
+    if(!activeRuns.runs.length)activeList.textContent="No active learning runs yet.";
+    for(const row of activeRuns.runs)activeList.append(jobButton("Active · "+(row.completed??"?")+"/"+(row.total??"?"),row.state,async()=>{activeRun=row.id;await refreshTraining();}));
     const active=(await api("status")).active_job;
     if(generation!==trainingGeneration)return;
+    $("active-create").disabled=!activeRuns.available||!!active;
     if(trainingJob?.profile!==profile)trainingJob=null;
     $("training-detail").hidden=!trainingJob;
     if(trainingJob){
@@ -164,6 +170,37 @@ async function refreshTraining(){
         $("qualification-advance").disabled=!!active||row.state!=="created";
         $("qualification-holdout").disabled=!!active||row.state!=="ready";
         $("qualification-result").textContent=JSON.stringify(row.games,null,2);
+    }
+    $("active-detail").hidden=!activeRun||!activeRuns.available;
+    activeJob=null;
+    if(activeRun&&activeRuns.available){
+        const row=await api("active-learning/"+activeRun);
+        const job=active?await api("jobs/"+active):null;
+        if(generation!==trainingGeneration)return;
+        if(job?.kind==="active-training"&&job.progress?.active_run===activeRun&&job.state==="running")activeJob=job.id;
+        const p=job?.progress?.active_run===activeRun?job.progress:null;
+        $("active-state").textContent=row.state+" · "+row.completed+" / "+row.total+
+            (p?.game?" · "+p.game+" · stage "+p.stage+" · episode "+p.episode+"/"+p.total_episodes:"")+
+            (row.error?" · "+row.error:"");
+        $("active-progress").max=row.total;$("active-progress").value=row.completed;
+        $("active-advance").disabled=!!active||row.state!=="created";
+        $("active-recover").disabled=!!active||!["running-training","failed-training"].includes(row.state);
+        $("active-holdout").disabled=!!active||row.state!=="ready";
+        $("active-cancel").disabled=!activeJob||!!job?.cancel_requested;
+        const curves=$("active-curves");curves.replaceChildren();
+        for(const [game,stages] of Object.entries(row.games)){
+            for(const stage of stages){
+                const summary=row.holdout?.games?.[game]?.find(s=>s.stage===stage.stage)?.holdout||stage.development;
+                const line=document.createElement("div");line.className="evidence-row";
+                const head=document.createElement("strong");head.textContent=game+" · stage "+stage.stage+" · "+(row.holdout_evaluated?"holdout":"development");
+                const detail=document.createElement("small");
+                detail.textContent=["guided","uniform","initial","random"].map(a=>a+": "+summary[a].mean_reward+" return, "+summary[a].positive_terminals+"/"+summary[a].episodes+" positive terminals").join(" · ");
+                const cost=document.createElement("small");
+                cost.textContent="Guided/uniform collection actions "+stage.metrics.guided.collection.actions+"/"+stage.metrics.uniform.collection.actions+" · "+stage.metrics.guided.optimizer_steps+" optimizer steps per arm";
+                line.append(head,detail,cost);curves.append(line);
+            }
+        }
+        $("active-result").textContent=JSON.stringify(row,null,2);
     }
     if(active)trainingTimer=setTimeout(guard(refreshTraining),750);
 }
@@ -198,6 +235,17 @@ $("qualification-form").addEventListener("submit",guard(async()=>{
 }));
 $("qualification-advance").addEventListener("click",guard(async()=>{if(qualificationRun){await api("qualification/"+qualificationRun+"/advance",{holdout:false});await refreshTraining();}}));
 $("qualification-holdout").addEventListener("click",guard(async()=>{if(qualificationRun&&confirm("Reproduce development evidence and evaluate frozen policies on public holdout?")){await api("qualification/"+qualificationRun+"/advance",{holdout:true});await refreshTraining();}}));
+$("active-form").addEventListener("submit",guard(async()=>{
+    const games=Array.from(document.querySelectorAll('input[name="active-game"]:checked'),el=>el.value);
+    const raw=$("active-horizons").value.trim();
+    if(!/^\d+(\s*,\s*\d+){1,2}$/.test(raw))throw new Error("Enter two or three comma-separated horizons.");
+    const row=await api("active-learning",{games,horizons:raw.split(",").map(Number),episodes:Number($("active-episodes").value),updates:Number($("active-updates").value),seed:Number($("active-seed").value)});
+    activeRun=row.id;await refreshTraining();
+}));
+$("active-advance").addEventListener("click",guard(async()=>{if(activeRun){await api("active-learning/"+activeRun+"/advance",{holdout:false});await refreshTraining();}}));
+$("active-holdout").addEventListener("click",guard(async()=>{if(activeRun&&confirm("Reproduce every completed game and evaluate all frozen stages on public holdout?")){await api("active-learning/"+activeRun+"/advance",{holdout:true});await refreshTraining();}}));
+$("active-recover").addEventListener("click",guard(async()=>{if(activeRun&&confirm("Discard the incomplete game claim and recover the last completed boundary?")){await api("active-learning/"+activeRun+"/recover",{});await refreshTraining();}}));
+$("active-cancel").addEventListener("click",guard(async()=>{if(activeJob){await api("jobs/"+activeJob+"/cancel",{});await refreshTraining();}}));
 $("algorithm").dispatchEvent(new Event("change"));
 
 let liveJob=null,liveWindows=[],liveTimer=null,liveSequence=0,liveUrl=null,liveEnabled=false,liveGeneration=0;
