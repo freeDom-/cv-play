@@ -92,6 +92,7 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 - 0.6.0: real-time desktop foundations, PRs #52–56.
 - 0.7.0: unified offline learning foundations, PRs #57–61.
 - 0.8.0: local application service and graphical workspace, PRs #63–67.
+- 0.9.0: production-readiness and qualification foundations, PRs #69–73.
 
 ## Autonomous reasoning increments #41–45
 
@@ -155,7 +156,7 @@ No external bind, arbitrary commands, browser-supplied code, implicit network re
 
 Release 0.8.0 covers these local application foundations. Next priorities: reproducible packaging, resource-aware CPU/GPU scheduling, storage retention and recovery, multi-genre qualification, and security/fault/performance validation. Native interactive desktop and actual provider/controller validation remain outstanding.
 
-## Production qualification increments #69–73 (v0.9.0 target)
+## Production qualification increments #69–73 (v0.9.0)
 
 | PR | Target | Acceptance |
 |---|---|---|
@@ -166,3 +167,5 @@ Release 0.8.0 covers these local application foundations. Next priorities: repro
 | #73 | Reliability qualification | Fault injection, API hardening and measured diagnostics |
 
 Native hardware, provider and unseen-game validation remain separate qualification requirements.
+
+Release 0.9.0 completes the qualification infrastructure, not game mastery. The full public benchmark in PR #73 CI qualified 0 of 6 games. Next priorities: improve exploration and long-horizon credit assignment, learn transferable policies with native feedback, qualify real model providers and supervised native hardware, then independently evaluate unseen games. A 1.0 release should be evidence-gated rather than inferred from feature completion.
