@@ -145,6 +145,14 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    subgoals=sub.add_parser("visual-subgoal-fit",help="Mine guarded visual sequence candidates from separate memory stores")
+    subgoals.add_argument("--training",type=Path,required=True)
+    subgoals.add_argument("--development",type=Path,required=True)
+    subgoal_eval=sub.add_parser("visual-subgoal-evaluate",help="Replay frozen candidates and compare actual offline rollouts")
+    subgoal_eval.add_argument("id")
+    subgoal_eval.add_argument("--training",type=Path,required=True)
+    subgoal_eval.add_argument("--development",type=Path,required=True)
+    subgoal_eval.add_argument("--authorize",action="store_true",required=True)
     semantic_ingest=sub.add_parser("visual-memory-ingest",help="Import a verified native training session into persistent visual knowledge")
     semantic_ingest.add_argument("--source",type=Path,required=True)
     semantic_ingest.add_argument("--session",required=True)
@@ -884,6 +892,17 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command in ("visual-subgoal-fit","visual-subgoal-evaluate"):
+        from .subgoal_mining import fit,evaluate
+        if default_profile:
+            parser.error("Specify a separate --profile for subgoal artifacts")
+        try:
+            report=(fit(args.training,args.development,args.profile) if args.command=="visual-subgoal-fit"
+                    else evaluate(args.training,args.development,args.profile,args.id,authorize=args.authorize))
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("visual-memory-"):
         from .semantic_memory import VisualMemory,query_file
