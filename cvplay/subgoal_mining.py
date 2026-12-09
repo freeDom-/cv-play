@@ -178,10 +178,20 @@ class GuardedPolicy:
                 self.active=None
         if self.active is None:
             matches=[p for p in self.patterns if p[0][0]==current]
-            if len(matches)!=1:
-                self.stop="ambiguous-subgoal" if matches else "no-supported-subgoal"
+            if not matches:
+                self.stop="no-supported-subgoal"
                 return Decision(None,self.stop)
-            self.active=matches[0]
+            # Multiple nested observations of the same sequence are not
+            # competing plans. Only use the longest when every alternative
+            # is its exact prefix, including all expected native outcomes.
+            longest=max(matches,key=len)
+            if any(p!=longest[:len(p)] for p in matches):
+                self.stop="ambiguous-subgoal"
+                return Decision(None,self.stop)
+            if len(longest)>MAX_STEPS-len(self.trace):
+                self.stop="subgoal-budget"
+                return Decision(None,self.stop)
+            self.active=longest
             self.index=0
         edge=self.active[self.index]
         if current!=edge[0]:
@@ -198,13 +208,17 @@ def _audit(policy,rows):
     if len(policy.trace)!=len(rows):
         raise ValueError("Subgoal proposal differs from recorded actions")
     matches=0
-    for (before,edge),row in zip(policy.trace,rows):
+    for index,((before,edge),row) in enumerate(zip(policy.trace,rows)):
         first,second=describe(row.before),describe(row.after)
+        if row.reward_source!="native" or row.reward is None:
+            raise ValueError("Subgoal evaluation requires native feedback")
         if before!=first["exact"] or edge[1]!=row.action:
             raise ValueError("Subgoal action differs from native recording")
         actual=((first["spatial"],first["relational"]),row.action,
                 (second["spatial"],second["relational"]),row.reward,row.terminal)
         matches+=int(actual==edge)
+        if actual!=edge and index!=len(rows)-1:
+            raise ValueError("Subgoal continued after contradictory native observation")
     return dict(proposals=len(rows),matching_transitions=matches,
                 mismatches=len(rows)-matches,stop=policy.stop)
 
@@ -234,7 +248,15 @@ def evaluate(training,development,root,ident,*,authorize=False):
             reports.append(pair)
     # Imported source recordings do not pin seeds. This is a separate
     # native rollout comparison, not a provably seed-disjoint holdout.
+    summary={}
+    for arm in ("candidate","random"):
+        rows=[pair[arm] for pair in reports]
+        summary[arm]=dict(episodes=len(rows),native_reward_episodes=sum(r["reward"] is not None for r in rows),
+                          mean_native_return=(sum(r["reward"] for r in rows)/len(rows)
+                                              if all(r["reward"] is not None for r in rows) else None),
+                          positive_terminals=sum(r["terminal"] and r["reward"] is not None and r["reward"]>0 for r in rows),
+                          abstentions=sum(r["abstained"] for r in rows),actions=sum(r["steps"] for r in rows))
     return dict(artifact=ident,game=game,seeds=list(TEST_SEEDS),max_steps=MAX_STEPS,
                 accepted_candidates=sum(c["accepted"] for c in payload["candidates"]),
-                results=reports,independent_seed_claim=False,native_authority=False,
+                results=reports,summary=summary,independent_seed_claim=False,native_authority=False,
                 action_authority=False,promotion=False)

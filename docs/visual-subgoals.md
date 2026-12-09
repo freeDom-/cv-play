@@ -29,3 +29,12 @@ offline seeds with a seeded random control and audit every actual outcome.
 Source memory does not record seeds, so this is not a provably independent
 holdout, and abstention is not success. No policy is promoted. The source
 and artifact remain unchanged during evaluation.
+
+Review: nested exact-prefix candidates can execute the longest consistently
+validated sequence; conflicting alternatives still abstain. Never start a
+sequence that exceeds the remaining action budget. Audit verifies no input
+continued after a contradictory native outcome, including terminal cases,
+and reports actual candidate/control native returns, positive terminals,
+abstentions and actions. Integration test uses real scripted fixture
+recordings through persistent memory, fitting and paired offline execution;
+this validates the pipeline rather than autonomous discovery strength.

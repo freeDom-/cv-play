@@ -98,3 +98,53 @@ def test_actual_offline_evaluation_is_bounded(tmp_path,monkeypatch):
         assert row["candidate"]["steps"]<=mining.MAX_STEPS
         assert row["random"]["steps"]<=mining.MAX_STEPS
         assert row["candidate"]["initial_frame"]==row["random"]["initial_frame"]
+
+
+def test_nested_patterns_are_not_ambiguous_but_conflicting_patterns_are():
+    caps=ActionCapabilities(("a","s"))
+    pattern=mining._patterns(episodes([1,2]))[0]
+    # The prefix is not a separately accepted mined subgoal in this fixture;
+    # this direct unit test verifies ambiguity logic without a game.
+    payload=dict(scope=dict(capabilities=caps.describe()),candidates=[
+        dict(pattern=pattern[:1],accepted=True),dict(pattern=pattern,accepted=True)])
+    obs=Observation(png((240,0,0),5),0.)
+    policy=mining.GuardedPolicy(payload,caps)
+    assert policy.decide(obs,caps.keys,[],"").action.key=="a"
+    assert policy.active==pattern
+    alternative=((pattern[0][0],"s",*pattern[0][2:]),*pattern[1:])
+    payload["candidates"].append(dict(pattern=alternative,accepted=True))
+    policy=mining.GuardedPolicy(payload,caps)
+    assert policy.decide(obs,caps.keys,[],"").action is None
+    assert policy.stop=="ambiguous-subgoal"
+
+
+def test_real_recording_memory_to_subgoal_artifact(tmp_path):
+    from cvplay.core import Action,Decision
+    from cvplay.demo import DemoGame
+    from cvplay.engine import run_episode
+    from cvplay.storage import Profile
+    from cvplay.semantic_memory import VisualMemory
+    # Scripted fixture controls are test data, not a learned agent.
+    class Script:
+        def __init__(self,wait):
+            self.keys=iter(["a"]*wait+["s","d","a"])
+        def decide(self,*args):
+            return Decision(Action(next(self.keys)),"Scripted test recording")
+    profile=Profile(tmp_path/"source")
+    profile.bind_environment("stages")
+    training=VisualMemory(tmp_path/"training")
+    development=VisualMemory(tmp_path/"development")
+    for wait in range(4):
+        env=DemoGame()
+        env.reset(0)
+        row=run_episode(env,profile,Script(wait),"Test",learn=True,mode="train",
+                        max_steps=8,refresh_unchanged=True)
+        assert row.terminal
+        memory=training if wait<2 else development
+        assert memory.ingest(profile.root,row.session)["imported"]
+    root=tmp_path/"artifact"
+    report=mining.fit(training.root,development.root,root)
+    assert any(c["accepted"] for c in report["candidates"])
+    result=mining.evaluate(training.root,development.root,root,report["artifact"],authorize=True)
+    assert result["summary"]["candidate"]["positive_terminals"]>=1
+    assert not result["independent_seed_claim"] and not result["promotion"]
