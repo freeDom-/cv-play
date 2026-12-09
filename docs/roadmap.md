@@ -449,3 +449,9 @@ external non-neural results without requiring positive qualification.
 descriptive store of verified offline training trajectories, exact/spatial/
 relational identities and observed outcome associations. It does not claim
 semantic understanding, grant action authority, or replace original replay.
+
+#95 adds [guarded visual subgoal candidates](visual-subgoals.md): bounded
+native-supported sequence discovery, independent memory trajectory checks,
+frozen candidate reproduction, and observation/reward-guarded offline
+execution with actual native diagnostics and random controls. Semantic goal
+names, guaranteed seed-disjoint source data and live skills remain open.
