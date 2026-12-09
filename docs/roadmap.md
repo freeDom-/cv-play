@@ -504,3 +504,9 @@ Reserved registered adapters are not genuinely unseen commercial games.
 checksummed per-game boundaries, cooperative lease/cancellation, explicit
 training recovery, resource admission and separate non-retried holdout.
 Mid-game optimizer state is not persisted by this experiment path.
+
+#104 exposes the durable active run in the existing Training dashboard:
+bounded managed runs, per-game progress, native learning diagnostics,
+cooperative stop and explicit recovery/holdout, optional dependency
+compatibility and API/browser tests. Existing release distribution and
+local boundary checks remain mandatory.

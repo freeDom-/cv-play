@@ -138,6 +138,8 @@ class Application:
         self.training=DashboardTraining(self.profiles,self.jobs)
         from .app_qualification import DashboardQualification
         self.qualification=DashboardQualification(self.root,self.jobs)
+        from .app_active import DashboardActive
+        self.active_learning=DashboardActive(self.root,self.jobs)
         from .app_live import LiveDashboard
         self.live=LiveDashboard(self.profiles,self.jobs,enable_native)
         from .app_knowledge import KnowledgeDashboard
@@ -191,6 +193,18 @@ class Application:
                         return self.training.start(profile,ident)
                     if path[4] in ("pause","cancel"):
                         return self.training.request(profile,ident,path[4])
+        if path==["active-learning"]:
+            if method=="GET":
+                return self.active_learning.list()
+            if method=="POST":
+                return self.active_learning.create(body)
+        if len(path) in (2,3) and path[0]=="active-learning" and ID.fullmatch(path[1]):
+            if method=="GET" and len(path)==2:
+                return self.active_learning.get(path[1])
+            if method=="POST" and path[2:]==["advance"]:
+                return self.active_learning.advance(path[1],body)
+            if method=="POST" and path[2:]==["recover"] and body=={}:
+                return self.active_learning.recover(path[1])
         if path==["qualification"]:
             if method=="GET":
                 return self.qualification.list()

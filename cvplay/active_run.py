@@ -123,6 +123,22 @@ class ActiveRun:
             raise ValueError("Invalid completed active holdout report")
         return spec,state,error,artifact,games,result
 
+    def overview(self):
+        # Polling the dashboard list need not decode full historic reports.
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            row=db.execute("SELECT CASE WHEN length(CAST(spec AS BLOB))<=? THEN spec END,checksum,CASE WHEN length(state)<=32 THEN state END FROM run WHERE id=1",(MAX_META,)).fetchone()
+            if row is None:
+                raise ValueError("Active run metadata missing")
+            spec=_spec(_decode(row[0],row[1],MAX_META))
+            state=row[2]
+            names=[r[0] for r in db.execute("SELECT name FROM games LIMIT ?",(len(spec["games"])+1,))]
+            if state not in STATES or set(names)!=set(spec["games"][:len(names)]) or len(names)>len(spec["games"]):
+                raise ValueError("Invalid active run boundaries")
+            if (len(names)==len(spec["games"]))!=(state in ("ready","running-holdout","failed-holdout","complete")):
+                raise ValueError("Invalid active run phase")
+        return dict(state=state,completed=len(names),total=len(spec["games"]))
+
     def status(self):
         with closing(self.connect()) as db:
             db.execute("BEGIN")
