@@ -332,3 +332,8 @@ changes native evidence or proves game understanding.
 engine recording analysis, bounded descriptive hypotheses, human label
 calibration, frozen candidate checks and conservative decoded-frame split
 isolation. Actual autonomous interpretation of unlabeled cues remains open.
+
+#83 adds [visual lifecycle recognition](visual-lifecycle.md): bounded
+operator-labeled phase prototypes, ambiguity abstention, and exact recorded
+menu/resume/restart candidate actions. Native input, active restart execution
+and automatic semantic phase discovery remain separate tasks.

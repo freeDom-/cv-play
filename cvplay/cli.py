@@ -404,6 +404,14 @@ def _main(argv=None):
     sub.add_parser("objective-discover",help="Discover candidate native-associated visual objectives on reserved offline data")
     obj_eval = sub.add_parser("objective-evaluate",help="Evaluate frozen objective cues on reserved holdout data")
     obj_eval.add_argument("id")
+    lifecycle_fit = sub.add_parser("visual-lifecycle-fit",help="Fit abstaining screen-phase recognition")
+    lifecycle_fit.add_argument("--recordings",type=Path,required=True)
+    lifecycle_fit.add_argument("--train",type=Path,required=True)
+    lifecycle_fit.add_argument("--development",type=Path,required=True)
+    lifecycle_eval = sub.add_parser("visual-lifecycle-validate",help="Validate frozen phase and restart candidates")
+    lifecycle_eval.add_argument("id")
+    lifecycle_eval.add_argument("--recordings",type=Path,required=True)
+    lifecycle_eval.add_argument("--holdout",type=Path,required=True)
     recorded_scan = sub.add_parser("visual-objective-scan",help="Discover unlabeled visual changes in local engine recordings")
     recorded_scan.add_argument("--sessions",nargs="+",required=True)
     recorded_fit = sub.add_parser("visual-objective-fit",help="Fit visual cues from explicit operator annotations")
@@ -975,6 +983,19 @@ def _main(argv=None):
         except (ValueError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(result,indent=2))
+        return
+    if args.command.startswith("visual-lifecycle-"):
+        from .visual_lifecycle import fit,validate,load_manifest
+        if default_profile:
+            parser.error("Specify an explicit --profile for visual lifecycle")
+        try:
+            if args.command=="visual-lifecycle-fit":
+                report=fit(args.recordings,args.profile,load_manifest(args.train),load_manifest(args.development))
+            else:
+                report=validate(args.recordings,args.profile,args.id,args.holdout)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("visual-objective-"):
         from .recorded_objectives import scan,fit,validate,load_manifest

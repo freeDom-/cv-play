@@ -99,6 +99,7 @@ class Sample:
     after: tuple
     pair: tuple
     labels: tuple
+    action: str = ""
 
     def describe(self):
         def encode(values):
@@ -177,6 +178,7 @@ def _dataset(root, sessions):
         labels = {row["step"]: tuple(row[t] for t in TARGETS) for row in session["labels"]}
         initial, pending, last_terminal, step = False, None, False, 0
         passive = 0
+        key = None
         for event in events[2:-1]:
             kind = event["event"]
             if kind == "initial_observation":
@@ -189,7 +191,7 @@ def _dataset(root, sessions):
                         or type(event.get("step")) is not int or event["step"] != step
                         or len(samples) >= MAX_STEPS):
                     raise ValueError("Invalid action request sequence")
-                _action(event.get("key"), caps)
+                key = _action(event.get("key"), caps).key
                 pending = frame(event.get("before"))
                 passive = 0
             elif kind == "action_result":
@@ -198,7 +200,7 @@ def _dataset(root, sessions):
                     raise ValueError("Invalid action result sequence")
                 after = frame(event.get("after"))
                 samples.append(Sample(ident, step, pending[1], after[1],
-                                      (pending[0], after[0]), labels.get(step, (None,) * len(TARGETS))))
+                                      (pending[0], after[0]), labels.get(step, (None,) * len(TARGETS)), key))
                 pending, last_terminal, step = None, event["terminal"], step + 1
             elif kind == "temporal_sample":
                 if (pending is not None or last_terminal or not step or passive >= 4
