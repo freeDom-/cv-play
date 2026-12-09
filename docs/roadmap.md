@@ -398,3 +398,22 @@ categorical KL on the rollout states. Reject nonfinite updated outputs and
 test tampered behavior samples and nonzero single-step policy gradients.
 KL is diagnostic, not a hard trust-region bound. Frozen evaluation retains
 the existing greedy actor action selection.
+
+#90 adds opt-in model-based-v1 and td-control-v1. Both collect identical kinds
+of native key-only visual evidence, update one-step TD values from complete
+and truncated trajectories, and retain bounded coarse-state/action outcome
+counts. Only model-based-v1 uses three-step finite-horizon dynamic programming
+over modal edges with at least three observations and 80% frequency, falling
+back to observed TD values for unsupported continuations. Predictions rank
+actions only; they never become native feedback or simulated training data.
+Record prediction agreement, support, planned actions and fallback counts
+against actual observations. Visual aliasing and empirical confidence limit
+generalization; matched episode budgets need not yield equal compute.
+No learned neural dynamics, native input or promotion.
+
+Review: supported modal edges additionally need evidence from at least two
+collected episodes, preventing a repeated loop in one episode from meeting
+the frequency gate by itself. Freeze derived planning scores and episode
+support as well as native TD values and observed counts. Check the actual
+recorded action against the estimate used by the policy. Repeated public
+seeds still do not provide calibrated or statistically independent confidence.
