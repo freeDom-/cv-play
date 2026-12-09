@@ -11,13 +11,13 @@ from tempfile import TemporaryDirectory
 from .actions import capabilities_for
 from .algorithms import create_algorithm
 from .benchmarks import RandomBaseline
-from .continual_dqn import ContinualDQN,MAX_ADVANCE,_runtime as continual_runtime
+from .continual_dqn import ContinualDQN,MAX_ADVANCE,_read_session,_runtime as continual_runtime
 from .dqn_resume import _runtime as optimizer_runtime
 from .neural import validate_seed
 from .neural_training import GAMES,state_digest
 from .qualification_v2 import _run
 from .reasoning_artifacts import ReasoningArtifacts
-from .semantic_memory import digest
+from .semantic_memory import ReadOnlySource,digest
 from .storage import Profile,canonical
 
 KIND="longitudinal-curriculum-v1"
@@ -70,6 +70,9 @@ def _collect(profile,game,stage):
                          model=RandomBaseline(seed),learn=True,transitions=True)
         if not _complete(row,stage["horizon"]) or len(batch)!=row["steps"]:
             raise ValueError("Incomplete native curriculum trajectory")
+        scope_,_,verified=_read_session(ReadOnlySource(profile.root),batch[0].session)
+        if scope_["environment"]!=game or batch!=verified:
+            raise ValueError("Curriculum collection differs from verified replay")
         sessions.append(batch[0].session)
         records.append(dict(row,trajectory_sha256=digest([
             {k:v for k,v in t.describe().items() if k!="session"} for t in batch])))
@@ -201,7 +204,10 @@ def evaluate(root,ident):
     old=stored.get("scope")
     if (type(old) is not dict or set(stored)!={"scope","games","holdout_evaluated","promotion"}
             or stored["holdout_evaluated"] is not False or stored["promotion"] is not False
-            or type(old.get("stages")) is not list or not old["stages"]):
+            or not {"games","seed","stages"}<=set(old)
+            or type(old.get("stages")) is not list or not 2<=len(old["stages"])<=MAX_STAGES
+            or any(type(s) is not dict or set(s)!={"horizon","episodes","updates","seeds"}
+                   for s in old["stages"])):
         raise ValueError("Invalid frozen longitudinal experiment")
     stages=old["stages"]
     spec=scope(old["games"],[s["horizon"] for s in stages],
@@ -243,6 +249,8 @@ def summary(report):
         result[game]=[dict(stage=r["stage"],training_actions=t["training_actions"],
                            continual_updates=t["continual"]["optimizer_steps"],
                            fresh_updates=t["fresh"]["optimizer_steps"],
+                           fresh_total_updates=sum(s["fresh"]["optimizer_steps"] for s in stages[:r["stage"]]),
+                           cumulative_collection_actions=sum(s["training_actions"] for s in stages[:r["stage"]]),
                            continual_replay=t["continual"]["replay_transitions"],
                            fresh_replay=t["fresh"]["replay_transitions"],
                            development=t["development"]["summary"],

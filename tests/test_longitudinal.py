@@ -40,7 +40,9 @@ def test_real_continual_curve_and_fresh_control(tmp_path):
     assert result["holdout_evaluated"] and not result["promotion"]
     assert not result["qualification_claim"]
     assert len(result["games"]["stages"])==2
-    assert long.summary(result)["games"]["stages"][1]["continual_updates"]==4
+    final=long.summary(result)["games"]["stages"][1]
+    assert final["continual_updates"]==final["fresh_total_updates"]==4
+    assert final["fresh_updates"]==2
 
 
 def test_reconstruct_all_games_before_any_holdout(tmp_path,monkeypatch):
@@ -65,3 +67,14 @@ def test_reconstruct_all_games_before_any_holdout(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="evidence differs"):
         long.evaluate(root,bad)
     assert all(split=="development" for _,split in calls)
+
+
+def test_invalid_artifact_scope_fails_before_reconstruction(tmp_path,monkeypatch):
+    root=tmp_path/"curve"
+    root.mkdir()
+    spec=long.scope(("stages",),(2,3),2,1,7)
+    spec["stages"][0]={}
+    ident=ReasoningArtifacts(root).save(long.KIND,dict(scope=spec,games={},holdout_evaluated=False,promotion=False))
+    monkeypatch.setattr(long,"_build",lambda *a:pytest.fail("Invalid artifact reconstructed"))
+    with pytest.raises(ValueError,match="Invalid frozen"):
+        long.evaluate(root,ident)
