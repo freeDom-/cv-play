@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.7.0 adds durable offline learning orchestration, CPU DQN optimizer recovery, iterative isolated rollout learning, declarative refinement and adaptive strategy selection. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.8.0 adds a local browser-based application service, isolated game profiles, durable training dashboards, explicitly authorized gameplay supervision and read-only knowledge and replay inspection. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 

@@ -91,6 +91,7 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 - 0.5.0: transfer and scaling, PRs #46–50.
 - 0.6.0: real-time desktop foundations, PRs #52–56.
 - 0.7.0: unified offline learning foundations, PRs #57–61.
+- 0.8.0: local application service and graphical workspace, PRs #63–67.
 
 ## Autonomous reasoning increments #41–45
 
@@ -140,7 +141,7 @@ Native Windows input, actual endpoints and physical controllers require separate
 
 Keep native provenance, no automatic approval of generated code, and no holdout-based selection. Release 0.7.0 covers these bounded offline learning foundations. Exact whole-episode/GPU recovery, continuous native learning and general game mastery remain open. Next milestone: application service and graphical UI.
 
-## Application service and UI increments #63–67 (v0.8.0 target)
+## Application service and UI increments #63–67 (v0.8.0)
 
 | PR | Target | Acceptance |
 |---|---|---|
@@ -151,3 +152,5 @@ Keep native provenance, no automatic approval of generated code, and no holdout-
 | #67 | Knowledge and replay | Read-only evidence, policy history and bounded validated recording review |
 
 No external bind, arbitrary commands, browser-supplied code, implicit network requests or automatic native input. Real interactive desktop validation remains an operator task.
+
+Release 0.8.0 covers these local application foundations. Next priorities: reproducible packaging, resource-aware CPU/GPU scheduling, storage retention and recovery, multi-genre qualification, and security/fault/performance validation. Native interactive desktop and actual provider/controller validation remain outstanding.
