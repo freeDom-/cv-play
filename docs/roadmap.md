@@ -226,3 +226,25 @@ Review: every third visit offers bounded exploitation of actions with at least
 half positive native outcomes; exact recent repeats suppress exploitation.
 Other visits prioritize unvisited proposals. The heuristic is not an optimal
 exploration schedule and does not change frozen evaluation.
+
+### Multi-step native replay (#78)
+
+Opt-in `dqn-nstep-v1` comparison uses contiguous, verified episode windows of
+up to three actions; discounted native returns bootstrap with the actual
+horizon unless a native terminal occurred. Step-limit truncation is not a
+terminal. Seeded reward-magnitude prioritized sampling with replacement uses
+normalized importance weights (alpha=.6, beta=.4). These are not TD-error
+priorities. The existing one-step learner, architecture and optimizer format
+remain unchanged. Numeric continuation requires the same dataset/windows and
+sampling RNG; regression tests exercise target synchronization after resume.
+Compare on the sparse native racing, RPG and strategy fixtures with equal
+maximum actions, episodes and one update per collection episode. No claim of
+positive qualification. Multi-step windows supply temporal credit, not a
+stacked or recurrent policy input; learned temporal observation encoders
+remain a subsequent research task.
+
+Review: validate bounded frame bytes and session identities before admitting
+sequence transitions, reject nonfinite bootstrap predictions, and check exact
+one-step equivalence against the legacy trainer. Multi-step off-policy returns
+can be biased by exploratory intermediate actions; importance weights correct
+relative replay sampling frequency, not that off-policy bias.
