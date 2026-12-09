@@ -145,6 +145,17 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    active_create=sub.add_parser("active-run-create",help="Create a durable per-game active training run")
+    active_create.add_argument("--games",nargs="+",required=True)
+    active_create.add_argument("--horizons",type=int,nargs="+",default=[16,32,64])
+    active_create.add_argument("--episodes",type=int,default=8)
+    active_create.add_argument("--updates",type=int,default=8)
+    active_create.add_argument("--seed",type=int,default=7)
+    active_advance=sub.add_parser("active-run-advance",help="Advance one verified game or authorized holdout")
+    active_advance.add_argument("--holdout",action="store_true")
+    active_advance.add_argument("--memory-mib",type=int)
+    sub.add_parser("active-run-status",help="Inspect durable active run boundaries")
+    sub.add_parser("active-run-recover",help="Explicitly abandon an interrupted training claim")
     transfer_probe=sub.add_parser("active-transfer-evaluate",help="Evaluate frozen active policies on a reserved adapter and visual variants")
     transfer_probe.add_argument("id")
     transfer_probe.add_argument("--source",required=True)
@@ -935,6 +946,29 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command.startswith("active-run-"):
+        if default_profile:
+            parser.error("Specify a separate --profile for durable active training")
+        try:
+            from .active_run import ActiveRun
+            run=ActiveRun(args.profile)
+            if args.command=="active-run-create":
+                report=ActiveRun.create(args.profile,games=args.games,horizons=args.horizons,
+                    episodes=args.episodes,updates=args.updates,seed=args.seed).status()
+            elif args.command=="active-run-advance":
+                report=run.advance(holdout=args.holdout,memory_mib=args.memory_mib)
+            elif args.command=="active-run-recover":
+                report=run.recover()
+            else:
+                report=run.status()
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for active training")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command=="active-transfer-evaluate":
         if default_profile:

@@ -60,6 +60,11 @@ def scope(games,horizons,episodes,updates,seed):
                 selection="none",holdout_used_for_selection=False)
 
 
+def cancellation_point(cancelled):
+    if cancelled is not None and cancelled():
+        raise InterruptedError("Active learning cancelled at a safe boundary")
+
+
 class Arm:
     def __init__(self,caps,seed,guided):
         self.policy=create_algorithm("neural-v1",keys=caps.keys,seed=seed,device="cpu")
@@ -70,7 +75,8 @@ class Arm:
         self.rng=random.Random(seed)
         self.action_rng=random.Random(seed+1)
 
-    def collect(self,profile,game,seed,horizon,epsilon,updates):
+    def collect(self,profile,game,seed,horizon,epsilon,updates,*,cancelled=None):
+        cancellation_point(cancelled)
         factory,goal=GAMES[game]
         actor=self.ledger.episode(self.policy,self.action_rng.randrange(10**9),epsilon)
         row,batch,_=_run(factory,goal,profile,seed,horizon,model=actor,learn=True,transitions=True)
@@ -86,6 +92,7 @@ class Arm:
         self.replay.extend(batch)
         self.bytes+=extra
         for _ in range(updates):
+            cancellation_point(cancelled)
             # One independent random draw per sampled transition, even for
             # different replay lengths. Same exact minibatch size per step.
             self.trainer.update([self.replay[int(self.rng.random()*len(self.replay))]
@@ -109,7 +116,7 @@ class Arm:
                            collection=self.ledger.diagnostics())
 
 
-def _evaluate(game,policies,spec,split,root,*,factory_goal=None,trace_actions=False):
+def _evaluate(game,policies,spec,split,root,*,factory_goal=None,trace_actions=False,cancelled=None):
     if split not in SEEDS:
         raise ValueError("Invalid active evaluation split")
     factory,goal=GAMES[game] if factory_goal is None else factory_goal
@@ -120,6 +127,7 @@ def _evaluate(game,policies,spec,split,root,*,factory_goal=None,trace_actions=Fa
     rows={a:[] for a in ARMS}
     for i,seed in enumerate(spec["seeds"][split]):
         for arm in ARMS[i%len(ARMS):]+ARMS[:i%len(ARMS)]:
+            cancellation_point(cancelled)
             row,_,audit=_run(factory,goal,Profile(root/f"{i}-{arm}"),seed,spec["evaluation_steps"],
                          model=RandomBaseline(seed) if arm=="random" else policies[arm])
             if not _complete(row,spec["evaluation_steps"]):
@@ -134,7 +142,8 @@ def _evaluate(game,policies,spec,split,root,*,factory_goal=None,trace_actions=Fa
     return dict(results=rows,summary={a:_summary(r) for a,r in rows.items()})
 
 
-def _build_game(game,spec,root):
+def _build_game(game,spec,root,*,cancelled=None,progress=None):
+    cancellation_point(cancelled)
     caps=capabilities_for(GAMES[game][0])
     arms={a:Arm(caps,spec["seed"],a=="guided") for a in LEARNED}
     initial=create_algorithm("neural-v1",keys=caps.keys,seed=spec["seed"],device="cpu")
@@ -151,10 +160,13 @@ def _build_game(game,spec,root):
     for i,stage in enumerate(spec["stages"]):
         training={a:[] for a in LEARNED}
         for seed in stage["seeds"]:
+            cancellation_point(cancelled)
+            if progress is not None:
+                progress(game=game,stage=i+1,episode=episode+1,total_episodes=count)
             epsilon=max(.1,1-episode/max(1,count*.8))
             for a in LEARNED:
                 training[a].append(arms[a].collect(profiles[a],game,seed,stage["horizon"],epsilon,
-                                                   stage["updates_per_episode"]))
+                                                   stage["updates_per_episode"],cancelled=cancelled))
             if training["guided"][-1]["initial_frame"]!=training["uniform"][-1]["initial_frame"]:
                 raise ValueError("Active paired training initial observations differ")
             episode+=1
@@ -165,7 +177,8 @@ def _build_game(game,spec,root):
         if (any(m["optimizer_steps"]!=expected or m["sampled_transitions"]!=expected*BATCH for m in metrics.values())
                 or metrics["guided"]["action_rng_sha256"]!=metrics["uniform"]["action_rng_sha256"]):
             raise ValueError("Active optimizer budgets differ")
-        development=_evaluate(game,frozen,spec,"development",root/f"dev-{i}")
+        cancellation_point(cancelled)
+        development=_evaluate(game,frozen,spec,"development",root/f"dev-{i}",cancelled=cancelled)
         controls={a:development["results"][a] for a in ("initial","random")}
         if prior_controls is not None and controls!=prior_controls:
             raise ValueError("Active development controls differ")
