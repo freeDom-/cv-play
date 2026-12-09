@@ -109,7 +109,7 @@ class Arm:
                            collection=self.ledger.diagnostics())
 
 
-def _evaluate(game,policies,spec,split,root,*,factory_goal=None):
+def _evaluate(game,policies,spec,split,root,*,factory_goal=None,trace_actions=False):
     if split not in SEEDS:
         raise ValueError("Invalid active evaluation split")
     factory,goal=GAMES[game] if factory_goal is None else factory_goal
@@ -120,10 +120,12 @@ def _evaluate(game,policies,spec,split,root,*,factory_goal=None):
     rows={a:[] for a in ARMS}
     for i,seed in enumerate(spec["seeds"][split]):
         for arm in ARMS[i%len(ARMS):]+ARMS[:i%len(ARMS)]:
-            row,_,_=_run(factory,goal,Profile(root/f"{i}-{arm}"),seed,spec["evaluation_steps"],
+            row,_,audit=_run(factory,goal,Profile(root/f"{i}-{arm}"),seed,spec["evaluation_steps"],
                          model=RandomBaseline(seed) if arm=="random" else policies[arm])
             if not _complete(row,spec["evaluation_steps"]):
                 raise ValueError("Incomplete active learning evaluation")
+            if trace_actions:
+                row["native_action_trace_sha256"]=digest([list(item[1:]) for item in audit])
             rows[arm].append(row)
         if len({r[-1]["initial_frame"] for r in rows.values()})!=1:
             raise ValueError("Active evaluation initial observations differ")

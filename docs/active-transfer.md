@@ -27,3 +27,10 @@ Reserved means absent from this particular experiment, not absent from
 the repository or all previous development. Synthetic appearance changes
 are not commercial-game generalization. Negative transfer and zero
 success remain valid measured outcomes. No promotion or live control.
+
+Review: compare the full ordered native key/reward/terminal trace digest
+of the random control across appearance variants, not merely aggregate
+reward and action count. Source experiment artifacts retain their existing
+format; trace digests are opt-in for this probe. Equal control traces
+verify the observed renderer-only intervention for the tested seeds,
+not the independence of all possible game trajectories.

@@ -21,7 +21,7 @@ SEEDS=tuple(range(200090000,200090004))
 
 
 def transform(obs,variant):
-    if variant not in VARIANTS:
+    if type(variant) is not str or variant not in VARIANTS:
         raise ValueError("Unknown frozen visual variation")
     if variant=="identity":
         return obs
@@ -105,7 +105,7 @@ def evaluate(root,ident,*,source,target,authorize=False):
             for variant in VARIANTS:
                 factory,goal=GAMES[game]
                 report=_evaluate(source,source_policy,spec,"holdout",scratch/f"{game}-{variant}",
-                                 factory_goal=(variant_factory(factory,variant),goal))
+                                 factory_goal=(variant_factory(factory,variant),goal),trace_actions=True)
                 rows=report["results"]["random"]
                 initial_frames=[r["initial_frame"] for r in rows]
                 if initial is None:
@@ -113,7 +113,8 @@ def evaluate(root,ident,*,source,target,authorize=False):
                     baseline=rows
                 else:
                     # Same actions and native outcome, only renderer changes.
-                    fields=("seed","reward","terminal","steps","unknown_rewards","http_requests")
+                    fields=("seed","reward","terminal","steps","unknown_rewards","http_requests",
+                            "native_action_trace_sha256")
                     if [tuple(r[k] for k in fields) for r in rows]!=[tuple(r[k] for k in fields) for r in baseline]:
                         raise ValueError("Visual variation altered random control native outcomes")
                 results[variant]=dict(report,

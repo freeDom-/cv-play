@@ -54,6 +54,9 @@ def test_reserved_adapter_and_variant_evaluation(tmp_path):
         assert variants["palette-cycle"]["changed_initial_frames"]==4
         assert variants["inset"]["changed_initial_frames"]==4
         assert all(len(r["results"]["random"])==4 for r in variants.values())
+        baseline=[r["native_action_trace_sha256"] for r in variants["identity"]["results"]["random"]]
+        for variant in probe.VARIANTS:
+            assert [r["native_action_trace_sha256"] for r in variants[variant]["results"]["random"]]==baseline
 
 
 def test_target_scope_and_tampered_evidence_fail_before_evaluation(tmp_path,monkeypatch):
