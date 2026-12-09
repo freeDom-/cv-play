@@ -1,0 +1,101 @@
+name: Publish cv-play 0.6.0 and 0.7.0
+on:
+  push:
+    branches:
+      - release/publish-0.6-and-0.7
+    paths:
+      - .github/workflows/publish-0.6-and-0.7.yml
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: freeDom-/cv-play
+      OLD_TARGET: f00b40e64fcda23411c90683c8e7b49feaf3a170
+      TARGET: 0792a7ee0a144529fb04f235dabc3c146d390323
+      REVIEWED: b40e89315542805cf32d15bc12393b26e58f9ab3
+    steps:
+      - name: Verify release targets and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/pulls/56" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/56" --jq .merge_commit_sha)" = 9faf3198a8140621e02ccaa66233339144200fa8
+          test "$(gh api "repos/$GH_REPO/git/commits/$OLD_TARGET" --jq '.parents[0].sha')" = 9faf3198a8140621e02ccaa66233339144200fa8
+          test "$(gh api "repos/$GH_REPO/pulls/62" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/62" --jq .merge_commit_sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$REVIEWED" --jq .tree.sha)"
+          verify_ci() {
+            local run="$1" sha="$2" status
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .head_sha)" = "$sha"
+            for attempt in $(seq 1 36); do
+              status="$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .status)"
+              if [ "$status" = completed ]; then break; fi
+              sleep 10
+            done
+            test "$status" = completed
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .conclusion)" = success
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq '[.jobs[] | select(.conclusion=="success")] | length')" = 7
+          }
+          verify_version() {
+            local target="$1" version="$2"
+            test "$(gh api "repos/$GH_REPO/contents/pyproject.toml?ref=$target" --jq .content | base64 -d | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')" = "$version"
+            test "$(gh api "repos/$GH_REPO/contents/cvplay/__init__.py?ref=$target" --jq .content | base64 -d | python -c 'import ast,sys; print(next(ast.literal_eval(n.value) for n in ast.parse(sys.stdin.read()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="__version__" for t in n.targets)))')" = "$version"
+          }
+          verify_version "$OLD_TARGET" 0.6.0
+          verify_version "$TARGET" 0.7.0
+          cat > /tmp/notes-06.md <<'NOTES'
+          ## Real-time desktop foundations
+
+          This release contains PRs #52–56, preserving the historical desktop milestone before the unified learning changes in v0.7.0.
+
+          - Bounded asynchronous capture, latest-frame mailbox, freshness tracking and latency reporting (#52).
+          - Hybrid real-time gameplay with asynchronous reasoning, local skills and action arbitration (#53).
+          - Supervised visual action sequences and a controller interface (#54).
+          - Independent cooperative watchdog with owner heartbeats and stop sentinel (#55).
+          - Experimental Windows hybrid gameplay via `hybrid-live`, optional separately authorized vision requests and session recording (#56).
+
+          ## Validation and limitations
+
+          Seven CI jobs cover Ubuntu and Windows on Python 3.11/3.13, Docker isolation, external games and CPU neural learning. The Windows watchdog can stop conservatively on transient file-access failures; interactive desktop, actual vision endpoints and controller hardware remain unverified. Controller support is an interface, not a native driver. Hard-crash input release is not guaranteed. This is a research preview, not production-ready autonomous desktop learning.
+
+          The distribution and runtime both report 0.6.0.
+          NOTES
+          cat > /tmp/notes-07.md <<'NOTES'
+          ## Unified autonomous learning foundations
+
+          This release adds PRs #57–61 on top of the desktop foundations in v0.6.0.
+
+          - Common offline learning orchestration for relative declarative learning, DQN and actor-critic with persistent runs and separate training, development and frozen holdout phases (#57).
+          - Numeric CPU DQN optimizer recovery, target network and RNG state, with atomic checkpoint storage (#58).
+          - Bounded isolated rollout workers and iterative shared DQN learning using verified native evidence (#59).
+          - Development-guided declarative skill refinement, optional separately authorized model assistance and frozen holdout evaluation (#60).
+          - Native-feedback curriculum, same-target adaptive strategy selection and candidate-only transfer with phase-specific skill catalogs (#61).
+
+          ## Validation and limitations
+
+          All seven release PR CI jobs passed, including CPU optimizer continuation, distributed learning and strategy selection. Exact recovery covers CPU DQN update boundaries, not complete episodes or GPU state. Distributed and adaptive learning are bounded to offline reference environments. Real desktop learning, physical controllers and actual vision-provider performance remain unverified. Holdout results are not used to select alternative candidates.
+
+          The distribution and runtime both report 0.7.0; release metadata is synchronized by PR #62. This is a research preview, not a claim of universal autonomous game mastery.
+          NOTES
+          publish() {
+            local tag="$1" sha="$2" title="$3" latest="$4" notes="$5"
+            if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+              test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
+            fi
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" --target "$sha" --title "$title" --latest="$latest" --notes-file "$notes"
+            fi
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
+            gh release view "$tag" --json url,tagName,isDraft,isPrerelease
+          }
+          verify_ci 48214125205 "$OLD_TARGET"
+          verify_ci 48214198418 "$REVIEWED"
+          publish v0.6.0 "$OLD_TARGET" "cv-play 0.6.0 — Real-time desktop foundations" false /tmp/notes-06.md
+          publish v0.7.0 "$TARGET" "cv-play 0.7.0 — Unified autonomous learning foundations" true /tmp/notes-07.md
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v0.7.0
