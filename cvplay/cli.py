@@ -145,6 +145,14 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    accel=sub.add_parser("accelerated-dqn-train",help="Train DQN with isolated batched rollouts and explicit CUDA precision")
+    accel.add_argument("--episodes",type=int,default=16)
+    accel.add_argument("--workers",type=int,default=2)
+    accel.add_argument("--batch-size",type=int,default=2)
+    accel.add_argument("--seed",type=int,default=0)
+    accel.add_argument("--device",choices=("cpu","cuda"),default="cpu")
+    accel.add_argument("--precision",choices=("fp32","fp16","bf16"),default="fp32")
+    accel.add_argument("--gpu-mib",type=int,default=512)
     tune=sub.add_parser("tuning-train",help="Bounded neural algorithm and hyperparameter search")
     tune.add_argument("--workers",type=worker_arg,default=2)
     tune.add_argument("--seed",type=int,default=0)
@@ -857,6 +865,22 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command=="accelerated-dqn-train":
+        if default_profile:
+            parser.error("Specify a separate --profile for accelerated training")
+        try:
+            from .accelerated_dqn import train
+            report=train(args.profile,episodes=args.episodes,workers=args.workers,
+                         batch_size=args.batch_size,seed=args.seed,device=args.device,
+                         precision=args.precision,gpu_mib=args.gpu_mib)
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for accelerated training")
+            raise
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("tuning-train","tuning-evaluate"):
         if default_profile:

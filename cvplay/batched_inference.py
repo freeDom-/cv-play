@@ -4,6 +4,7 @@ from multiprocessing import get_context
 from multiprocessing.connection import wait
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import random
 import time
 
 from .benchmark_games import SPLIT_SEEDS
@@ -71,7 +72,7 @@ def validate_request(value,expected,served,queued_bytes):
 
 
 def collect_batched(root,source,checkpoint,*,workers=2,episodes=8,batch_size=2,device="cpu",timeout=MAX_SECONDS):
-    from .neural_training import NeuralCheckpoints,ReadOnlyNeuralProfile,state_digest
+    from .neural_training import NeuralCheckpoints,ReadOnlyNeuralProfile
     if (type(workers) is not int or not 1<=workers<=MAX_WORKERS or type(episodes) is not int or
             not workers<=episodes<=MAX_EPISODES or type(batch_size) is not int or not 1<=batch_size<=workers or
             type(timeout) not in (int,float) or not 0<timeout<=MAX_SECONDS):
@@ -81,9 +82,36 @@ def collect_batched(root,source,checkpoint,*,workers=2,episodes=8,batch_size=2,d
         raise ValueError("Batched rollout root must be separate from checkpoint source")
     policy,_=NeuralCheckpoints(ReadOnlyNeuralProfile(source),GAME).load(checkpoint,device=device)
     policy.network.requires_grad_(False).eval()
+    return _collect_model(root,policy,checkpoint,workers=workers,episodes=episodes,
+                          batch_size=batch_size,device=device,timeout=timeout)
+
+
+def collect_training_batch(root,policy,*,workers,episodes,batch_size,seed,offset,epsilon,timeout=MAX_SECONDS):
+    from .neural import NeuralPolicy,validate_seed
+    validate_seed(seed)
+    if (type(policy) is not NeuralPolicy or policy.keys!=CAPS.keys or policy.network.training
+            or any(p.requires_grad for p in policy.network.parameters())
+            or type(workers) is not int or not 1<=workers<=MAX_WORKERS
+            or type(episodes) is not int or not workers<=episodes<=MAX_EPISODES
+            or type(batch_size) is not int or not 1<=batch_size<=workers
+            or type(offset) is not int or not 0<=offset<=MAX_EPISODES-episodes
+            or type(epsilon) not in (int,float) or not 0<=epsilon<=1
+            or type(timeout) not in (int,float) or not 0<timeout<=MAX_SECONDS):
+        raise ValueError("Invalid frozen training batch scope")
+    return _collect_model(Path(root).absolute(),policy,None,workers=workers,episodes=episodes,
+                          batch_size=batch_size,device=str(policy.device),timeout=timeout,
+                          training_seed=seed,offset=offset,epsilon=epsilon)
+
+
+def _collect_model(root,policy,checkpoint,*,workers,episodes,batch_size,device,timeout,
+                   training_seed=None,offset=0,epsilon=0.):
+    from .neural_training import state_digest
     digest=state_digest(policy)
     root.mkdir(parents=True,exist_ok=False)
-    tasks=[(i,SPLIT_SEEDS["train"][i%len(SPLIT_SEEDS["train"])],0) for i in range(episodes)]
+    rng=random.Random(training_seed) if training_seed is not None else None
+    tasks=[(i,SPLIT_SEEDS["train"][(offset+i)%len(SPLIT_SEEDS["train"])],
+            rng.randrange(10**9) if rng is not None else 0) for i in range(episodes)]
+    exploration={i:random.Random(policy_seed) for i,_,policy_seed in tasks} if rng is not None else {}
     ctx=get_context("spawn")
     processes=[]
     pending={}
@@ -121,6 +149,8 @@ def collect_batched(root,source,checkpoint,*,workers=2,episodes=8,batch_size=2,d
                 inference_seconds+=time.monotonic()-begin
                 sizes.append(len(keys))
                 for conn,(index,step,png,arrived),key in zip(selected,requests,keys):
+                    if training_seed is not None and exploration[index].random()<epsilon:
+                        key=exploration[index].choice(CAPS.keys)
                     wait_times.append(begin-arrived)
                     served.setdefault(index,[]).append((sha256(png).hexdigest(),key))
                     conn.send(key)
@@ -183,6 +213,9 @@ def collect_batched(root,source,checkpoint,*,workers=2,episodes=8,batch_size=2,d
                 mean_queue_seconds=sum(wait_times)/len(wait_times),max_queue_seconds=max(wait_times),
                 inference_frames_per_second=sum(sizes)/max(inference_seconds,1e-9),
                 coalescing_window_seconds=MAX_WAIT,hard_latency_guarantee=False,promotion=False,shared_profile=False)
+    if training_seed is not None:
+        report.update(training_seed=training_seed,offset=offset,epsilon=epsilon,
+                      inference_precision="fp32",seed=training_seed)
     temporary=root/"manifest.tmp"
     with temporary.open("x",encoding="utf-8") as file:
         file.write(canonical(report))

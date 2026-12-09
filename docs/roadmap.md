@@ -417,3 +417,10 @@ the frequency gate by itself. Freeze derived planning scores and episode
 support as well as native TD values and observed counts. Check the actual
 recorded action against the estimate used by the policy. Repeated public
 seeds still do not provide calibrated or statistically independent confidence.
+
+#91 adds the [accelerated DQN training path](accelerated-training.md):
+verified isolated neural-chain rollout groups, owner-process batched
+inference and native replay, explicit resource admission, CUDA FP32/FP16/BF16
+updates, FP32 master parameters, overflow accounting and numeric checkpoints.
+Generalized vectorized multi-game rollouts and actual GPU performance
+measurements remain future work.
