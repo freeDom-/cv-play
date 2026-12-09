@@ -424,3 +424,12 @@ inference and native replay, explicit resource admission, CUDA FP32/FP16/BF16
 updates, FP32 master parameters, overflow accounting and numeric checkpoints.
 Generalized vectorized multi-game rollouts and actual GPU performance
 measurements remain future work.
+
+#92 adds [fresh bounded learning search](learning-search.md): fixed algorithm
+and learning-rate/TD-step-size grid, four public seeds per split, matched
+collection budgets and recorded compute proxies, development-only selection,
+all-candidate reconstruction and independent selected-policy holdout. The
+reference suite and explicitly authorized third-party educational games use
+separate metrics. CPU-only measured search; no generic GPU tuning or
+cross-game mastery claim. CI records fresh six-genre neural and three-game
+external non-neural results without requiring positive qualification.

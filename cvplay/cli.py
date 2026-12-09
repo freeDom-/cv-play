@@ -145,6 +145,17 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    search=sub.add_parser("learning-search-train",help="Run a bounded fresh development-only learning search")
+    search.add_argument("--games",nargs="+",required=True)
+    search.add_argument("--episodes",type=int,default=4)
+    search.add_argument("--steps",type=int,default=24)
+    search.add_argument("--repetitions",type=int,default=1)
+    search.add_argument("--neural",action="store_true")
+    search.add_argument("--external",action="store_true")
+    search.add_argument("--authorize-external",action="store_true")
+    search_eval=sub.add_parser("learning-search-evaluate",help="Reconstruct all search evidence before independent holdout")
+    search_eval.add_argument("id")
+    search_eval.add_argument("--authorize-external",action="store_true")
     accel=sub.add_parser("accelerated-dqn-train",help="Train DQN with isolated batched rollouts and explicit CUDA precision")
     accel.add_argument("--episodes",type=int,default=16)
     accel.add_argument("--workers",type=int,default=2)
@@ -865,6 +876,20 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command in ("learning-search-train","learning-search-evaluate"):
+        if default_profile:
+            parser.error("Specify a separate --profile for learning search")
+        try:
+            from .learning_search import train,evaluate
+            report=(train(args.profile,games=args.games,episodes=args.episodes,steps=args.steps,
+                          repetitions=args.repetitions,neural=args.neural,external=args.external,
+                          authorize_external=args.authorize_external)
+                    if args.command=="learning-search-train" else
+                    evaluate(args.profile,args.id,authorize_external=args.authorize_external))
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command=="accelerated-dqn-train":
         if default_profile:
