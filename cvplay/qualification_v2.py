@@ -32,7 +32,8 @@ TEMPORAL = ("temporal-dqn-v1", "temporal-control-v1")
 NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1", "ppo-v1") + TEMPORAL
 DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1") + TEMPORAL
 RELATIONAL = ("relational-v1", "relational-transfer-v1")
-ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",) + RELATIONAL
+MODEL_BASED = ("model-based-v1", "td-control-v1")
+ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",) + RELATIONAL + MODEL_BASED
 
 
 class OpeningBoard(TicTacToe):
@@ -152,6 +153,8 @@ def _fit(name, algorithm, spec, repetition):
     seeds = _seeds(spec, "train", repetition)
     if algorithm in DQN_ALGORITHMS and (caps.extended or not caps.keys):
         return None, dict(status="unsupported", reason="DQN requires key-only capabilities")
+    if algorithm in MODEL_BASED and (caps.extended or not caps.keys or len(caps.keys)>32):
+        return None, dict(status="unsupported", reason="Model-based comparison requires key-only capabilities")
     rows, updates = [], 0
     values = {}
     source_report = None
@@ -171,7 +174,10 @@ def _fit(name, algorithm, spec, repetition):
             source_values = restore_values(frozen_source[1])
             source_report = dict(game=source, **source_row)
     rng = random.Random(30_000 + repetition)
-    if algorithm in CLASSICAL[:3]:
+    if algorithm in MODEL_BASED:
+        from .model_based_rl import Learner
+        policy = Learner(caps,planning=algorithm == MODEL_BASED[0])
+    elif algorithm in CLASSICAL[:3]:
         policy = create_algorithm(algorithm)
     elif algorithm in DQN_ALGORITHMS:
         from .dqn import DQNTrainer, EpsilonPolicy, BATCH
@@ -202,7 +208,9 @@ def _fit(name, algorithm, spec, repetition):
             from .novelty import NoveltyExplorer
             policy = NoveltyExplorer(profile, name, caps)
         for i in range(episodes):
-            if algorithm in RELATIONAL:
+            if algorithm in MODEL_BASED:
+                model = policy.episode(rng.randrange(10**9),training=True)
+            elif algorithm in RELATIONAL:
                 model = RelationalPolicy(values, rng.randrange(10**9), training=True,
                                          source=source_values, source_blocked=source_blocked)
             elif algorithm == "credit-v1":
@@ -218,9 +226,16 @@ def _fit(name, algorithm, spec, repetition):
             else:
                 model = policy
             row, batch, audit = _run(factory, goal, profile, seeds[i % len(seeds)], steps,
-                              model=model, learn=True, transitions=algorithm in DQN_ALGORITHMS or algorithm == "ppo-v1")
+                              model=model, learn=True, transitions=algorithm in DQN_ALGORITHMS + MODEL_BASED or algorithm == "ppo-v1")
             rows.append(row)
-            if algorithm in RELATIONAL:
+            if algorithm in MODEL_BASED:
+                if batch:
+                    policy.update(model,batch,step_budget=steps)
+                    updates += 1
+                else:
+                    model.verify(batch,step_budget=steps)
+                row["model_based"]=model.metrics
+            elif algorithm in RELATIONAL:
                 if model.pending is not None or model.native_audit != audit:
                     raise ValueError("Relational feedback differs from recorded evidence")
                 source_proposals += model.source_proposals
@@ -272,7 +287,11 @@ def _fit(name, algorithm, spec, repetition):
                 if row["terminal"] and model.trials:
                     trainer.update([model.trials])
                     updates += 1
-        if algorithm in CLASSICAL[:3] or algorithm == "novelty-v1":
+        if algorithm in MODEL_BASED:
+            raw = policy.snapshot()
+            size = len(raw["rows"])
+            frozen = ("modelbased", policy)
+        elif algorithm in CLASSICAL[:3] or algorithm == "novelty-v1":
             raw = [s.to_dict() for s in profile.candidates()]
             size = len(raw)
             frozen = ("skills", raw)
@@ -299,6 +318,7 @@ def _fit(name, algorithm, spec, repetition):
                         **({"temporal": dict(stack=3, distinct_history=algorithm == TEMPORAL[0],
                                             replay_items=len(replay))} if algorithm in TEMPORAL else {}),
                         **({"ppo": trainer.diagnostics()} if algorithm == "ppo-v1" else {}),
+                        **({"model_based": policy.diagnostics()} if algorithm in MODEL_BASED else {}),
                         **({"relational": dict(source=source_report, source_proposals=source_proposals,
                                                source_authority="candidate-only",
                                                blocked_source_actions=len(source_blocked))}
@@ -317,6 +337,10 @@ def _arguments(frozen, seed, caps):
     if kind == "relational":
         from .relational_learning import RelationalPolicy, restore_values
         return dict(model=RelationalPolicy(restore_values(raw), seed))
+    if kind == "modelbased":
+        if caps != raw.caps:
+            raise ValueError("Frozen model-based scope differs")
+        return dict(model=raw.episode(seed))
     if kind == "temporal":
         if caps.extended or caps.keys != raw.keys:
             raise ValueError("Frozen temporal policy scope differs")
@@ -329,7 +353,8 @@ def _arguments(frozen, seed, caps):
 def _evaluate(name, frozen, spec, repetition, split):
     factory, goal = GAMES[name]
     caps = capabilities_for(factory)
-    initial_digest = _digest(frozen[1].export_state()) if frozen[0] in ("neural", "temporal") else None
+    initial_digest = (_digest(frozen[1].snapshot()) if frozen[0] == "modelbased" else
+                      _digest(frozen[1].export_state()) if frozen[0] in ("neural", "temporal") else None)
     rows = {arm: [] for arm in ("empty", "candidate", "random")}
     with TemporaryDirectory(prefix="cv-play-comparison-eval-") as root:
         profile = Profile(Path(root))
@@ -339,12 +364,18 @@ def _evaluate(name, frozen, spec, repetition, split):
             for arm in arms[shift:] + arms[:shift]:
                 args = (_arguments(frozen, seed, caps) if arm == "candidate" else
                         dict(model=RandomBaseline(seed)) if arm == "random" else {})
-                row, _, _ = _run(factory, goal, profile, seed, spec["steps"], **args)
+                modelbased = arm == "candidate" and frozen[0] == "modelbased"
+                row, batch, _ = _run(factory, goal, profile, seed, spec["steps"], transitions=modelbased, **args)
+                if modelbased:
+                    args["model"].verify(batch,step_budget=spec["steps"])
+                    row["model_based"]=args["model"].metrics
                 rows[arm].append(row)
             if len({values[-1]["initial_frame"] for values in rows.values()}) != 1:
                 raise ValueError("Comparison initial observations differ")
     if frozen[0] in ("neural", "temporal") and initial_digest != _digest(frozen[1].export_state()):
         raise ValueError("Frozen neural policy changed during evaluation")
+    if frozen[0] == "modelbased" and initial_digest != _digest(frozen[1].snapshot()):
+        raise ValueError("Frozen model-based policy changed during evaluation")
     summary = {}
     for arm, values in rows.items():
         n = len(values)
