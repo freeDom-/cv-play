@@ -93,6 +93,7 @@ PRs #36–40 target bounded offline neural warm start, native replay DQN, finite
 - 0.7.0: unified offline learning foundations, PRs #57–61.
 - 0.8.0: local application service and graphical workspace, PRs #63–67.
 - 0.9.0: production-readiness and qualification foundations, PRs #69–73.
+- 0.10.0: adaptive autonomous learning, PRs #75–80.
 
 ## Autonomous reasoning increments #41–45
 
@@ -172,7 +173,7 @@ Release 0.9.0 completes the qualification infrastructure, not game mastery. The 
 
 Integration feedback F10–F12: bounded structured-output fallback, profile reasoning controls, adaptive completion budgets and capability-specific decision prompts/normalization. Real provider compatibility/latency measurements remain required. See [reasoning gateway](reasoning-gateway.md).
 
-## Multi-algorithm comparison v2 (planned #76–80)
+## Multi-algorithm comparison and adaptive qualification (#76–80)
 
 The gateway compatibility follow-up #75 is merged independently of this milestone.
 The v1 qualification commands and 0/6 result remain unchanged.
@@ -185,8 +186,7 @@ The v1 qualification commands and 0/6 result remain unchanged.
 | #79 | Transferable visual hierarchy | Relative/semantic representations and native-evidence validated transfer |
 | #80 | Unified learner | Adaptive strategy and curriculum integration, dashboard and fresh independent qualification |
 
-#81 is reserved for explicit release preparation. No qualification result is
-guaranteed. The comparison v2 uses new public split seed ranges, two seeds per
+#81 prepares release metadata and records the reviewed 0/6 v3 qualification result. No candidate was promoted. Publication requires all seven successful CI jobs on the exact release merge. The comparison v2 uses new public split seed ranges, two seeds per
 split per repetition, and legal preplayed board openings with distinct initial
 frames across splits. This is a changed fixture, not a retroactive correction
 of the v1 board result. Other mechanics and seeded control mappings are unchanged.
@@ -302,3 +302,12 @@ game report on each poll. Validate durable state/game boundaries and report
 byte lengths, and require the complete frozen repetition set before holdout.
 The dashboard returns compact summaries; detailed per-game evidence remains
 available through the CLI. This remains a serial CPU reference workflow.
+
+## Next priorities after v0.10.0
+
+Proposed next milestone: visual-only objective discovery, menu and restart
+recognition, supervised native exploration, operator demonstrations and
+independent real-game evaluation. Actual provider, Windows and GPU
+qualification remain outstanding. Stacked/recurrent visual input,
+parallel adaptive rollout collection and stronger exploration/credit learning
+remain research tasks. Version 1.0 is evidence-gated, not feature-count-gated.

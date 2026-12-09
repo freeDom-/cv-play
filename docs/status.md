@@ -310,3 +310,27 @@ These are production-readiness foundations, not proof of arbitrary-game mastery 
 ### v0.9.0 qualification result
 
 The full six-genre reference run in [PR #73 CI](https://github.com/freeDom-/cv-play/actions/runs/48242906109/job/148094141576) completed successfully as a procedure but qualified **0 of 6** games. The frozen declarative candidates did not achieve positive terminal outcomes on the reserved seeds; the board fixture also reported initial-frame overlap. This is a negative learning result, not a software CI failure. Do not equate packaging/security checks with autonomous-game mastery.
+
+## Adaptive learning increments #75–80
+
+- #75: bounded structured-output fallback, validated reasoning controls and completion-budget retries, decision-schema normalization for reported gateway responses. Real endpoint retest remains outstanding.
+- #76: repeated multi-algorithm public comparison with native evidence diagnostics and development-only selection.
+- #77: bounded persistent novelty exploration, periodic exploitation and recent-repeat suppression.
+- #78: contiguous native multi-step DQN targets and reward-prioritized replay, compatible numeric optimizer continuation.
+- #79: relational visual context, bounded progress hierarchy and candidate-only source transfer with target-native values and negative-transfer suppression.
+- #80: adaptive pilot/retraining selection, new public seed ranges, durable per-game boundaries, all-game replay before holdout, CLI and local dashboard.
+
+### v0.10.0 qualification
+
+The [reviewed PR #80 neural CPU qualification](https://github.com/freeDom-/cv-play/actions/runs/48300337104/job/148290630040) reproduced the initial six-genre v3 results with two repetitions, two pilot episodes, twelve pilot steps, a twenty-four-step full budget, optional CPU neural learners and up to four retraining episodes. **0 of 6 games qualified.** No game met the development gate in either repetition; all selected candidates came from the pilot round. PR #80 passed all seven CI jobs and merged at `a973c6b`. The release revision has a separate CI gate.
+
+| Genre | Selected learner | Positive candidate holdout outcomes | Random comparator |
+|---|---|---:|---:|
+| Board | credit-v1 | 1/4 | 0/4 |
+| Platformer | dqn-v1 | 0/4 | 0/4 |
+| Management | credit-v1 | 0/4 | 0/4 |
+| Racing | credit-v1 | 0/4 | 0/4 |
+| RPG | credit-v1 | 1/4 | 1/4 |
+| Strategy | credit-v1 | 4/4 | 4/4 |
+
+These are public reference fixtures, not a statistically independent commercial-game test. The changed seeds, board fixture, learners and budgets prevent a controlled comparison with the earlier v1 result. No candidate was promoted.
