@@ -349,3 +349,8 @@ completed all seven jobs. Its fresh reference experiment qualified **0/6**,
 and all three external-game candidates had zero positive holdout terminals.
 Actual CUDA tests were skipped. See [v0.12.0 release notes](releases/v0.12.0.md)
 for selected configurations, native returns, budgets and caveats.
+
+
+## v0.13.0 — Persistent knowledge and continual learning
+
+PRs #94–98 passed all seven CI jobs and merged. The reviewed #98 neural CPU experiment reproduced the staged continual/fresh DQN comparisons. Neither continual candidate achieved a positive holdout terminal; no continual advantage was established. Existing six-genre qualification remains 0/6. See [release notes](releases/v0.13.0.md) for all measured stage curves, actual costs and split-overlap limitations. CPU exact resume requires the original verified source recordings; continuous resets are offline-only.

@@ -3,7 +3,7 @@
 Mine two-to-four-action sequences ending in an observed positive native
 reward without preceding negative rewards. Each step retains both coarse
 spatial and relative-region identity, exact key, observed next identities,
-reward and terminal status. The starting and ending abstractions must differ.
+reward and terminal status. The starting and ending abstractions must differ unless the last action has a positive native terminal reward. Returning to a visually aliased starting state at a native terminal is not a nonterminal loop.
 Only registered key-only offline games are supported.
 
 Use two separate [visual memory](visual-memory.md) stores with matching
