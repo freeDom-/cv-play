@@ -1,0 +1,3 @@
+include requirements-build.txt
+include scripts/verify_distribution.py
+recursive-include cvplay/webui *.html *.css *.js

@@ -154,3 +154,15 @@ Keep native provenance, no automatic approval of generated code, and no holdout-
 No external bind, arbitrary commands, browser-supplied code, implicit network requests or automatic native input. Real interactive desktop validation remains an operator task.
 
 Release 0.8.0 covers these local application foundations. Next priorities: reproducible packaging, resource-aware CPU/GPU scheduling, storage retention and recovery, multi-genre qualification, and security/fault/performance validation. Native interactive desktop and actual provider/controller validation remain outstanding.
+
+## Production qualification increments #69–73 (v0.9.0 target)
+
+| PR | Target | Acceptance |
+|---|---|---|
+| #69 | Distribution | Pinned build tools, deterministic member contents, clean wheel/source installation |
+| #70 | Resources | Conservative CPU/GPU discovery, bounded worker/memory planning, explicit device selection |
+| #71 | Storage | Bounded usage, explicit retention plans, verified offline backup and restore |
+| #72 | Multi-genre evaluation | Independent paired fixtures, native outcomes, frozen candidate evaluation |
+| #73 | Reliability qualification | Fault injection, API hardening and measured diagnostics |
+
+Native hardware, provider and unseen-game validation remain separate qualification requirements.
