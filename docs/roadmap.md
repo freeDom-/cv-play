@@ -433,3 +433,19 @@ reference suite and explicitly authorized third-party educational games use
 separate metrics. CPU-only measured search; no generic GPU tuning or
 cross-game mastery claim. CI records fresh six-genre neural and three-game
 external non-neural results without requiring positive qualification.
+
+## Persistent knowledge and continual learning (#94–99, v0.13.0 target)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #94 | Persistent visual knowledge | Verified native training import, scoped visual abstractions, alias and outcome diagnostics |
+| #95 | Reusable subgoals and hierarchical skills | Native-supported bounded sequence candidates, target validation, uncertainty abstention |
+| #96 | Continual learning and recovery | Persistent replay and optimizer state, exact resume boundaries, no silent evidence mixing |
+| #97 | Supervised continuous gameplay | Explicit authorization, bounded sessions/recovery, cancellation and watchdog |
+| #98 | Automated curricula and longitudinal evaluation | Longer bounded budgets, independent frozen learning curves and controls, measurable outcomes |
+| #99 | Release | Review, seven green CI jobs, measured evidence, publication |
+
+#94 adds [persistent visual memory](visual-memory.md), a separate local
+descriptive store of verified offline training trajectories, exact/spatial/
+relational identities and observed outcome associations. It does not claim
+semantic understanding, grant action authority, or replace original replay.
