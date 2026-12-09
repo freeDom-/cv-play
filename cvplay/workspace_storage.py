@@ -76,6 +76,10 @@ def _safe_name(name):
     return path
 
 
+def _scan_error(error):
+    raise error
+
+
 def _scan(root,*,skip=frozenset()):
     root=Path(root)
     if root.is_symlink() or not root.is_dir():
@@ -84,7 +88,7 @@ def _scan(root,*,skip=frozenset()):
     total=0
     visited=0
     folded=set()
-    for current,dirs,names in os.walk(root,followlinks=False):
+    for current,dirs,names in os.walk(root,followlinks=False,onerror=_scan_error):
         for name in sorted(dirs+names):
             visited+=1
             if visited>MAX_FILES:
@@ -184,9 +188,8 @@ def backup(root,store):
             total=0
             for name,size in rows:
                 # A SQLite online-backup snapshot includes committed WAL pages.
-                if name.endswith(("-wal","-shm","-journal")) and any(
-                        name==base+suffix for suffix in ("-wal","-shm","-journal")
-                        if (base:=name[:-len(suffix)]).endswith(".sqlite3") and base in names):
+                if any(name.endswith(".sqlite3"+suffix) and name[:-len(suffix)] in names
+                       for suffix in ("-wal","-shm","-journal")):
                     continue
                 if name==MANIFEST:
                     raise ValueError("Reserved backup manifest member")
@@ -216,9 +219,10 @@ def verify(path):
     rows=dict(_scan(path))
     if MANIFEST not in rows or rows[MANIFEST]>MAX_MANIFEST:
         raise ValueError("Invalid backup manifest")
-    raw=json.loads((path/MANIFEST).read_bytes())
+    from .app_service import unique_fields
+    raw=json.loads((path/MANIFEST).read_bytes(),object_pairs_hook=unique_fields)
     if (type(raw) is not dict or set(raw)!={"schema_version","id","created","members"} or
-            raw["schema_version"]!=1 or type(raw["id"]) is not str or not ID.fullmatch(raw["id"]) or
+            type(raw["schema_version"]) is not int or raw["schema_version"]!=1 or type(raw["id"]) is not str or not ID.fullmatch(raw["id"]) or
             path.name!=raw["id"] or type(raw["created"]) not in (int,float) or
             not 0<raw["created"]<1e11 or type(raw["members"]) is not dict):
         raise ValueError("Invalid backup identity")

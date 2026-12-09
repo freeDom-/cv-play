@@ -44,3 +44,21 @@ def test_lease_and_storage_scope(tmp_path):
         backup(root,root/"nested")
     with running(tmp_path/"server") as server:
         assert request(server,"GET","/api/v1/storage/usage")[0]==200
+
+
+def test_committed_wal_is_in_snapshot(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    root=tmp_path/"workspace"
+    app=Application(root);app.close()
+    with closing(sqlite3.connect(root/"profiles.sqlite3")) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE backup_probe (value INTEGER)")
+        db.execute("INSERT INTO backup_probe VALUES (42)")
+        db.commit()
+        assert (root/"profiles.sqlite3-wal").exists()
+        result=backup(root,tmp_path/"backups")
+        path=tmp_path/"backups"/result["id"]
+        assert not (path/"profiles.sqlite3-wal").exists()
+        with closing(sqlite3.connect(path/"profiles.sqlite3")) as restored:
+            assert restored.execute("SELECT value FROM backup_probe").fetchall()==[(42,)]
