@@ -37,3 +37,21 @@ Verify the frozen artifact against the committed game reports before
 any evaluation. An interrupted or failed holdout remains closed to
 orchestrated retry. Tests cover pre-claim cancellation and corrupted
 artifact rejection before holdout.
+
+## Training dashboard
+
+The existing local Training page lists managed active runs and lets the
+operator create bounded CPU experiments, advance one game, request a
+cooperative stop, explicitly recover an interrupted training claim and
+authorize frozen holdout. Completed stages show per-arm native returns,
+positive terminals, collection actions and optimizer counts, with detailed
+JSON evidence. The UI distinguishes development from holdout. It uses the
+existing single-worker local job queue, token/Host/Origin checks and
+responsive UI classes. No browser path selection, GPU or native input.
+
+The base installation remains usable without the neural extra; the
+active form is disabled when the optional dependency is absent.
+The dashboard caps runs at eight, games and stages at three each,
+episodes per stage and updates per episode at eight. Larger bounded
+experiments use the CLI. Holdout is non-cancellable; training stop is
+cooperative, and a partial game is discarded.

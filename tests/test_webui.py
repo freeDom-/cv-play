@@ -63,6 +63,11 @@ def test_browser_workspace(tmp_path):
             page.locator("#qualification-form button").click()
             expect(page.locator("#qualification-state")).to_contain_text("created")
             expect(page.locator("#qualification-holdout")).to_be_disabled()
+            expect(page.locator("#active-availability")).not_to_have_text("Checking optional neural runtime.")
+            expect(page.locator("#active-form")).to_be_visible()
+            expect(page.locator("#active-runs")).to_have_text("No active learning runs yet.")
+            if "Install" in page.locator("#active-availability").inner_text():
+                expect(page.locator("#active-create")).to_be_disabled()
             page.locator('nav [data-page="live"]').click()
             page.locator("#live-mode").select_option("explore")
             expect(page.locator("#exploration-options")).to_be_visible()
