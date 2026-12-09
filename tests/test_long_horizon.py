@@ -34,7 +34,7 @@ def test_native_terminal_and_truncation():
 
 @pytest.mark.parametrize("change", [{"session": "b" * 32}, {"step": 3},
                                     {"before": b"mismatch"}, {"reward_source": "visual_proxy"},
-                                    {"reward": None}])
+                                    {"reward": None}, {"after": b""}, {"session": None}])
 def test_reject_cross_episode_and_non_native(change):
     rows = episode()
     rows[1] = replace(rows[1], **change)
@@ -91,5 +91,25 @@ def test_numeric_optimizer_resume_and_comparison(tmp_path):
         assert row["updates"] == 2 and row["sequence_replay"]["multi_step"] > 0
         assert not trained["holdout_evaluated"]
         assert evaluate_comparison(root, trained["artifact"])["holdout_evaluated"]
+    finally:
+        torch.set_num_threads(previous)
+
+
+def test_one_step_window_matches_legacy_update():
+    torch = pytest.importorskip("torch")
+    from cvplay.algorithms import create_algorithm
+    from cvplay.dqn import DQNTrainer
+    from cvplay.long_horizon import update_windows
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        a = DQNTrainer(create_algorithm("neural-v1", keys=("a", "s"), seed=2))
+        b = DQNTrainer(create_algorithm("neural-v1", keys=("a", "s"), seed=2))
+        rows = episode()
+        windows = episode_windows(rows, horizon=1)
+        assert a.update(rows) == update_windows(b, [(w, 1.) for w in windows])
+        assert a.policy.export_state() == b.policy.export_state()
+        with pytest.raises(ValueError):
+            update_windows(b, [(windows[0], float("nan"))])
     finally:
         torch.set_num_threads(previous)

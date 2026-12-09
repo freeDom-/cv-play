@@ -7,7 +7,8 @@ from dataclasses import dataclass
 import math
 import random
 
-from .replay import Transition, MAX_EPISODE_STEPS, MAX_TRANSITIONS
+from .core import MAX_FRAME_BYTES
+from .replay import Transition, MAX_EPISODE_STEPS, MAX_TRANSITIONS, SESSION
 
 MAX_HORIZON = 8
 MAX_BATCH = 16
@@ -18,7 +19,10 @@ def _native(t):
     if (not isinstance(t, Transition) or type(t.step) is not int or t.step < 0
             or t.reward_source != "native" or type(t.reward) not in (int, float)
             or not -1e6 <= t.reward <= 1e6 or type(t.terminal) is not bool
-            or not isinstance(t.before, bytes) or not isinstance(t.after, bytes)):
+            or type(t.session) is not str or SESSION.fullmatch(t.session) is None
+            or type(t.before) is not bytes or type(t.after) is not bytes
+            or not 1 <= len(t.before) <= MAX_FRAME_BYTES
+            or not 1 <= len(t.after) <= MAX_FRAME_BYTES):
         raise ValueError("Invalid native sequence transition")
 
 
@@ -129,6 +133,8 @@ def update_windows(trainer, batch):
     try:
         with torch.no_grad():
             future = trainer.target.network(y).max(1).values
+            if not torch.isfinite(future).all().item():
+                raise ValueError("Nonfinite multi-step bootstrap")
             target = r + discount * future
         trainer.optimizer.zero_grad(set_to_none=True)
         estimate = trainer.policy.network(x).gather(1, a.unsqueeze(1)).squeeze(1)

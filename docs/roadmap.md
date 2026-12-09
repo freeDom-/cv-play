@@ -242,3 +242,9 @@ maximum actions, episodes and one update per collection episode. No claim of
 positive qualification. Multi-step windows supply temporal credit, not a
 stacked or recurrent policy input; learned temporal observation encoders
 remain a subsequent research task.
+
+Review: validate bounded frame bytes and session identities before admitting
+sequence transitions, reject nonfinite bootstrap predictions, and check exact
+one-step equivalence against the legacy trainer. Multi-step off-policy returns
+can be biased by exploratory intermediate actions; importance weights correct
+relative replay sampling frequency, not that off-policy bias.
