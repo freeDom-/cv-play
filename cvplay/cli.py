@@ -410,6 +410,20 @@ def _main(argv=None):
     sub.add_parser("objective-discover",help="Discover candidate native-associated visual objectives on reserved offline data")
     obj_eval = sub.add_parser("objective-evaluate",help="Evaluate frozen objective cues on reserved holdout data")
     obj_eval.add_argument("id")
+    operator_demo=sub.add_parser("operator-demo-record",help="Record explicit human key choices in a registered offline game")
+    operator_demo.add_argument("--game",required=True)
+    operator_demo.add_argument("--split",choices=("train","development","holdout"),required=True)
+    operator_demo.add_argument("--seed",type=int,required=True)
+    operator_demo.add_argument("--steps",type=int,default=32)
+    operator_demo.add_argument("--authorize",action="store_true",required=True)
+    operator_fit=sub.add_parser("operator-imitation-fit",help="Fit abstaining operator action suggestions")
+    operator_fit.add_argument("--recordings",type=Path,required=True)
+    operator_fit.add_argument("--train",type=Path,required=True)
+    operator_fit.add_argument("--development",type=Path,required=True)
+    operator_eval=sub.add_parser("operator-imitation-validate",help="Evaluate frozen suggestions on separate human recordings")
+    operator_eval.add_argument("id")
+    operator_eval.add_argument("--recordings",type=Path,required=True)
+    operator_eval.add_argument("--holdout",type=Path,required=True)
     lifecycle_fit = sub.add_parser("visual-lifecycle-fit",help="Fit abstaining screen-phase recognition")
     lifecycle_fit.add_argument("--recordings",type=Path,required=True)
     lifecycle_fit.add_argument("--train",type=Path,required=True)
@@ -1016,6 +1030,23 @@ def _main(argv=None):
         except (ValueError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(result,indent=2))
+        return
+    if args.command in ("operator-demo-record","operator-imitation-fit","operator-imitation-validate"):
+        from .operator_demonstrations import console_record,fit,validate,load_manifest
+        if default_profile:
+            parser.error("Specify an explicit demonstration or artifact profile")
+        try:
+            if args.command=="operator-demo-record":
+                report=console_record(Profile(args.profile),args.game,split=args.split,
+                                      seed=args.seed,steps=args.steps,authorize=args.authorize)
+            elif args.command=="operator-imitation-fit":
+                report=fit(args.recordings,args.profile,load_manifest(args.train,"train"),
+                           load_manifest(args.development,"development"))
+            else:
+                report=validate(args.recordings,args.profile,args.id,args.holdout)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("visual-lifecycle-"):
         from .visual_lifecycle import fit,validate,load_manifest

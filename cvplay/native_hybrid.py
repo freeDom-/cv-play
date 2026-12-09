@@ -47,7 +47,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         from .visual_exploration import VisualExplorer, MAX_SECONDS, MAX_ACTIONS
         if (type(local_policy) is not VisualExplorer or local_policy.caps != caps or
                 caps.extended or caps.buttons or not caps.keys or "f12" in caps.keys or
-                local_policy.started or local_policy.actions or frozen or model is not None or preview_only or
+                local_policy.started or local_policy.actions or local_policy.hints is not None or frozen or model is not None or preview_only or
                 objective is not None or max_requests or seconds > MAX_SECONDS or max_actions > MAX_ACTIONS
                 or type(expected_identity) is not tuple or len(expected_identity)!=2
                 or any(type(v) is not int or not 1<=v<=2**32-1 for v in expected_identity)):

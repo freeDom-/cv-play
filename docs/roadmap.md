@@ -342,3 +342,9 @@ and automatic semantic phase discovery remain separate tasks.
 existing owner-thread hybrid action broker and local dashboard. The native
 path is explicitly authorized key-only exploration, no automatic restart or
 learning promotion. Visual state changes never become native reward.
+
+#85 adds [explicit operator demonstrations](operator-demonstrations.md):
+interactive local screenshot/keyboard choices for registered offline
+key-only games, provenance-tagged recordings, split-isolated action-label
+imitation, abstention and candidate-only offline exploration hints. Native
+human recording and proof of successful gameplay remain distinct.

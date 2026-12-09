@@ -110,7 +110,7 @@ class Sample:
                     labels=dict(zip(TARGETS, self.labels)))
 
 
-def _dataset(root, sessions):
+def _dataset(root, sessions, *, operator_contexts=None):
     root = Path(root)
     if root.is_symlink() or not root.is_dir() or (root / "sessions").is_symlink():
         raise ValueError("Expected local recording directory")
@@ -148,6 +148,10 @@ def _dataset(root, sessions):
         times = [_time(event.get("elapsed")) for event in events]
         if any(a > b for a, b in zip(times, times[1:])):
             raise ValueError("Recording timestamps out of order")
+        if operator_contexts is not None and (events[1].get("mode") != "operator-visual-demo"
+                or events[1].get("operator_demonstration") != operator_contexts.get(ident)
+                or events[1].get("learn") is not False or events[1].get("objective") is not None):
+            raise ValueError("Recording is not an explicit operator demonstration")
         caps = _caps(events[1].get("action_capabilities"))
         if capabilities is None:
             capabilities = caps.describe()
@@ -191,6 +195,8 @@ def _dataset(root, sessions):
                         or type(event.get("step")) is not int or event["step"] != step
                         or len(samples) >= MAX_STEPS):
                     raise ValueError("Invalid action request sequence")
+                if operator_contexts is not None and event.get("source") != "operator":
+                    raise ValueError("Demonstration action is not operator-selected")
                 key = _action(event.get("key"), caps).key
                 pending = frame(event.get("before"))
                 passive = 0
