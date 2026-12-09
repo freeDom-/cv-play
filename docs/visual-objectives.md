@@ -15,11 +15,13 @@ cv-play --profile NEW_ARTIFACT_PROFILE visual-objective-validate ARTIFACT_ID --r
 Use the scan's session/step list to create separate human annotation manifests:
 
 ```json
-{"schema_version":1,"game":"my-offline-game","sessions":[{"id":"0123456789abcdef0123456789abcdef","labels":[{"step":0,"progress":true,"failure":false,"terminal":null}]}]}
+{"schema_version":1,"game":"my-offline-game","sessions":[{"id":"0123456789abcdef0123456789abcdef","log_sha256":"REPLACE_WITH_SCAN_LOG_SHA256","labels":[{"step":0,"progress":true,"failure":false,"terminal":null}]}]}
 ```
 
 The example session ID is illustrative; replace it with an actual recording
-ID. The game name is operator-declared, not independently verified. Each
+ID and the exact 64-character log_sha256 returned by scan. This pins the
+annotation to the reviewed recording; changed logs require re-annotation.
+The game name is operator-declared, not independently verified. Each
 annotation describes an action transition. Omit unreviewed steps, or use null
 for unknown individual labels. Never treat missing annotation as false.
 Progress and failure cannot both be true. Train, development and holdout
@@ -37,3 +39,8 @@ validated terminal cue cannot stop native input or grant policy promotion.
 The source is read-only. Artifacts are separate, content-addressed, bounded
 reports, not executable detectors. Keep separate sessions for every split;
 identical start screens can make the conservative frame-disjoint gate fail.
+
+Review: read the actual engine session_start/configuration order, reject
+out-of-order event timestamps and excess passive samples, pin annotation
+manifests to their source log, and defer even holdout manifest loading until
+frozen training/development evidence reproduces. No native input added.

@@ -986,7 +986,7 @@ def _main(argv=None):
             elif args.command=="visual-objective-fit":
                 report=fit(args.recordings,args.profile,load_manifest(args.train),load_manifest(args.development))
             else:
-                report=validate(args.recordings,args.profile,args.id,load_manifest(args.holdout))
+                report=validate(args.recordings,args.profile,args.id,args.holdout)
         except (ValueError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))

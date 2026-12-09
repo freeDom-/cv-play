@@ -19,6 +19,7 @@ from .reasoning_data import features
 from .reasoning_artifacts import ReasoningArtifacts
 from .replay import _read, _frame, _caps, _action, SESSION, DIGEST
 from .storage import canonical
+from .temporal import _time
 
 KIND = "recorded-objectives-v1"
 TARGETS = ("progress", "failure", "terminal")
@@ -59,13 +60,15 @@ def parse_manifest(raw):
             or type(raw["sessions"]) is not list):
         raise ValueError("Invalid visual objective annotation manifest")
     sessions = raw["sessions"]
-    if any(type(s) is not dict or set(s) != {"id", "labels"} for s in sessions):
+    if any(type(s) is not dict or set(s) != {"id", "log_sha256", "labels"}
+           or type(s["log_sha256"]) is not str or not DIGEST.fullmatch(s["log_sha256"])
+           for s in sessions):
         raise ValueError("Invalid annotation session")
     _ids([s["id"] for s in sessions])
     total = 0
     for session in sessions:
         rows = session["labels"]
-        if type(rows) is not list:
+        if type(rows) is not list or len(rows) > MAX_STEPS:
             raise ValueError("Invalid annotation rows")
         seen = set()
         for row in rows:
@@ -122,21 +125,34 @@ def _dataset(root, sessions):
             raise ValueError("Invalid recording directory")
         log = _read(path / "events.jsonl", min(MAX_LOG, budget))
         budget -= len(log)
-        events = [json.loads(line, object_pairs_hook=_unique) for line in log.splitlines()]
-        if (not events or len(events) > 4096 or
+        log_hash = sha256(log).hexdigest()
+        if session.get("log_sha256", log_hash) != log_hash:
+            raise ValueError("Annotation recording checksum differs")
+        if log.count(b"\n") > 4096:
+            raise ValueError("Recording event budget exceeded")
+        lines = log.splitlines()
+        if len(lines) > 4096 or any(len(line) > 256 * 1024 for line in lines):
+            raise ValueError("Recording event budget exceeded")
+        events = [json.loads(line, object_pairs_hook=_unique) for line in lines]
+        if (len(events) < 3 or
                 any(type(e) is not dict or type(e.get("event")) is not str for e in events)
-                or events[0]["event"] != "configuration"
+                or events[0]["event"] != "session_start"
+                or sum(e["event"] == "session_start" for e in events) != 1
+                or events[1]["event"] != "configuration"
                 or sum(e["event"] == "configuration" for e in events) != 1
                 or events[-1]["event"] != "session_end"
                 or sum(e["event"] == "session_end" for e in events) != 1
                 or any(e["event"] == "session_error" for e in events)):
             raise ValueError("Expected complete engine recording")
-        caps = _caps(events[0].get("action_capabilities"))
+        times = [_time(event.get("elapsed")) for event in events]
+        if any(a > b for a, b in zip(times, times[1:])):
+            raise ValueError("Recording timestamps out of order")
+        caps = _caps(events[1].get("action_capabilities"))
         if capabilities is None:
             capabilities = caps.describe()
         if caps.describe() != capabilities:
             raise ValueError("Recording capability scope differs")
-        identities.append(dict(session=ident, log_sha256=sha256(log).hexdigest()))
+        identities.append(dict(session=ident, log_sha256=log_hash))
 
         def frame(name):
             nonlocal budget
@@ -160,7 +176,8 @@ def _dataset(root, sessions):
 
         labels = {row["step"]: tuple(row[t] for t in TARGETS) for row in session["labels"]}
         initial, pending, last_terminal, step = False, None, False, 0
-        for event in events[1:-1]:
+        passive = 0
+        for event in events[2:-1]:
             kind = event["event"]
             if kind == "initial_observation":
                 if initial or pending is not None or step or type(event.get("terminal")) is not bool:
@@ -174,6 +191,7 @@ def _dataset(root, sessions):
                     raise ValueError("Invalid action request sequence")
                 _action(event.get("key"), caps)
                 pending = frame(event.get("before"))
+                passive = 0
             elif kind == "action_result":
                 if (pending is None or type(event.get("step")) is not int
                         or event["step"] != step or type(event.get("terminal")) is not bool):
@@ -183,9 +201,11 @@ def _dataset(root, sessions):
                                       (pending[0], after[0]), labels.get(step, (None,) * len(TARGETS))))
                 pending, last_terminal, step = None, event["terminal"], step + 1
             elif kind == "temporal_sample":
-                if pending is not None or last_terminal or not step or event.get("step") != step - 1:
+                if (pending is not None or last_terminal or not step or passive >= 4
+                        or type(event.get("step")) is not int or event["step"] != step - 1):
                     raise ValueError("Invalid passive sample sequence")
                 frame(event.get("frame"))
+                passive += 1
         end = events[-1]
         if (not initial or pending is not None or not step
                 or type(end.get("steps")) is not int or end["steps"] != step
@@ -314,10 +334,13 @@ def validate(source, root, ident, holdout):
     stored = ReasoningArtifacts(root).load(KIND, ident)
     # Reconstruct the frozen candidate and original split evidence BEFORE
     # reading any holdout recording. No holdout-based refitting.
+    if (stored.get("schema_version") != 1 or "train_manifest" not in stored
+            or "development_manifest" not in stored):
+        raise ValueError("Invalid frozen visual objective artifact")
     rebuilt = _build(source, stored["train_manifest"], stored["development_manifest"])
     if canonical(rebuilt) != canonical(stored):
         raise ValueError("Frozen objective training/development evidence differs")
-    holdout = parse_manifest(holdout)
+    holdout = load_manifest(holdout) if isinstance(holdout, Path) else parse_manifest(holdout)
     if holdout["game"] != rebuilt["game"]:
         raise ValueError("Visual objective game scope differs")
     prior = {r["session"] for key in ("training", "development") for r in rebuilt[key]["recordings"]}

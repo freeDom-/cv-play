@@ -33,8 +33,8 @@ def recording(root, marker, *, reversed_labels=False, unknown=False):
             labels.append(dict(step=i,progress=(i%2==0) != reversed_labels,
                                failure=None,terminal=None))
     rec.event("session_end", steps=8, terminal=False, reward=None)
-    rec.close()
-    return dict(schema_version=1, game="operator-game", sessions=[dict(id=rec.id,labels=labels)])
+    digest=sha256((rec.path/"events.jsonl").read_bytes()).hexdigest()
+    return dict(schema_version=1, game="operator-game", sessions=[dict(id=rec.id,log_sha256=digest,labels=labels)])
 
 
 def test_scan_and_independent_operator_validation(tmp_path):
@@ -117,3 +117,41 @@ def test_cli_scan(tmp_path,capsys):
     main(["--profile",str(tmp_path),"visual-objective-scan","--sessions",train["sessions"][0]["id"]])
     report=json.loads(capsys.readouterr().out)
     assert report["hypotheses"] and not report["native_authority"]
+
+
+def test_annotation_pinned_to_original_recording(tmp_path):
+    root=tmp_path/"source"
+    train,dev=[recording(root,m) for m in (1,2)]
+    train["sessions"][0]["log_sha256"]="0"*64
+    with pytest.raises(ValueError,match="checksum differs"):
+        fit(root,tmp_path/"artifact",train,dev)
+
+
+def test_scan_actual_engine_recording(tmp_path):
+    from cvplay.algorithms import create_algorithm
+    from cvplay.demo import DemoGame
+    from cvplay.engine import run_episode
+    from cvplay.storage import Profile
+    profile=Profile(tmp_path)
+    result=run_episode(DemoGame(),profile,create_algorithm("adaptive-v1"),"Explore",
+                       learn=True,mode="train",max_steps=4)
+    report=scan(tmp_path,[result.session])
+    assert report["dataset"]["samples"]==result.steps
+    assert not report["native_authority"]
+    assert report["dataset"]["recordings"][0]["log_sha256"]==sha256(
+        (tmp_path/"sessions"/result.session/"events.jsonl").read_bytes()).hexdigest()
+
+
+def test_holdout_manifest_not_read_before_replay(tmp_path,monkeypatch):
+    from cvplay import recorded_objectives as objectives
+    root=tmp_path/"source"
+    train,dev=[recording(root,m) for m in (1,2)]
+    output=tmp_path/"artifact"
+    result=fit(root,output,train,dev)
+    store=ReasoningArtifacts(output)
+    payload=store.load(objectives.KIND,result["artifact"])
+    payload["game"]="tampered"
+    bad=store.save(objectives.KIND,payload)
+    monkeypatch.setattr(objectives,"load_manifest",lambda path:pytest.fail("Premature holdout manifest access"))
+    with pytest.raises(ValueError,match="evidence differs"):
+        validate(root,output,bad,tmp_path/"holdout.json")
