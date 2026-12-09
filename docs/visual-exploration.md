@@ -22,3 +22,10 @@ using visual-objective-scan on completed nonempty recordings. Freshness
 checks are conservative and may refuse animated screens. Timing is cooperative,
 not a hard realtime deadline; abrupt OS/process failure remains unqualified.
 Actual Windows input requires an operator-run hardware test.
+
+Review: a policy is single-use even if cancellation occurs before its first
+action. Key-only enumeration bypasses unnecessary region detection. Native
+window identity is strictly validated; regressions exercise changed-frame
+refusal and cancellation after recording a proposal but before dispatch.
+Phase/restart and objective candidates remain offline evidence only, not
+inputs to the native explorer. Automatic phase-directed recovery is deferred.

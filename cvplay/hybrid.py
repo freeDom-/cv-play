@@ -115,9 +115,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         if local_policy is not None:
             from .visual_exploration import VisualExplorer, MAX_ACTIONS, MAX_SECONDS
             if (type(local_policy) is not VisualExplorer or local_policy.caps != caps
-                    or local_policy.actions or skills or max_requests or objective is not None
+                    or local_policy.started or local_policy.actions or skills or max_requests or objective is not None
                     or recording is None or max_actions > MAX_ACTIONS or seconds > MAX_SECONDS):
                 raise ValueError("Invalid supervised exploration scope or budget")
+            local_policy.start()
         worker = Reasoner(decide)
         start = time.monotonic()
         deadline = start+seconds

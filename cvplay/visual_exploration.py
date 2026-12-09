@@ -3,6 +3,7 @@ from collections import Counter, deque
 from itertools import islice
 
 from .actions import ActionCapabilities
+from .core import Action
 from .discovery import proposals
 from .novelty import fingerprint
 
@@ -32,6 +33,12 @@ class VisualExplorer:
         self.coarse_changed = 0
         self.actions = 0
         self.reason = None
+        self.started = False
+
+    def start(self):
+        if self.started:
+            raise ValueError("Visual exploration policy is single-use")
+        self.started = True
 
     def propose(self, obs, caps):
         if caps != self.caps:
@@ -48,7 +55,9 @@ class VisualExplorer:
         if len(self.recent) == 8 and self.recent.count(state) >= 4:
             self.reason = "repeated visual cycle"
             return None
-        pool = tuple(islice(proposals(obs, caps), MAX_PROPOSALS))
+        # Key-only native input does not require connected-component analysis.
+        pool = (tuple(islice((Action(key) for key in caps.keys), MAX_PROPOSALS))
+                if not caps.extended else tuple(islice(proposals(obs, caps), MAX_PROPOSALS)))
         untested = [a for a in pool if not self.visits[state, a.key]]
         if not untested:
             self.reason = "no untested scoped action in visual state"
