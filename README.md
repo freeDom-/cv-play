@@ -436,3 +436,22 @@ Backup uses SQLite's snapshot API and hashes every copied regular file; it publi
 Run `cv-play system-qualify` for bounded local HTTP latency and observation capture metrics plus authorization/security-header checks. The JSON report includes latency percentiles, capture statistics and functional pass/fail checks, not hardware-independent speed thresholds. The service has a fixed request-read deadline in addition to its inactivity timeout; incomplete requests cannot keep a connection slot indefinitely. No model calls, native input, external requests or GPU activity are performed by this command. CI runs the diagnostic on Linux and Windows.
 
 See [reasoning model and structured-output compatibility](docs/reasoning-gateway.md) for provider-specific reasoning controls, automatic JSON fallback, adaptive token budgets and diagnostics.
+
+
+### Repeated multi-algorithm qualification (v2)
+
+The original qualification commands retain their v0.9.0 meaning.
+Run a new comparison with a separate unused directory:
+
+```sh
+cv-play --profile .cv-play/comparison qualification-compare-train --games racing rpg --episodes 4 --steps 24 --repetitions 3
+cv-play --profile .cv-play/comparison qualification-compare-evaluate ARTIFACT
+```
+
+By default compare finite, adaptive, relative and Monte Carlo credit learners.
+With the optional neural extra installed, explicitly include `dqn-v1` and
+`actor-critic-v1` with `--algorithms`. Unsupported DQN pointer scopes
+are reported, not silently substituted. CPU neural runs can be expensive.
+Evaluation replays training/development and checks exact policy digests first;
+use the same runtime and thread settings. See [roadmap](docs/roadmap.md)
+for budget, split, qualification and interpretation limits.

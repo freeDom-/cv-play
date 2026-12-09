@@ -61,6 +61,14 @@ def _main(argv=None):
     qualification.add_argument("--steps",type=int,default=24)
     qualification_eval=sub.add_parser("qualification-evaluate",help="Evaluate frozen multi-genre catalogs")
     qualification_eval.add_argument("id")
+    comparison=sub.add_parser("qualification-compare-train",help="Train repeated multi-algorithm public comparisons")
+    comparison.add_argument("--games",nargs="+",choices=("board","platformer","management","racing","rpg","strategy"),default=None)
+    comparison.add_argument("--algorithms",nargs="+",choices=("finite-v1","adaptive-v1","relative-v1","credit-v1","dqn-v1","actor-critic-v1"),default=None)
+    comparison.add_argument("--episodes",type=int,default=4)
+    comparison.add_argument("--steps",type=int,default=24)
+    comparison.add_argument("--repetitions",type=int,default=3)
+    comparison_eval=sub.add_parser("qualification-compare-evaluate",help="Reproduce and evaluate selected comparison policies")
+    comparison_eval.add_argument("id")
     storage=sub.add_parser("workspace-storage",help="Offline workspace usage, backup, verification and restore")
     storage.add_argument("operation",choices=("usage","backup","verify","restore","retention"))
     storage.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
@@ -580,6 +588,19 @@ def _main(argv=None):
         try:
             report=(train_suite(args.profile,games=args.games or tuple(GAMES),steps=args.steps)
                     if args.command=="qualification-train" else evaluate_suite(args.profile,args.id))
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
+    if args.command in ("qualification-compare-train","qualification-compare-evaluate"):
+        from .qualification_v2 import train_comparison,evaluate_comparison,GAMES,CLASSICAL
+        if args.profile.resolve()==Path(".cv-play/demo").resolve():
+            parser.error("Specify a separate comparison profile")
+        try:
+            report=(train_comparison(args.profile,games=args.games or tuple(GAMES),
+                                     algorithms=args.algorithms or CLASSICAL,episodes=args.episodes,
+                                     steps=args.steps,repetitions=args.repetitions)
+                    if args.command=="qualification-compare-train" else evaluate_comparison(args.profile,args.id))
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
