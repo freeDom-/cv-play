@@ -85,7 +85,7 @@ class LiveDashboard:
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
         seconds=body["seconds"]
-        if (type(mode) is not str or mode not in ("preview","play") or
+        if (type(mode) is not str or mode not in ("preview","play","explore") or
                 type(seconds) is not int or not 1<=seconds<=30 or
                 type(body["authorize"]) is not bool or not body["authorize"] or
                 type(body["catalog"]) is not list or len(body["catalog"])>32):
@@ -103,9 +103,11 @@ class LiveDashboard:
             elif body["window"] is not None:
                 raise ValueError("Offline sessions do not accept native windows")
             skills=()
-            if mode=="preview":
+            if mode in ("preview","explore"):
                 if body["catalog"]:
-                    raise ValueError("Preview does not accept a playable catalog")
+                    raise ValueError("Preview/exploration does not accept a playable catalog")
+                if mode=="explore" and native and (caps.extended or caps.buttons or not caps.keys or "f12" in caps.keys):
+                    raise ValueError("Native exploration requires a key-only scope without F12")
             else:
                 if body["catalog"]:
                     skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
@@ -115,6 +117,10 @@ class LiveDashboard:
                     raise ValueError("Play requires an explicitly supplied catalog or existing champion")
             def task(stop,progress):
                 preview=Preview(progress)
+                extra={}
+                if mode=="explore":
+                    from .visual_exploration import VisualExplorer
+                    extra["local_policy"]=VisualExplorer(caps)
                 if native:
                     progress(stage="focus-countdown",seconds=FOCUS_DELAY,actions=0)
                     if stop.wait(FOCUS_DELAY):
@@ -125,7 +131,7 @@ class LiveDashboard:
                         return run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
                             authorize=True,seconds=seconds,max_requests=0,max_actions=32,
                             preview_only=mode=="preview",stop_event=stop,preview=preview,
-                            expected_identity=identity)
+                            expected_identity=identity,**extra)
                     except InterruptedError:
                         return dict(stop="interrupted",actions=None,recording_complete=False,
                                     native_delivery_verified=False)
@@ -145,7 +151,7 @@ class LiveDashboard:
                 try:
                     report=run_hybrid(env,skills,lambda obs:None,seconds=seconds,max_requests=0,
                                       max_actions=32,max_age_ms=500,cancelled=stop.is_set,
-                                      expected_capabilities=caps,preview=preview,recording=recording)
+                                      expected_capabilities=caps,preview=preview,recording=recording,**extra)
                     recording.event("session_end",steps=report["actions"],**report)
                     return dict(report,session=recording.id)
                 except BaseException as exc:

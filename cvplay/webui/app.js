@@ -209,11 +209,16 @@ function liveProfileChanged(){
     $("list-windows").disabled=!liveEnabled||!!liveJob;
     $("live-capabilities").textContent=profile?JSON.stringify(profile.capabilities):"Create a game profile first.";
     $("live-start").disabled=!profile||!!liveJob||(native&&!liveEnabled);
+    const unsupported=native&&(!profile.capabilities.keys.length||profile.capabilities.extended.length||profile.capabilities.buttons.length||profile.capabilities.keys.includes("f12"));
+    $("live-mode").querySelector('option[value="explore"]').disabled=!!unsupported;
+    if(unsupported&&$("live-mode").value==="explore")$("live-mode").value="preview";
+    liveModeChanged();
     $("live-catalog").value="";$("live-authorize").checked=false;
     $("live-profile").disabled=!!liveJob;$("live-mode").disabled=!!liveJob;
 }
 function liveModeChanged(){
     $("catalog-options").hidden=$("live-mode").value!=="play";
+    $("exploration-options").hidden=$("live-mode").value!=="explore";
     $("live-authorize").checked=false;
 }
 function clearPreview(){
@@ -226,7 +231,7 @@ async function refreshLive(){
     if(liveJob){await pollLive();return;}
     if(status.active_job){
         const row=await api("jobs/"+status.active_job);
-        if(["native-preview","native-play","offline-preview","offline-play"].includes(row.kind)){
+        if(["native-preview","native-play","native-explore","offline-preview","offline-play","offline-explore"].includes(row.kind)){
             liveJob=row.id;liveSequence=0;await pollLive();
         }
     }

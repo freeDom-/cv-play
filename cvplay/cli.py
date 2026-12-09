@@ -114,6 +114,12 @@ def _main(argv=None):
     advance = sub.add_parser("learning-advance", help="Run the next bounded learning phase")
     advance.add_argument("--holdout", action="store_true")
     sub.add_parser("learning-status", help="Inspect a durable learning run")
+    explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on native Windows")
+    explore_live.add_argument("--hwnd",type=int,required=True)
+    explore_live.add_argument("--keys",required=True)
+    explore_live.add_argument("--authorize",action="store_true",required=True)
+    explore_live.add_argument("--seconds",type=int,default=10)
+    explore_live.add_argument("--max-actions",type=int,default=12)
     hybrid_live = sub.add_parser("hybrid-live", help="Supervised native hybrid gameplay (experimental)")
     hybrid_live.add_argument("--hwnd", type=int, required=True)
     hybrid_live.add_argument("--keys", required=True)
@@ -748,6 +754,33 @@ def _main(argv=None):
             if exc.name=="torch":
                 parser.error("Install cv-play[neural] for neural learning")
             raise
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
+    if args.command == "visual-explore-live":
+        from .actions import ActionCapabilities
+        from .native_hybrid import run_native_hybrid,supported
+        from .visual_exploration import VisualExplorer
+        from .windows import window_identity
+        if default_profile or not supported():
+            parser.error("Separate profile and native Windows Python required")
+        try:
+            if not 1<=args.seconds<=30 or not 1<=args.max_actions<=32 or args.hwnd<=0:
+                raise ValueError("Invalid supervised exploration limits")
+            caps=ActionCapabilities(tuple(k.strip().lower() for k in args.keys.split(",") if k.strip()))
+            if not caps.keys or "f12" in caps.keys:
+                raise ValueError("Explicit key allowlist required; F12 is reserved")
+            identity=window_identity(args.hwnd)
+            profile=Profile(args.profile)
+            profile.check_environment("windows")
+            print("Focus the authorized offline game window now. Exploratory key taps may be sent; F12 stops input.",flush=True)
+            time.sleep(5)
+            if window_identity(args.hwnd)!=identity:
+                raise ValueError("Authorized window identity changed")
+            report=run_native_hybrid(profile,args.hwnd,caps,(),goal="Explore visible changes",
+                    authorize=args.authorize,seconds=args.seconds,max_actions=args.max_actions,
+                    max_requests=0,expected_identity=identity,local_policy=VisualExplorer(caps))
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
