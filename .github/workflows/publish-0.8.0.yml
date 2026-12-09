@@ -1,0 +1,67 @@
+name: Publish cv-play 0.8.0
+on:
+  push:
+    branches:
+      - release/publish-0.8.0
+    paths:
+      - .github/workflows/publish-0.8.0.yml
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: freeDom-/cv-play
+      TARGET: a87164db4d1bd54b12849795df170c92b3e13f7a
+      REVIEWED: cffeaf4097eb53a66a2998276a4b77928126d517
+    steps:
+      - name: Verify release and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/pulls/67" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/67" --jq .merge_commit_sha)" = 95c154f97ebd2573623d3e05e514e5fa376f50ff
+          test "$(gh api "repos/$GH_REPO/pulls/68" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/68" --jq .merge_commit_sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$REVIEWED" --jq .tree.sha)"
+          test "$(gh api "repos/$GH_REPO/actions/runs/48239493145" --jq .head_sha)" = "$REVIEWED"
+          test "$(gh api "repos/$GH_REPO/actions/runs/48239493145" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/48239493145/jobs" --jq '[.jobs[] | select(.conclusion=="success")] | length')" = 7
+          test "$(gh api "repos/$GH_REPO/contents/pyproject.toml?ref=$TARGET" --jq .content | base64 -d | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')" = 0.8.0
+          test "$(gh api "repos/$GH_REPO/contents/cvplay/__init__.py?ref=$TARGET" --jq .content | base64 -d | python -c 'import ast,sys; print(next(ast.literal_eval(n.value) for n in ast.parse(sys.stdin.read()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="__version__" for t in n.targets)))')" = 0.8.0
+          cat > /tmp/notes.md <<'NOTES'
+          ## Local application service and graphical workspace
+
+          This release adds PRs #63–67, with version metadata synchronized in PR #68.
+
+          - Versioned loopback-only HTTP service with bearer session authorization, strict host/origin checks, bounded requests and cooperative jobs (#63).
+          - Isolated managed game profiles, immutable action scopes, model metadata and responsive packaged web UI without external CDN dependencies (#64).
+          - Durable reference training, iteration-boundary pause/cancel and explicit resume; independent bounded CPU learning phases and holdout authorization (#65).
+          - Supervised offline and explicitly enabled native Windows gameplay, bounded visual preview, window identity guards, browser stop and F12; Windows watchdog sharing-contention fixes (#63–66).
+          - Read-only policy history, candidate skills, evidence and recording browser; checksum-verified frame display, operator catalog validation and explicit copy to live setup without automatic authorization (#67).
+
+          ## Getting started
+
+          Install with `python -m pip install .` and run `cv-play serve`. Open the exact tokenized local URL shown in the terminal. Native Windows supervision requires an additional `--enable-native` flag and explicit per-session authorization.
+
+          ## Validation and limitations
+
+          All seven release PR CI jobs passed, including Linux and Windows Python 3.11/3.13, Docker isolation, external games, CPU neural learning and Chromium end-to-end testing. The browser test verifies actual stop clicks and cancellation at desktop and mobile widths, plus offline recording replay.
+
+          Local research preview only: do not expose the service through a proxy or tunnel. Actual interactive native desktop, controllers, GPU recovery and provider performance remain unverified. No remote model requests from the dashboard, autonomous native learning, or guaranteed input release after a hard crash. Recording integrity is not independent native reward validation. Existing CLI workflows remain supported.
+
+          Distribution and runtime both report 0.8.0.
+          NOTES
+          if gh api "repos/$GH_REPO/git/ref/tags/v0.8.0" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.8.0" --jq .object.sha)" = "$TARGET"
+          fi
+          if ! gh release view v0.8.0 >/dev/null 2>&1; then
+            gh release create v0.8.0 --target "$TARGET" --title "cv-play 0.8.0 — Local application service and graphical workspace" --latest --notes-file /tmp/notes.md
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.8.0" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v0.8.0
+          gh release view v0.8.0 --json url,tagName,isDraft,isPrerelease
