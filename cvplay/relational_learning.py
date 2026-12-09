@@ -80,7 +80,8 @@ def restore_values(raw):
         state, action, total, count = row
         Trial(state, action, total, "native", False)
         key = (state, action)
-        if key in values or type(count) is not int or not 1 <= count <= 100000:
+        if (key in values or type(total) not in (int, float) or not math.isfinite(total)
+                or type(count) is not int or not 1 <= count <= 100000):
             raise ValueError("Invalid relational value identity")
         values[key] = (total, count)
     if snapshot(values) != raw:
@@ -95,12 +96,15 @@ class RelationalPolicy:
     not a discovered semantic objective. Unknown/proxy feedback never
     advances it. The state may alias; frozen native evaluation is mandatory.
     """
-    def __init__(self, values, seed, *, training=False, source=None):
+    def __init__(self, values, seed, *, training=False, source=None, source_blocked=None):
         self.values = values
         self.training = training
         if source is not None and not training:
             raise ValueError("Source priors are training-only")
         self.source = {} if source is None else source
+        self.source_blocked = set() if source_blocked is None else source_blocked
+        self.progress = 0
+        self.previous_action = None
         self.rng = random.Random(seed)
         self.visits = Counter()
         self.pending = None
@@ -117,14 +121,20 @@ class RelationalPolicy:
             raise RuntimeError("Missing relational feedback")
         if self.steps >= MAX_STEPS:
             return Decision(None, "Relational episode budget exhausted")
-        # Engine training history may contain earlier episodes. Only inspect
-        # the tail corresponding to decisions in this policy instance.
-        recent = history[-min(self.steps, 20):] if self.steps else []
-        progress = min(MAX_PROGRESS, sum(row.get("reward_source") == "native" and
-                       type(row.get("reward")) in (int, float) and row["reward"] > 0
-                       for row in recent))
+        # Training history may contain earlier episodes, and the engine
+        # supplies at most 20 rows. Track progress incrementally from the
+        # preceding action in this policy instance, not a sliding total.
+        if self.previous_action is not None:
+            if not history:
+                raise ValueError("Missing relational action history")
+            row = history[-1]
+            if (row.get("before"), row.get("key")) != self.previous_action:
+                raise ValueError("Relational action history differs")
+            if (row.get("reward_source") == "native" and
+                    type(row.get("reward")) in (int, float) and row["reward"] > 0):
+                self.progress = min(MAX_PROGRESS, self.progress + 1)
         visible = regions(obs)
-        state = scene_state(obs, visible, progress)
+        state = scene_state(obs, visible, self.progress)
         pool = {}
         for action in action_pool(obs, caps):
             caps.authorize(action)
@@ -133,6 +143,10 @@ class RelationalPolicy:
         if not pool:
             return Decision(None, "No authorized relational proposal")
         keys = tuple(pool)
+        if not self.training:
+            keys = tuple(a for a in keys if self.values.get((state, a), (0., 0))[0] > 0)
+            if not keys:
+                return Decision(None, "No positive native value for relational context")
         def estimate(identity):
             total, count = self.values.get((state, identity), (0., 0))
             return total / count if count else 0.
@@ -146,6 +160,7 @@ class RelationalPolicy:
             # target value, suppress a target-negative result or grant input.
             hints = [identity for identity in keys
                      if (state, identity) not in self.values and
+                     (state, identity) not in self.source_blocked and
                      not self.visits[state, identity] and
                      self.source.get((state, identity), (0., 0))[0] > 0]
             if hints:
@@ -162,6 +177,7 @@ class RelationalPolicy:
         self.visits[state, chosen] += 1
         action = pool[chosen]
         self.steps += 1
+        self.previous_action = (obs.digest, action.key)
         if self.training:
             self.pending = (obs.digest, action.key, state, chosen)
         return Decision(action, "Candidate-only source prior" if hint is not None else
@@ -174,6 +190,9 @@ class RelationalPolicy:
         if (digest, key) != (obs.digest, action.key):
             raise ValueError("Relational proposal differs from executed action")
         self.pending = None
+        if (reward_source == "native" and outcome.reward is not None and outcome.reward < 0
+                and (state, identity) in self.source):
+            self.source_blocked.add((state, identity))
         self.native_audit.append((digest, key, outcome.reward, outcome.terminal, reward_source))
         self.trials.append(Trial(state, identity, outcome.reward, reward_source, outcome.terminal))
 

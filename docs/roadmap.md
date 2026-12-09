@@ -266,3 +266,8 @@ frames count toward overlap checks. Unsupported scopes are reported explicitly.
 Coarse context aliases, changed control mappings and lack of useful source
 matches can cause negative or zero transfer; compare to the scratch relational
 arm and report failures. No claims of semantic identity or general transfer.
+
+Review: retain the episode's bounded progress across the engine's sliding
+history window; block source proposals after target-native negative feedback
+even when an episode is truncated; frozen relational policies abstain unless
+a positive target-native estimate exists. Report blocked source actions.

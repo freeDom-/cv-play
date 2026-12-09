@@ -67,3 +67,33 @@ def test_transfer_comparison_replays_native_target_only(tmp_path):
     assert len(source["training"]) == len(transfer["training"]) == 2
     assert transfer["relational"]["source_authority"] == "candidate-only"
     assert evaluate_comparison(root, report["artifact"])["holdout_evaluated"]
+
+
+def test_source_negative_feedback_blocks_incomplete_episode_and_frozen_abstains():
+    obs = scene(0)
+    state = scene_state(obs, regions(obs), 0)
+    caps = ActionCapabilities(("a", "s"))
+    source = {(state, "s"): (4., 4)}
+    blocked = set()
+    a = RelationalPolicy({}, 1, training=True, source=source, source_blocked=blocked)
+    decision = a.decide(obs, caps.keys, [], "")
+    a.observe_outcome(obs, decision.action, Outcome(-1, False), "native")
+    assert blocked == {(state, "s")}
+    assert not learn_values({}, a.trials)
+    b = RelationalPolicy({}, 1, training=True, source=source, source_blocked=blocked)
+    b.decide(obs, caps.keys, [], "")
+    assert not b.source_proposals
+    assert RelationalPolicy({}, 1).decide(obs, caps.keys, [], "").action is None
+
+
+def test_progress_does_not_forget_older_episode_feedback():
+    obs = scene(0)
+    model = RelationalPolicy({}, 1, training=True)
+    history = []
+    for step in range(25):
+        decision = model.decide(obs, ("a", "s"), history[-20:], "")
+        reward = 1 if step == 0 else 0
+        model.observe_outcome(obs, decision.action, Outcome(reward, False), "native")
+        history.append(dict(before=obs.digest, key=decision.action.key,
+                            reward=reward, reward_source="native"))
+    assert model.progress == 1

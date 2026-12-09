@@ -156,6 +156,7 @@ def _fit(name, algorithm, spec, repetition):
     source_report = None
     source_values = {}
     source_proposals = 0
+    source_blocked = set()
     if algorithm in RELATIONAL:
         from .relational_learning import RelationalPolicy, learn_values, snapshot, restore_values
         if algorithm == "relational-transfer-v1":
@@ -192,7 +193,8 @@ def _fit(name, algorithm, spec, repetition):
             policy = NoveltyExplorer(profile, name, caps)
         for i in range(episodes):
             if algorithm in RELATIONAL:
-                model = RelationalPolicy(values, rng.randrange(10**9), training=True, source=source_values)
+                model = RelationalPolicy(values, rng.randrange(10**9), training=True,
+                                         source=source_values, source_blocked=source_blocked)
             elif algorithm == "credit-v1":
                 model = CreditPolicy(values, rng.randrange(10**9), training=True)
             elif algorithm in DQN_ALGORITHMS:
@@ -267,7 +269,8 @@ def _fit(name, algorithm, spec, repetition):
                            terminal_windows=sum(w.last.terminal for w in windows))}
                            if algorithm == "dqn-nstep-v1" else {}),
                         **({"relational": dict(source=source_report, source_proposals=source_proposals,
-                                               source_authority="candidate-only")}
+                                               source_authority="candidate-only",
+                                               blocked_source_actions=len(source_blocked))}
                            if algorithm in RELATIONAL else {}))
 
 
