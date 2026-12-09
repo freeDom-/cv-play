@@ -348,3 +348,7 @@ interactive local screenshot/keyboard choices for registered offline
 key-only games, provenance-tagged recordings, split-isolated action-label
 imitation, abstention and candidate-only offline exploration hints. Native
 human recording and proof of successful gameplay remain distinct.
+
+### v0.11.0 external comparison (#86)
+
+Paired actual Gymnasium experiments compare exact visual credit and quantized visual credit under the same budgets, with a seeded random evaluation baseline and frozen training/development replay before holdout. See [external comparison](external-comparison.md). Results are diagnostic, not cross-game qualification or native desktop validation.

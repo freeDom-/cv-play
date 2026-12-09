@@ -254,6 +254,14 @@ def _main(argv=None):
             external.add_argument("--episodes", type=int, default=100)
         else:
             external.add_argument("--split", choices=("development","holdout"), default="holdout")
+    compare = sub.add_parser("external-compare-train",help="Train paired exact/coarse visual policies on an actual external game")
+    compare.add_argument("--game",choices=tuple(EXTERNAL_GAMES),required=True)
+    compare.add_argument("--episodes",type=int,default=8)
+    compare.add_argument("--steps",type=int,default=32)
+    compare.add_argument("--authorize",action="store_true",required=True)
+    compare_eval = sub.add_parser("external-compare-evaluate",help="Replay training/development and compare frozen external policies")
+    compare_eval.add_argument("id")
+    compare_eval.add_argument("--authorize",action="store_true",required=True)
     external_report = sub.add_parser("external-report", help="Inspect a persisted external evaluation audit")
     external_report.add_argument("id")
     credit_train = sub.add_parser("credit-train", help="Learn from complete native reward trajectories")
@@ -1030,6 +1038,17 @@ def _main(argv=None):
         except (ValueError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(result,indent=2))
+        return
+    if args.command in ("external-compare-train","external-compare-evaluate"):
+        from .external_comparison import train_comparison,evaluate_comparison
+        if default_profile:
+            parser.error("Specify an explicit external comparison artifact profile")
+        try:
+            report=(train_comparison(args.profile,args.game,episodes=args.episodes,steps=args.steps,authorize=args.authorize)
+                    if args.command=="external-compare-train" else evaluate_comparison(args.profile,args.id,authorize=args.authorize))
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("operator-demo-record","operator-imitation-fit","operator-imitation-validate"):
         from .operator_demonstrations import console_record,fit,validate,load_manifest
