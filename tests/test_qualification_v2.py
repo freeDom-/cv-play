@@ -89,3 +89,36 @@ def test_neural_comparison_smoke(tmp_path):
         assert result["total_games"] == 2 and not result["promotion"]
     finally:
         torch.set_num_threads(previous)
+
+
+def test_all_repetition_training_overlap_blocks_development(tmp_path, monkeypatch):
+    from cvplay import qualification_v2 as comparison
+    real = comparison._evaluate
+    # Deliberately alias one development frame to a training frame in the
+    # other repeat, without changing episode execution or native returns.
+    factory = GAMES["racing"][0]
+    env = factory()
+    env.reset(SEEDS["train"][2])
+    digest = env.observe().digest
+    env.close()
+    def overlap(name, frozen, spec, repetition, split):
+        result = real(name, frozen, spec, repetition, split)
+        if repetition == 0 and split == "development":
+            for rows in result["results"].values():
+                rows[0]["initial_frame"] = digest
+        return result
+    monkeypatch.setattr(comparison, "_evaluate", overlap)
+    trained = train_comparison(tmp_path / "comparison", games=("racing",),
+                               algorithms=("credit-v1",), episodes=2, steps=1, repetitions=2)
+    first = trained["games"]["racing"]["algorithms"]["credit-v1"][0]
+    assert first["train_development_overlap"] == 1
+    assert not first["development_pass"]
+
+
+def test_scope_missing_fields_rejected_without_training(tmp_path):
+    root = tmp_path / "comparison"
+    root.mkdir()
+    ident = ReasoningArtifacts(root).save(KIND, dict(scope={}, games={},
+                                                   holdout_evaluated=False, promotion=False))
+    with pytest.raises(ValueError, match="scope differs"):
+        evaluate_comparison(root, ident)

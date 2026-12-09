@@ -77,6 +77,7 @@ def scope(games, algorithms, episodes, steps, repetitions):
     return dict(schema_version=2, games=list(games), algorithms=list(algorithms),
                 episodes=episodes, steps=steps, repetitions=repetitions,
                 runtime=runtime, public_reference=True,
+                capabilities={name: capabilities_for(GAMES[name][0]).describe() for name in games},
                 seeds={split: list(seeds[:2 * repetitions]) for split, seeds in SEEDS.items()})
 
 
@@ -108,12 +109,18 @@ def _run(factory, goal, profile, seed, steps, *, model=None, skills=(), learn=Fa
     actions = set()
     pairs = set()
     replay = []
+    audit = []
+    previous = result.initial_frame
     for i, (request, outcome) in enumerate(zip(requests, outcomes)):
         if (request["step"] != i or outcome["step"] != i
                 or outcome["reward_source"] != "native" or outcome["reward"] is None):
             raise ValueError("Invalid comparison evidence")
         before, after = request["before"][:-4], outcome["after"][:-4]
         key = request["key"]
+        if before != previous or (outcome["terminal"] and i != result.steps - 1):
+            raise ValueError("Noncontiguous comparison trajectory")
+        previous = after
+        audit.append((before, key, outcome["reward"], outcome["terminal"], "native"))
         states.update((before, after))
         actions.add(key)
         pairs.add((before, key))
@@ -132,7 +139,7 @@ def _run(factory, goal, profile, seed, steps, *, model=None, skills=(), learn=Fa
     row.update(seed=seed, unique_frames=len(states), unique_actions=len(actions),
                unique_state_actions=len(pairs), abstained=stop in ("no unambiguous skill", "agent stopped"),
                stop_reason=stop or ("terminal" if result.terminal else "step_budget"))
-    return row, replay
+    return row, replay, audit
 
 
 def _fit(name, algorithm, spec, repetition):
@@ -169,12 +176,12 @@ def _fit(name, algorithm, spec, repetition):
                 model = SamplingActor(policy, rng)
             else:
                 model = policy
-            row, batch = _run(factory, goal, profile, seeds[i % len(seeds)], steps,
+            row, batch, audit = _run(factory, goal, profile, seeds[i % len(seeds)], steps,
                               model=model, learn=True, transitions=algorithm == "dqn-v1")
             rows.append(row)
             if algorithm == "credit-v1":
-                if len(model.trials) != row["steps"]:
-                    raise ValueError("Incomplete credit feedback")
+                if [(t.state, t.action, t.reward, t.terminal, t.source) for t in model.trials] != audit:
+                    raise ValueError("Credit feedback differs from recorded evidence")
                 estimates = returns(model.trials) if model.trials else None
                 if estimates is not None:
                     for key, value in estimates:
@@ -190,8 +197,10 @@ def _fit(name, algorithm, spec, repetition):
                     trainer.update(rng.sample(replay, min(BATCH, len(replay))))
                     updates += 1
             elif algorithm == "actor-critic-v1":
-                if model.pending is not None or len(model.trials) != row["steps"]:
-                    raise ValueError("Incomplete actor feedback")
+                if (model.pending is not None or
+                        [(sha256(t.png).hexdigest(), policy.actions[t.action].key, t.reward,
+                          t.terminal, t.source) for t in model.trials] != audit):
+                    raise ValueError("Actor feedback differs from recorded evidence")
                 # The existing actor contract accepts only complete episodes.
                 if row["terminal"] and model.trials:
                     trainer.update([model.trials])
@@ -230,6 +239,7 @@ def _arguments(frozen, seed, caps):
 def _evaluate(name, frozen, spec, repetition, split):
     factory, goal = GAMES[name]
     caps = capabilities_for(factory)
+    initial_digest = _digest(frozen[1].export_state()) if frozen[0] == "neural" else None
     rows = {arm: [] for arm in ("empty", "candidate", "random")}
     with TemporaryDirectory(prefix="cv-play-comparison-eval-") as root:
         profile = Profile(Path(root))
@@ -239,10 +249,12 @@ def _evaluate(name, frozen, spec, repetition, split):
             for arm in arms[shift:] + arms[:shift]:
                 args = (_arguments(frozen, seed, caps) if arm == "candidate" else
                         dict(model=RandomBaseline(seed)) if arm == "random" else {})
-                row, _ = _run(factory, goal, profile, seed, spec["steps"], **args)
+                row, _, _ = _run(factory, goal, profile, seed, spec["steps"], **args)
                 rows[arm].append(row)
             if len({values[-1]["initial_frame"] for values in rows.values()}) != 1:
                 raise ValueError("Comparison initial observations differ")
+    if frozen[0] == "neural" and initial_digest != _digest(frozen[1].export_state()):
+        raise ValueError("Frozen neural policy changed during evaluation")
     summary = {}
     for arm, values in rows.items():
         n = len(values)
@@ -293,6 +305,16 @@ def _build(spec):
             candidates[algorithm] = reports
             if len(frozen_runs) == spec["repetitions"]:
                 policies[algorithm] = frozen_runs
+        # A development frame shared with any inspected training run is not
+        # independent, even when the matching seed belongs to another repeat.
+        training_frames = {r["initial_frame"] for runs in candidates.values()
+                           for run in runs if run["status"] == "trained" for r in run["training"]}
+        for runs in candidates.values():
+            for run in runs:
+                if run["status"] == "trained":
+                    overlap = len(training_frames & _frames(run["development"]))
+                    run["train_development_overlap"] = overlap
+                    run["development_pass"] = overlap == 0 and _pass(run["development"])
         # Compare algorithms only within the same game and budget. Stable
         # order breaks ties; no holdout is touched by this decision.
         selected = max(policies, key=lambda a: _rank(candidates[a])) if policies else None
@@ -314,7 +336,12 @@ def train_comparison(root, *, games=tuple(GAMES), algorithms=CLASSICAL,
 
 def evaluate_comparison(root, ident):
     payload = ReasoningArtifacts(root).load(KIND, ident)
+    if set(payload) != {"scope", "games", "holdout_evaluated", "promotion"} or not isinstance(payload["scope"], dict):
+        raise ValueError("Comparison scope differs")
     spec = payload["scope"]
+    required = {"games", "algorithms", "episodes", "steps", "repetitions"}
+    if not required <= set(spec):
+        raise ValueError("Comparison scope differs")
     if (set(payload) != {"scope", "games", "holdout_evaluated", "promotion"}
             or spec != scope(spec["games"], spec["algorithms"], spec["episodes"],
                              spec["steps"], spec["repetitions"])
