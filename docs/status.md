@@ -306,3 +306,7 @@ The service is a local research workspace, not a multi-user or remote-control se
 - #73: fixed HTTP read deadline, malformed header regression and bounded local API/capture diagnostics.
 
 These are production-readiness foundations, not proof of arbitrary-game mastery or production certification. Actual GPU, interactive native Windows, physical controller, external-provider and previously unseen commercial-game qualification remain open. No automatic backup pruning, distributed scheduler or hard OS resource enforcement.
+
+### v0.9.0 qualification result
+
+The full six-genre reference run in [PR #73 CI](https://github.com/freeDom-/cv-play/actions/runs/48242906109/job/148094141576) completed successfully as a procedure but qualified **0 of 6** games. The frozen declarative candidates did not achieve positive terminal outcomes on the reserved seeds; the board fixture also reported initial-frame overlap. This is a negative learning result, not a software CI failure. Do not equate packaging/security checks with autonomous-game mastery.
