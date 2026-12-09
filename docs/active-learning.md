@@ -24,3 +24,11 @@ coverage/alias diagnostics, replay bytes and initial-frame overlap.
 All source and development evidence must reconstruct before any holdout.
 Every frozen stage is evaluated, not a winner selected from holdout.
 No qualification, live input or policy promotion claim.
+
+Review: pin replay runtime (Python/platform/Pillow) as well as the numeric
+optimizer runtime. Validate the numeric optimizer roundtrip at each frozen
+stage, compare both independent action RNG digests and check the exact
+expected cumulative optimizer/sample counts, not merely equality between
+arms. Reject malformed or changed scopes before reconstruction. The report
+is bounded by the existing 2 MiB artifact limit; unusually large grids may
+fail closed. The experiment is temporary, not a durable resumable job.

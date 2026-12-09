@@ -13,9 +13,9 @@ from .actions import capabilities_for
 from .active_collection import CollectionLedger
 from .algorithms import create_algorithm
 from .benchmarks import RandomBaseline
-from .continual_dqn import _read_session
+from .continual_dqn import _read_session,_runtime as replay_runtime
 from .dqn import DQNTrainer,BATCH
-from .dqn_resume import checkpoint,_runtime
+from .dqn_resume import checkpoint,restore,_runtime
 from .longitudinal import _complete,_summary
 from .neural import validate_seed
 from .neural_training import GAMES,state_digest
@@ -55,7 +55,7 @@ def scope(games,horizons,episodes,updates,seed):
                                               TRAIN_BASE+i*MAX_STAGE_EPISODES+episodes)))
                         for i,h in enumerate(horizons)],
                 evaluation_steps=horizons[-1],seeds={k:list(v) for k,v in SEEDS.items()},
-                runtime=_runtime(),capabilities={g:capabilities_for(GAMES[g][0]).describe() for g in games},
+                runtime=dict(replay=replay_runtime(),optimizer=_runtime()),capabilities={g:capabilities_for(GAMES[g][0]).describe() for g in games},
                 arms=list(ARMS),batch_size=BATCH,sampling="uniform-with-replacement",
                 selection="none",holdout_used_for_selection=False)
 
@@ -97,8 +97,12 @@ class Arm:
         frozen=create_algorithm("neural-v1",keys=self.policy.keys,seed=self.policy.seed,device="cpu")
         frozen.restore_state(self.policy.export_state())
         frozen.network.requires_grad_(False).eval()
-        ident,_=checkpoint(self.trainer,self.rng)
+        ident,data=checkpoint(self.trainer,self.rng)
+        restored,restored_rng=restore(ident,data,expected_keys=self.policy.keys)
+        if (state_digest(restored.policy)!=state_digest(frozen) or restored_rng.getstate()!=self.rng.getstate()):
+            raise ValueError("Frozen active optimizer checkpoint differs")
         return frozen,dict(policy_sha256=state_digest(frozen),optimizer_sha256=ident,
+                           action_rng_sha256=digest(self.action_rng.getstate()),
                            optimizer_steps=self.trainer.updates,
                            sampled_transitions=self.trainer.updates*BATCH,
                            replay_transitions=len(self.replay),replay_bytes=self.bytes,
@@ -110,7 +114,7 @@ def _evaluate(game,policies,spec,split,root,*,factory_goal=None):
         raise ValueError("Invalid active evaluation split")
     factory,goal=GAMES[game] if factory_goal is None else factory_goal
     caps=capabilities_for(factory)
-    if any(caps.extended or caps.keys!=p.keys for p in policies.values()):
+    if set(policies)!=set(ARMS)-{"random"} or any(caps.extended or caps.keys!=p.keys for p in policies.values()):
         raise ValueError("Active evaluation action scope differs")
     before={a:state_digest(p) for a,p in policies.items()}
     rows={a:[] for a in ARMS}
@@ -155,8 +159,9 @@ def _build_game(game,spec,root):
         frozen,metrics={"initial":initial},{}
         for a in LEARNED:
             frozen[a],metrics[a]=arms[a].freeze()
-        if (metrics["guided"]["optimizer_steps"]!=metrics["uniform"]["optimizer_steps"]
-                or metrics["guided"]["sampled_transitions"]!=metrics["uniform"]["sampled_transitions"]):
+        expected=sum(s["episodes"]*s["updates_per_episode"] for s in spec["stages"][:i+1])
+        if (any(m["optimizer_steps"]!=expected or m["sampled_transitions"]!=expected*BATCH for m in metrics.values())
+                or metrics["guided"]["action_rng_sha256"]!=metrics["uniform"]["action_rng_sha256"]):
             raise ValueError("Active optimizer budgets differ")
         development=_evaluate(game,frozen,spec,"development",root/f"dev-{i}")
         controls={a:development["results"][a] for a in ("initial","random")}

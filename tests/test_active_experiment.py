@@ -33,6 +33,7 @@ def test_actual_matched_curves(tmp_path):
         a,b=[stage["metrics"][arm] for arm in exp.LEARNED]
         assert a["optimizer_steps"]==b["optimizer_steps"]==4*(i+1)
         assert a["sampled_transitions"]==b["sampled_transitions"]==64*(i+1)
+        assert a["action_rng_sha256"]==b["action_rng_sha256"]
         assert a["collection"]["actions"]==a["replay_transitions"]
         assert b["collection"]["actions"]==b["replay_transitions"]
         assert not a["collection"]["intrinsic_reward"]
@@ -57,3 +58,14 @@ def test_all_replayed_before_holdout(tmp_path,monkeypatch):
     monkeypatch.setattr(exp,"_evaluate",guard)
     with pytest.raises(ValueError,match="evidence differs"):
         exp.evaluate(root,bad)
+
+
+def test_scope_runtime_tampering_blocks_reconstruction(tmp_path,monkeypatch):
+    root=tmp_path/"curve"
+    root.mkdir()
+    spec=exp.scope(("stages",),(2,3),2,1,7)
+    spec["runtime"]["replay"]["device"]="cuda"
+    ident=ReasoningArtifacts(root).save(exp.KIND,dict(scope=spec,games={},holdout_evaluated=False,promotion=False))
+    monkeypatch.setattr(exp,"_build",lambda *a:pytest.fail("Invalid scope reconstructed"))
+    with pytest.raises(ValueError,match="scope or runtime"):
+        exp.evaluate(root,ident)
