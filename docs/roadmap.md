@@ -171,3 +171,34 @@ Native hardware, provider and unseen-game validation remain separate qualificati
 Release 0.9.0 completes the qualification infrastructure, not game mastery. The full public benchmark in PR #73 CI qualified 0 of 6 games. Next priorities: improve exploration and long-horizon credit assignment, learn transferable policies with native feedback, qualify real model providers and supervised native hardware, then independently evaluate unseen games. A 1.0 release should be evidence-gated rather than inferred from feature completion.
 
 Integration feedback F10–F12: bounded structured-output fallback, profile reasoning controls, adaptive completion budgets and capability-specific decision prompts/normalization. Real provider compatibility/latency measurements remain required. See [reasoning gateway](reasoning-gateway.md).
+
+## Multi-algorithm comparison v2 (planned #76–80)
+
+The gateway compatibility follow-up #75 is merged independently of this milestone.
+The v1 qualification commands and 0/6 result remain unchanged.
+
+| PR | Target | Acceptance |
+|---|---|---|
+| #76 | Repeated multi-algorithm qualification | Matched native action/episode budgets, split-disjoint public repetitions, development-only selection, frozen-policy digest replay, coverage and abstention diagnostics |
+| #77 | Novelty-driven exploration | State/action novelty, bounded persistent search and loop avoidance; matched-budget development comparison |
+| #78 | Long-horizon credit | Multi-step targets, replay sampling and temporal representation; independent sparse reward comparison |
+| #79 | Transferable visual hierarchy | Relative/semantic representations and native-evidence validated transfer |
+| #80 | Unified learner | Adaptive strategy and curriculum integration, dashboard and fresh independent qualification |
+
+#81 is reserved for explicit release preparation. No qualification result is
+guaranteed. The comparison v2 uses new public split seed ranges, two seeds per
+split per repetition, and legal preplayed board openings with distinct initial
+frames across splits. This is a changed fixture, not a retroactive correction
+of the v1 board result. Other mechanics and seeded control mappings are unchanged.
+Four classical learners are dependency-free; optional CPU DQN (key-only)
+and actor-critic are explicitly selected. Actor updates require native terminal
+episodes; DQN accepts nonterminal step-limit transitions. Training budgets
+are matched by maximum episodes and actions, not compute time or actual steps.
+Coverage counts are exact-frame/action diagnostics, not semantic state or
+continuous action-space coverage. Repetitions use disjoint public seed pairs,
+not a statistical guarantee or secret test. Only the development-selected
+algorithm per game is evaluated on holdout. Its policy digest and all
+training/development results must reproduce before any holdout access.
+The stored artifact is a reproducibility manifest, not a deployable neural
+checkpoint. Qualification requires the existing native gate in every repetition;
+same-start overlap is reported and still fails the gate.

@@ -1,0 +1,352 @@
+"""Versioned, repeated, development-selected public reference comparisons.
+
+No live input, remote models, promotion or game-state access by policies.
+The v1 suite remains unchanged. V2 artifacts pin exact reproducible policy
+digests; evaluation reconstructs and verifies all training/development
+evidence before accessing any holdout seed.
+"""
+from dataclasses import asdict
+from hashlib import sha256
+import json
+from pathlib import Path
+import random
+import sys
+from tempfile import TemporaryDirectory
+
+from PIL import __version__ as pillow_version
+
+from .actions import capabilities_for
+from .algorithms import create_algorithm
+from .benchmarks import RandomBaseline
+from .core import Skill
+from .credit import CreditPolicy, returns
+from .engine import run_episode
+from .qualification import GAMES as V1_GAMES, _pass
+from .reasoning_artifacts import ReasoningArtifacts
+from .storage import Profile, canonical
+from .tictactoe import TicTacToe
+
+KIND = "genre-qualification-v2"
+CLASSICAL = ("finite-v1", "adaptive-v1", "relative-v1", "credit-v1")
+NEURAL = ("dqn-v1", "actor-critic-v1")
+ALGORITHMS = CLASSICAL + NEURAL
+
+
+class OpeningBoard(TicTacToe):
+    """Same rules, disjoint legal two-ply openings for each public split."""
+
+    def reset(self, seed):
+        super().reset(seed)
+        group = min(seed // 100_000_000, 2)
+        first = self.rng.choice(tuple(range(group * 3, group * 3 + 3)))
+        second = self.rng.choice(tuple(i for i in range(9) if i != first))
+        self.board[first], self.board[second] = "X", "O"
+
+
+GAMES = dict(V1_GAMES, board=(OpeningBoard, V1_GAMES["board"][1]))
+# New public seed ranges, not the previously inspected v1 ranges.
+SEEDS = {split: tuple(range(offset + 10_000, offset + 10_006))
+         for split, offset in (("train", 0), ("development", 100_000_000),
+                               ("holdout", 200_000_000))}
+
+
+def _digest(value):
+    return sha256(canonical(value).encode()).hexdigest()
+
+
+def scope(games, algorithms, episodes, steps, repetitions):
+    for items, options in ((games, GAMES), (algorithms, ALGORITHMS)):
+        if (type(items) not in (tuple, list) or not items or
+                any(type(x) is not str or x not in options for x in items)
+                or len(set(items)) != len(items)):
+            raise ValueError("Invalid comparison selection")
+    if (type(episodes) is not int or not 2 <= episodes <= 16
+            or type(steps) is not int or not 1 <= steps <= 40
+            or type(repetitions) is not int or not 1 <= repetitions <= 3):
+        raise ValueError("Invalid comparison budget")
+    runtime = dict(python=list(sys.version_info[:3]), pillow=pillow_version)
+    if any(a in NEURAL for a in algorithms):
+        try:
+            import torch
+        except ModuleNotFoundError as exc:
+            if exc.name != "torch":
+                raise
+            raise ValueError("Install cv-play[neural] for neural comparison") from None
+        runtime.update(torch=str(torch.__version__), threads=torch.get_num_threads(),
+                       interop_threads=torch.get_num_interop_threads())
+    return dict(schema_version=2, games=list(games), algorithms=list(algorithms),
+                episodes=episodes, steps=steps, repetitions=repetitions,
+                runtime=runtime, public_reference=True,
+                seeds={split: list(seeds[:2 * repetitions]) for split, seeds in SEEDS.items()})
+
+
+def _seeds(spec, split, repetition):
+    return spec["seeds"][split][2 * repetition:2 * repetition + 2]
+
+
+def _run(factory, goal, profile, seed, steps, *, model=None, skills=(), learn=False,
+         transitions=False):
+    env = factory()
+    try:
+        env.reset(seed)
+    except BaseException:
+        env.close()
+        raise
+    result = run_episode(env, profile, model, goal, skills=skills, learn=learn,
+                         mode="train" if learn else "evaluate", max_steps=steps,
+                         expected_capabilities=capabilities_for(factory), refresh_unchanged=True)
+    if result.unknown_rewards or result.http_requests:
+        raise ValueError("Comparison requires native offline feedback")
+    path = profile.root / "sessions" / result.session
+    events = [json.loads(line) for line in (path / "events.jsonl").read_text(
+        encoding="utf-8").splitlines()]
+    requests = [e for e in events if e["event"] == "action_request"]
+    outcomes = [e for e in events if e["event"] == "action_result"]
+    if len(requests) != result.steps or len(outcomes) != result.steps:
+        raise ValueError("Incomplete comparison recording")
+    states = {result.initial_frame}
+    actions = set()
+    pairs = set()
+    replay = []
+    for i, (request, outcome) in enumerate(zip(requests, outcomes)):
+        if (request["step"] != i or outcome["step"] != i
+                or outcome["reward_source"] != "native" or outcome["reward"] is None):
+            raise ValueError("Invalid comparison evidence")
+        before, after = request["before"][:-4], outcome["after"][:-4]
+        key = request["key"]
+        states.update((before, after))
+        actions.add(key)
+        pairs.add((before, key))
+        if transitions:
+            from .replay import Transition, _frame
+            replay.append(Transition(result.session, i,
+                                     _frame(path, request["before"], before),
+                                     _frame(path, outcome["after"], after), key,
+                                     outcome["reward"], "native", outcome["terminal"]))
+    if (sum(o["reward"] for o in outcomes) != (result.reward or 0)
+            or bool(outcomes and outcomes[-1]["terminal"]) != result.terminal):
+        raise ValueError("Comparison result differs from recorded outcomes")
+    row = asdict(result)
+    del row["session"]
+    stop = next((e["reason"] for e in events if e["event"] == "stop"), None)
+    row.update(seed=seed, unique_frames=len(states), unique_actions=len(actions),
+               unique_state_actions=len(pairs), abstained=stop in ("no unambiguous skill", "agent stopped"),
+               stop_reason=stop or ("terminal" if result.terminal else "step_budget"))
+    return row, replay
+
+
+def _fit(name, algorithm, spec, repetition):
+    factory, goal = GAMES[name]
+    caps = capabilities_for(factory)
+    steps, episodes = spec["steps"], spec["episodes"]
+    seeds = _seeds(spec, "train", repetition)
+    if algorithm == "dqn-v1" and (caps.extended or not caps.keys):
+        return None, dict(status="unsupported", reason="DQN requires key-only capabilities")
+    rows, updates = [], 0
+    values = {}
+    rng = random.Random(30_000 + repetition)
+    if algorithm in CLASSICAL[:3]:
+        policy = create_algorithm(algorithm)
+    elif algorithm == "dqn-v1":
+        from .dqn import DQNTrainer, EpsilonPolicy, BATCH
+        policy = create_algorithm("neural-v1", keys=caps.keys, seed=30_000 + repetition, device="cpu")
+        trainer = DQNTrainer(policy)
+        replay = []
+        replay_bytes = 0
+    elif algorithm == "actor-critic-v1":
+        from .actor_critic import ActorCriticTrainer, SamplingActor
+        policy = create_algorithm(algorithm, capabilities=caps, seed=30_000 + repetition, device="cpu")
+        trainer = ActorCriticTrainer(policy)
+    with TemporaryDirectory(prefix="cv-play-comparison-train-") as root:
+        profile = Profile(Path(root))
+        profile.bind_environment(name)
+        for i in range(episodes):
+            if algorithm == "credit-v1":
+                model = CreditPolicy(values, rng.randrange(10**9), training=True)
+            elif algorithm == "dqn-v1":
+                model = EpsilonPolicy(policy, rng, max(.05, 1 - i / max(1, episodes * .7)))
+            elif algorithm == "actor-critic-v1":
+                model = SamplingActor(policy, rng)
+            else:
+                model = policy
+            row, batch = _run(factory, goal, profile, seeds[i % len(seeds)], steps,
+                              model=model, learn=True, transitions=algorithm == "dqn-v1")
+            rows.append(row)
+            if algorithm == "credit-v1":
+                if len(model.trials) != row["steps"]:
+                    raise ValueError("Incomplete credit feedback")
+                estimates = returns(model.trials) if model.trials else None
+                if estimates is not None:
+                    for key, value in estimates:
+                        total, count = values.get(key, (0., 0))
+                        values[key] = (total + value, count + 1)
+                    updates += 1
+            elif algorithm == "dqn-v1":
+                replay_bytes += sum(len(t.before) + len(t.after) for t in batch)
+                if replay_bytes > 32 * 1024 * 1024:
+                    raise ValueError("Comparison replay byte budget exceeded")
+                replay.extend(batch)
+                if replay:
+                    trainer.update(rng.sample(replay, min(BATCH, len(replay))))
+                    updates += 1
+            elif algorithm == "actor-critic-v1":
+                if model.pending is not None or len(model.trials) != row["steps"]:
+                    raise ValueError("Incomplete actor feedback")
+                # The existing actor contract accepts only complete episodes.
+                if row["terminal"] and model.trials:
+                    trainer.update([model.trials])
+                    updates += 1
+        if algorithm in CLASSICAL[:3]:
+            raw = [s.to_dict() for s in profile.candidates()]
+            size = len(raw)
+            frozen = ("skills", raw)
+        elif algorithm == "credit-v1":
+            raw = [[state, action, total, count] for (state, action), (total, count)
+                   in sorted(values.items())]
+            size = len(raw)
+            frozen = ("credit", raw)
+        else:
+            raw = policy.export_state()
+            size = sum(len(v) for v in raw.values())
+            frozen = ("neural", policy)
+    return frozen, dict(status="trained", policy_sha256=_digest(raw), policy_size=size,
+                        updates=updates, training=rows)
+
+
+def _arguments(frozen, seed, caps):
+    kind, raw = frozen
+    if kind == "skills":
+        skills = [Skill.parse(s) for s in raw]
+        for skill in skills:
+            caps.authorize(skill.action)
+        return dict(skills=skills)
+    if kind == "credit":
+        return dict(model=CreditPolicy({(s, a): (t, n) for s, a, t, n in raw}, seed))
+    if kind == "neural":
+        return dict(model=raw)
+    raise ValueError("Unknown frozen comparison policy")
+
+
+def _evaluate(name, frozen, spec, repetition, split):
+    factory, goal = GAMES[name]
+    caps = capabilities_for(factory)
+    rows = {arm: [] for arm in ("empty", "candidate", "random")}
+    with TemporaryDirectory(prefix="cv-play-comparison-eval-") as root:
+        profile = Profile(Path(root))
+        for index, seed in enumerate(_seeds(spec, split, repetition)):
+            arms = tuple(rows)
+            shift = index % len(arms)
+            for arm in arms[shift:] + arms[:shift]:
+                args = (_arguments(frozen, seed, caps) if arm == "candidate" else
+                        dict(model=RandomBaseline(seed)) if arm == "random" else {})
+                row, _ = _run(factory, goal, profile, seed, spec["steps"], **args)
+                rows[arm].append(row)
+            if len({values[-1]["initial_frame"] for values in rows.values()}) != 1:
+                raise ValueError("Comparison initial observations differ")
+    summary = {}
+    for arm, values in rows.items():
+        n = len(values)
+        native = [r for r in values if r["reward"] is not None]
+        summary[arm] = dict(
+            episodes=n, native_reward_episodes=len(native),
+            terminal_rate=sum(r["terminal"] for r in values) / n,
+            positive_terminal_rate=sum(r["terminal"] and r["reward"] is not None
+                                       and r["reward"] > 0 for r in values) / n,
+            mean_reward=sum(r["reward"] for r in native) / len(native) if native else None,
+            mean_steps=sum(r["steps"] for r in values) / n,
+            abstention_rate=sum(r["abstained"] for r in values) / n,
+            mean_unique_frames=sum(r["unique_frames"] for r in values) / n,
+            mean_unique_actions=sum(r["unique_actions"] for r in values) / n,
+            mean_unique_state_actions=sum(r["unique_state_actions"] for r in values) / n)
+    return dict(split=split, results=rows, summary=summary)
+
+
+def _frames(report):
+    return {r["initial_frame"] for rows in report["results"].values() for r in rows}
+
+
+def _rank(repetitions):
+    # Qualification gate first; then positive terminal rate, then native
+    # returns. Abstentions with unknown total get no reward advantage.
+    summaries = [r["development"]["summary"]["candidate"] for r in repetitions]
+    return (sum(r["development_pass"] for r in repetitions),
+            sum(s["positive_terminal_rate"] for s in summaries),
+            sum(s["mean_reward"] if s["mean_reward"] is not None else -1e6 for s in summaries))
+
+
+def _build(spec):
+    records, selected_policies = {}, {}
+    for name in spec["games"]:
+        candidates, policies = {}, {}
+        for algorithm in spec["algorithms"]:
+            reports, frozen_runs = [], []
+            for repetition in range(spec["repetitions"]):
+                frozen, row = _fit(name, algorithm, spec, repetition)
+                if frozen is None:
+                    reports.append(row)
+                    continue
+                dev = _evaluate(name, frozen, spec, repetition, "development")
+                overlap = len({r["initial_frame"] for r in row["training"]} & _frames(dev))
+                reports.append(dict(row, development=dev, train_development_overlap=overlap,
+                                    development_pass=overlap == 0 and _pass(dev)))
+                frozen_runs.append(frozen)
+            candidates[algorithm] = reports
+            if len(frozen_runs) == spec["repetitions"]:
+                policies[algorithm] = frozen_runs
+        # Compare algorithms only within the same game and budget. Stable
+        # order breaks ties; no holdout is touched by this decision.
+        selected = max(policies, key=lambda a: _rank(candidates[a])) if policies else None
+        records[name] = dict(algorithms=candidates, selected=selected)
+        selected_policies[name] = policies.get(selected, [])
+    return records, selected_policies
+
+
+def train_comparison(root, *, games=tuple(GAMES), algorithms=CLASSICAL,
+                     episodes=4, steps=24, repetitions=3):
+    spec = scope(games, algorithms, episodes, steps, repetitions)
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=False)
+    games_report, _ = _build(spec)
+    payload = dict(scope=spec, games=games_report, holdout_evaluated=False, promotion=False)
+    ident = ReasoningArtifacts(root).save(KIND, payload)
+    return dict(artifact=ident, **payload)
+
+
+def evaluate_comparison(root, ident):
+    payload = ReasoningArtifacts(root).load(KIND, ident)
+    spec = payload["scope"]
+    if (set(payload) != {"scope", "games", "holdout_evaluated", "promotion"}
+            or spec != scope(spec["games"], spec["algorithms"], spec["episodes"],
+                             spec["steps"], spec["repetitions"])
+            or payload["holdout_evaluated"] is not False or payload["promotion"] is not False):
+        raise ValueError("Comparison scope differs")
+    records, policies = _build(spec)
+    if records != payload["games"]:
+        raise ValueError("Comparison training or development evidence differs")
+    # Verify ALL games before accessing ANY holdout seed.
+    output = {}
+    for name, record in records.items():
+        selected = record["selected"]
+        reports = []
+        if selected is not None:
+            # Account for initial frames inspected by every candidate/run,
+            # not just the selected learner.
+            seen = set()
+            for runs in record["algorithms"].values():
+                for run in runs:
+                    if run["status"] == "trained":
+                        seen.update(r["initial_frame"] for r in run["training"])
+                        seen.update(_frames(run["development"]))
+            for repetition, frozen in enumerate(policies[name]):
+                dev = record["algorithms"][selected][repetition]
+                holdout = _evaluate(name, frozen, spec, repetition, "holdout")
+                overlap = len(seen & _frames(holdout))
+                reports.append(dict(holdout=holdout, holdout_initial_frame_overlap=overlap,
+                                    development_pass=dev["development_pass"],
+                                    qualified=dev["development_pass"] and overlap == 0 and _pass(holdout)))
+        output[name] = dict(selected=selected, repetitions=reports,
+                            qualified=bool(reports) and all(r["qualified"] for r in reports))
+    return dict(artifact=ident, games=output, total_games=len(output),
+                qualified_games=sum(r["qualified"] for r in output.values()),
+                holdout_evaluated=True, promotion=False, public_reference=True,
+                cross_game_reward_aggregation=False)
