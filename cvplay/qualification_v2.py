@@ -29,7 +29,7 @@ from .tictactoe import TicTacToe
 KIND = "genre-qualification-v2"
 CLASSICAL = ("finite-v1", "adaptive-v1", "relative-v1", "credit-v1")
 NEURAL = ("dqn-v1", "actor-critic-v1")
-ALGORITHMS = CLASSICAL + NEURAL
+ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",)
 
 
 class OpeningBoard(TicTacToe):
@@ -167,6 +167,9 @@ def _fit(name, algorithm, spec, repetition):
     with TemporaryDirectory(prefix="cv-play-comparison-train-") as root:
         profile = Profile(Path(root))
         profile.bind_environment(name)
+        if algorithm == "novelty-v1":
+            from .novelty import NoveltyExplorer
+            policy = NoveltyExplorer(profile, name, caps)
         for i in range(episodes):
             if algorithm == "credit-v1":
                 model = CreditPolicy(values, rng.randrange(10**9), training=True)
@@ -205,7 +208,7 @@ def _fit(name, algorithm, spec, repetition):
                 if row["terminal"] and model.trials:
                     trainer.update([model.trials])
                     updates += 1
-        if algorithm in CLASSICAL[:3]:
+        if algorithm in CLASSICAL[:3] or algorithm == "novelty-v1":
             raw = [s.to_dict() for s in profile.candidates()]
             size = len(raw)
             frozen = ("skills", raw)
@@ -219,7 +222,8 @@ def _fit(name, algorithm, spec, repetition):
             size = sum(len(v) for v in raw.values())
             frozen = ("neural", policy)
     return frozen, dict(status="trained", policy_sha256=_digest(raw), policy_size=size,
-                        updates=updates, training=rows)
+                        updates=updates, training=rows,
+                        **({"novelty": policy.diagnostics()} if algorithm == "novelty-v1" else {}))
 
 
 def _arguments(frozen, seed, caps):

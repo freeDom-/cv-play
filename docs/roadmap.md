@@ -202,3 +202,22 @@ training/development results must reproduce before any holdout access.
 The stored artifact is a reproducibility manifest, not a deployable neural
 checkpoint. Qualification requires the existing native gate in every repetition;
 same-start overlap is reported and still fails the gate.
+
+### Novelty exploration (#77)
+
+Opt-in `novelty-v1` comparison candidate: quantized spatial fingerprints, bounded
+state/action visitation counts and recent-repeat tie breaking, existing authorized
+visual/temporal action enumeration, and transactional SQLite memory stored with
+episode evidence. Positive counts require native feedback; novelty is not a reward.
+Frozen candidates use the existing exact visual skill predicates and native evidence
+gate. The default v2 algorithm set and earlier artifacts remain unchanged.
+
+Compare explicitly on matched public train/development budgets:
+
+```sh
+cv-play --profile NEW_PROFILE qualification-compare-train --algorithms finite-v1 adaptive-v1 relative-v1 credit-v1 novelty-v1
+```
+
+Coarse fingerprints can alias distinct states; memory caps stop exploration rather
+than silently evicting records. Counts are exploration diagnostics, not semantic
+coverage or demonstrated generalization. No native desktop activation or promotion.
