@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.10.0 adds reasoning-gateway compatibility, novelty-driven exploration, multi-step neural credit, relational transfer candidates and durable adaptive public qualification. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.12.0 adds temporal visual DQN, PPO with truncated trajectory learning, empirical model-based RL, resource-admitted batched DQN training and fresh development-only learning search. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -475,3 +475,20 @@ Holdout requires explicit authorization and replays all training/development
 evidence before accessing any holdout seed. A completed evaluation may qualify
 zero games. See [release notes](docs/releases/v0.10.0.md) for measured results
 and limitations.
+
+
+### Learning experiments in v0.12.0
+
+- [Recorded visual objectives](docs/visual-objectives.md), [lifecycle recognition](docs/visual-lifecycle.md), [supervised exploration](docs/visual-exploration.md) and [operator demonstrations](docs/operator-demonstrations.md) remain available from v0.11.0.
+- The opt-in v2 comparison candidates now include temporal-dqn-v1,
+  temporal-control-v1, ppo-v1, model-based-v1 and td-control-v1.
+- [Accelerated DQN](docs/accelerated-training.md) collects verified
+  neural-chain rollouts with shared batched inference and optional explicit
+  CUDA FP16/BF16 training.
+- [Fresh learning search](docs/learning-search.md) compares bounded
+  hyperparameter configurations and evaluates development-selected policies
+  on reserved public seeds, separately for reference and external games.
+
+See [v0.12.0 release notes](docs/releases/v0.12.0.md) for measured evidence.
+This remains a research preview; native Windows and GPU performance,
+unseen-game learning and automatic live promotion are not qualified.
