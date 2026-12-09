@@ -29,3 +29,10 @@ does not access development or holdout seeds, automatically promote a policy,
 or support exact mixed-precision optimizer recovery. CUDA-specific regression
 tests run only where actual compatible hardware is present. CPU CI must not
 be represented as measured CUDA validation.
+
+Review: missing gradients are errors, never silently counted as FP16
+overflow; only actually nonfinite scaled gradients may skip an optimizer
+step. Release the frozen collection copy before updating and checksum the
+verified imported transition identities. A fully exploratory serial/batched
+regression checks arrival-order-independent sampling. General exact replay
+across devices, batch scheduling and precision modes is not claimed.

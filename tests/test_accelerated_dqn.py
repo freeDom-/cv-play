@@ -82,3 +82,15 @@ def test_actual_cuda_update(precision):
         trainer.update(batch())
     assert trainer.base.updates>0
     assert all(p.dtype==torch.float32 and p.device.type=="cuda" for p in policy.network.parameters())
+
+
+def test_fully_exploratory_batch_seed_independent_of_worker_count(tmp_path):
+    from cvplay.batched_inference import collect_training_batch
+    from cvplay.parallel import _comparable
+    policy=create_algorithm("neural-v1",keys=CAPS.keys,seed=8)
+    policy.network.requires_grad_(False).eval()
+    a=collect_training_batch(tmp_path/"serial",policy,workers=1,episodes=2,
+                             batch_size=1,seed=17,offset=0,epsilon=1.)
+    b=collect_training_batch(tmp_path/"batch",policy,workers=2,episodes=2,
+                             batch_size=2,seed=17,offset=0,epsilon=1.)
+    assert _comparable(a)==_comparable(b)

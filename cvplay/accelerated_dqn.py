@@ -85,8 +85,10 @@ class AcceleratedTrainer:
             if not torch.isfinite(loss).item():
                 raise ValueError("Nonfinite accelerated loss")
             self.scaler.scale(loss).backward()
+            if any(p.grad is None for p in net.parameters()):
+                raise ValueError("Missing accelerated gradient")
             self.scaler.unscale_(self.base.optimizer)
-            finite=all(p.grad is not None and torch.isfinite(p.grad).all().item() for p in net.parameters())
+            finite=all(torch.isfinite(p.grad).all().item() for p in net.parameters())
             if not finite:
                 if self.precision!="fp16":
                     raise ValueError("Nonfinite accelerated gradients")
@@ -155,6 +157,7 @@ def train(root,*,episodes=16,workers=2,batch_size=2,seed=0,device="cpu",precisio
                                          offset=offset,epsilon=epsilon)
         if collected["model_sha256"]!=state_digest(policy):
             raise ValueError("Training policy changed during batched collection")
+        del frozen
         items=_batch_rows(path,collected)
         used+=sum(len(t.before)+len(t.after) for t in items)
         if not items or used>REPLAY_BYTES:
@@ -163,6 +166,7 @@ def train(root,*,episodes=16,workers=2,batch_size=2,seed=0,device="cpu",precisio
         metrics=[trainer.update(rng.sample(replay,min(BATCH,len(replay))))
                  for _ in range(UPDATES_PER_GROUP)]
         reports.append(dict(offset=offset,model_sha256=collected["model_sha256"],
+                            recording_sha256=sha256(canonical([t.describe() for t in items]).encode()).hexdigest(),
                             epsilon=epsilon,training_seed=collected["training_seed"],
                             native_returns=[r["reward"] for r in collected["episodes"]],
                             transitions=len(items),inference_calls=collected["inference_calls"],
@@ -176,7 +180,8 @@ def train(root,*,episodes=16,workers=2,batch_size=2,seed=0,device="cpu",precisio
                   episodes=episodes,max_steps=2,workers=workers,batch_size=batch_size,
                   allocation=allocation,replay_transitions=len(replay),
                   replay_bytes=used,reports=reports,optimizer=trainer.diagnostics(),
-                  native_only=True,holdout_evaluated=False)
+                  native_only=True,holdout_evaluated=False,
+                  exact_reproducibility_claim=False)
     ident=NeuralCheckpoints(profile,GAME).save(policy,training)
     return dict(checkpoint=ident,training=training,seconds=time.monotonic()-started,
                 cuda_executed=device=="cuda",promotion=False,holdout_evaluated=False,
