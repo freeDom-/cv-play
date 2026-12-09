@@ -6,7 +6,6 @@ are committed together with the replay manifest and cursor. No implicit
 rollouts, holdout access, live input or policy promotion.
 """
 from contextlib import closing
-from hashlib import sha256
 from pathlib import Path
 import json
 import platform
@@ -77,6 +76,18 @@ def _meta(meta):
             or not DIGEST.fullmatch(meta["initial_state_sha256"])):
         raise ValueError("Invalid continual replay scope or runtime")
     validate_seed(meta["seed"])
+    from .neural_training import GAMES
+    from .neural import ENCODER
+    from .actions import capabilities_for
+    scope=meta["scope"]
+    game=scope.get("environment")
+    if type(game) is not str or game not in GAMES:
+        raise ValueError("Invalid continual replay environment")
+    caps=capabilities_for(GAMES[game][0])
+    if (caps.extended or not caps.keys or game=="actor-challenge"
+            or scope!=dict(schema_version=1,algorithm="neural-v1",encoder=ENCODER,
+                          environment=game,capabilities=caps.describe())):
+        raise ValueError("Invalid continual replay capabilities")
     stages=meta["stages"]
     if type(stages) is not list or not 1<=len(stages)<=MAX_STAGES:
         raise ValueError("Invalid continual stage count")
@@ -224,7 +235,7 @@ class ContinualDQN:
             entries.append(entry)
         meta["stages"].append(dict(sessions=entries,updates=updates))
         self._save(revision,checksum,ident,meta,trainer,rng)
-        return self.status()
+        return dict(self.status(),source_revalidated=True)
 
     def advance(self,source,*,updates=1):
         if type(updates) is not int or not 1<=updates<=MAX_ADVANCE:
@@ -236,11 +247,15 @@ class ContinualDQN:
         _,items=self._replay(source,meta)
         for _ in range(min(updates,target-meta["cursor"])):
             trainer.update(rng.sample(items,min(BATCH,len(items))))
+            # Fail before persisting a nonfinite optimizer/model boundary.
+            # The numeric restore validates weights, Adam moments and RNG.
+            next_ident,next_data=checkpoint(trainer,rng)
+            restore(next_ident,next_data,expected_keys=trainer.policy.keys)
             meta["cursor"]+=1
             ident=self._save(revision,checksum,ident,meta,trainer,rng)
             checksum=digest(meta)
             revision+=1
-        return self.status()
+        return dict(self.status(),source_revalidated=True)
 
     def status(self):
         revision,_,ident,meta,trainer,_=self._load()

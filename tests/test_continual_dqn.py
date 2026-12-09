@@ -105,3 +105,25 @@ def test_corrupt_metadata_and_separate_store(tmp_path):
         db.execute("UPDATE state SET metadata='{}'")
     with pytest.raises(ValueError,match="checksum"):
         run.status()
+
+
+def test_failed_update_preserves_completed_boundary(tmp_path,monkeypatch):
+    from cvplay.dqn import DQNTrainer
+    source=tmp_path/"source"
+    sessions=recordings(source)
+    run=ContinualDQN.create(tmp_path/"run",source,sessions[:1],updates=4)
+    reference=ContinualDQN.create(tmp_path/"reference",source,sessions[:1],updates=4)
+    reference.advance(source,updates=4)
+    real=DQNTrainer.update
+    def fail_after_step(self,batch):
+        result=real(self,batch)
+        if self.updates==2:
+            raise RuntimeError("Injected interrupted update")
+        return result
+    monkeypatch.setattr(DQNTrainer,"update",fail_after_step)
+    with pytest.raises(RuntimeError,match="interrupted"):
+        run.advance(source,updates=4)
+    assert run.status()["metadata"]["cursor"]==1
+    monkeypatch.setattr(DQNTrainer,"update",real)
+    ContinualDQN(run.root).advance(source,updates=4)
+    assert run.status()==reference.status()

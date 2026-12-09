@@ -34,3 +34,12 @@ checkpoint. Source seeds are not guaranteed disjoint from public evaluation
 seeds; the command does not claim independent holdout qualification.
 No live game actions, automatic promotion, AMP continuation or cross-game
 replay. Actual learning improvement requires separate controlled evaluation.
+
+Review: validate persisted environment/encoder/action scope against the actual
+registered neural registry; verify a candidate numeric checkpoint roundtrips
+before committing each updated boundary. A fault-injection regression raises
+after the second optimizer step and confirms that reopening resumes from the
+first committed step and reproduces uninterrupted training. Source revalidation
+is reported for explicit successful append/advance operations, not status-only
+reads. Checkpoint writes and source verification have overhead; this is a
+correctness-focused CPU path, not a throughput optimization.
