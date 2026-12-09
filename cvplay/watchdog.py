@@ -3,7 +3,9 @@
 The monitor has no input authority. It can latch stop after lost heartbeats or
 parent exit; it cannot release a key held by an abruptly killed process.
 """
+import errno
 import multiprocessing as mp
+import sys
 from pathlib import Path
 import shutil
 import tempfile
@@ -11,6 +13,8 @@ import threading
 import time
 
 from .integration import stop_requested
+
+_WINDOWS=sys.platform=="win32"
 
 
 def _latch(path):
@@ -27,7 +31,8 @@ def _retry_io(operation,deadline):
         try:
             return operation()
         except PermissionError as exc:
-            if getattr(exc,"winerror",None) not in (5,32,33):
+            if (getattr(exc,"winerror",None) not in (5,32,33) and
+                    not (_WINDOWS and exc.errno==errno.EACCES)):
                 raise
             remaining=deadline-time.monotonic()
             if remaining<=0:
