@@ -473,3 +473,18 @@ continual versus fresh-stage optimizer controls and equal evaluation
 budgets. All stages and development results reconstruct before frozen
 holdout curves. CI measures two registered reference adapters; no
 qualification, cross-game reward aggregation or automatic promotion.
+
+## Learning effectiveness and independent validation (#100–105, v0.14.0 target)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #100 | Active experience collection | Paired guided/uniform exploration, native replay, coverage diagnostics |
+| #101 | Longer-budget learning comparison | Explicit matched update/collection budgets, learning curves and independent frozen controls |
+| #102 | Unfamiliar-game and visual-variation evaluation | Reserved adapter/variant scope, separate native outcomes, no unseen commercial-game claim |
+| #103 | Durable training orchestration | Explicit resource and stage limits, recovery/cancel boundaries, verified persisted state |
+| #104 | Dashboard and deployment readiness | Existing UI styles, diagnostic visibility, installation/compatibility/security regressions |
+| #105 | Release | Review, seven green jobs, measured evidence, exact release publication |
+
+#100 adds [active native experience collection](active-collection.md) with
+two opt-in DQN comparison candidates. No reward shaping, default suite
+changes or live action authority.

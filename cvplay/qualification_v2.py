@@ -29,8 +29,9 @@ from .tictactoe import TicTacToe
 KIND = "genre-qualification-v2"
 CLASSICAL = ("finite-v1", "adaptive-v1", "relative-v1", "credit-v1")
 TEMPORAL = ("temporal-dqn-v1", "temporal-control-v1")
-NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1", "ppo-v1") + TEMPORAL
-DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1") + TEMPORAL
+from .active_collection import ALGORITHMS as ACTIVE
+NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1", "ppo-v1") + TEMPORAL + ACTIVE
+DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1") + TEMPORAL + ACTIVE
 RELATIONAL = ("relational-v1", "relational-transfer-v1")
 MODEL_BASED = ("model-based-v1", "td-control-v1")
 ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",) + RELATIONAL + MODEL_BASED
@@ -195,6 +196,10 @@ def _fit(name, algorithm, spec, repetition, *, registry=None, hyperparameters=No
         else:
             policy = create_algorithm("neural-v1", keys=caps.keys, seed=30_000 + repetition, device="cpu")
             trainer = DQNTrainer(policy,**hp)
+        if algorithm in ACTIVE:
+            from .active_collection import CollectionLedger
+            collector = CollectionLedger(caps,guided=algorithm==ACTIVE[0])
+            action_rng = random.Random(40_000+repetition)
         replay = []
         replay_bytes = 0
         windows = []
@@ -222,6 +227,8 @@ def _fit(name, algorithm, spec, repetition, *, registry=None, hyperparameters=No
                                          source=source_values, source_blocked=source_blocked)
             elif algorithm == "credit-v1":
                 model = CreditPolicy(values, rng.randrange(10**9), training=True)
+            elif algorithm in ACTIVE:
+                model = collector.episode(policy,action_rng.randrange(10**9),max(.05,1-i/max(1,episodes*.7)))
             elif algorithm in TEMPORAL:
                 model = policy.episode(rng=rng, epsilon=max(.05, 1 - i / max(1, episodes * .7)))
             elif algorithm in DQN_ALGORITHMS:
@@ -257,6 +264,8 @@ def _fit(name, algorithm, spec, repetition, *, registry=None, hyperparameters=No
                         values[key] = (total + value, count + 1)
                     updates += 1
             elif algorithm in DQN_ALGORITHMS:
+                if algorithm in ACTIVE:
+                    row["collection"]=collector.commit(model,batch,step_budget=steps)
                 replay_bytes += sum(len(t.before) + len(t.after) for t in batch)
                 if replay_bytes > 32 * 1024 * 1024:
                     raise ValueError("Comparison replay byte budget exceeded")
@@ -325,6 +334,7 @@ def _fit(name, algorithm, spec, repetition, *, registry=None, hyperparameters=No
                         **({"temporal": dict(stack=3, distinct_history=algorithm == TEMPORAL[0],
                                             replay_items=len(replay))} if algorithm in TEMPORAL else {}),
                         **({"ppo": trainer.diagnostics()} if algorithm == "ppo-v1" else {}),
+                        **({"collection": collector.diagnostics()} if algorithm in ACTIVE else {}),
                         **({"model_based": policy.diagnostics()} if algorithm in MODEL_BASED else {}),
                         **({"relational": dict(source=source_report, source_proposals=source_proposals,
                                                source_authority="candidate-only",
