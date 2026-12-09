@@ -28,8 +28,9 @@ from .tictactoe import TicTacToe
 
 KIND = "genre-qualification-v2"
 CLASSICAL = ("finite-v1", "adaptive-v1", "relative-v1", "credit-v1")
-NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1")
-DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1")
+TEMPORAL = ("temporal-dqn-v1", "temporal-control-v1")
+NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1") + TEMPORAL
+DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1") + TEMPORAL
 RELATIONAL = ("relational-v1", "relational-transfer-v1")
 ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",) + RELATIONAL
 
@@ -174,8 +175,13 @@ def _fit(name, algorithm, spec, repetition):
         policy = create_algorithm(algorithm)
     elif algorithm in DQN_ALGORITHMS:
         from .dqn import DQNTrainer, EpsilonPolicy, BATCH
-        policy = create_algorithm("neural-v1", keys=caps.keys, seed=30_000 + repetition, device="cpu")
-        trainer = DQNTrainer(policy)
+        if algorithm in TEMPORAL:
+            from .temporal_dqn import TemporalPolicy, TemporalTrainer, episode_transitions
+            policy = TemporalPolicy(caps.keys, 30_000 + repetition, temporal=algorithm == TEMPORAL[0])
+            trainer = TemporalTrainer(policy)
+        else:
+            policy = create_algorithm("neural-v1", keys=caps.keys, seed=30_000 + repetition, device="cpu")
+            trainer = DQNTrainer(policy)
         replay = []
         replay_bytes = 0
         windows = []
@@ -197,6 +203,8 @@ def _fit(name, algorithm, spec, repetition):
                                          source=source_values, source_blocked=source_blocked)
             elif algorithm == "credit-v1":
                 model = CreditPolicy(values, rng.randrange(10**9), training=True)
+            elif algorithm in TEMPORAL:
+                model = policy.episode(rng=rng, epsilon=max(.05, 1 - i / max(1, episodes * .7)))
             elif algorithm in DQN_ALGORITHMS:
                 model = EpsilonPolicy(policy, rng, max(.05, 1 - i / max(1, episodes * .7)))
             elif algorithm == "actor-critic-v1":
@@ -231,7 +239,15 @@ def _fit(name, algorithm, spec, repetition):
                         update_windows(trainer, prioritized_sample(windows, rng, min(BATCH, len(windows))))
                         updates += 1
                 else:
-                    replay.extend(batch)
+                    if algorithm in TEMPORAL:
+                        items = episode_transitions(batch) if batch else ()
+                        expected = [(tuple(sha256(png).hexdigest() for png in item.before),item.native.action)
+                                    for item in items]
+                        if model.audit != expected:
+                            raise ValueError("Temporal decision history differs from recorded replay")
+                        replay.extend(items)
+                    else:
+                        replay.extend(batch)
                     if replay:
                         trainer.update(rng.sample(replay, min(BATCH, len(replay))))
                         updates += 1
@@ -260,7 +276,7 @@ def _fit(name, algorithm, spec, repetition):
         else:
             raw = policy.export_state()
             size = sum(len(v) for v in raw.values())
-            frozen = ("neural", policy)
+            frozen = ("temporal" if algorithm in TEMPORAL else "neural", policy)
     return frozen, dict(status="trained", policy_sha256=_digest(raw), policy_size=size,
                         updates=updates, training=rows,
                         **({"novelty": policy.diagnostics()} if algorithm == "novelty-v1" else {}),
@@ -268,6 +284,8 @@ def _fit(name, algorithm, spec, repetition):
                            multi_step=sum(len(w.transitions) > 1 for w in windows),
                            terminal_windows=sum(w.last.terminal for w in windows))}
                            if algorithm == "dqn-nstep-v1" else {}),
+                        **({"temporal": dict(stack=3, distinct_history=algorithm == TEMPORAL[0],
+                                            replay_items=len(replay))} if algorithm in TEMPORAL else {}),
                         **({"relational": dict(source=source_report, source_proposals=source_proposals,
                                                source_authority="candidate-only",
                                                blocked_source_actions=len(source_blocked))}
@@ -286,6 +304,10 @@ def _arguments(frozen, seed, caps):
     if kind == "relational":
         from .relational_learning import RelationalPolicy, restore_values
         return dict(model=RelationalPolicy(restore_values(raw), seed))
+    if kind == "temporal":
+        if caps.extended or caps.keys != raw.keys:
+            raise ValueError("Frozen temporal policy scope differs")
+        return dict(model=raw.episode())
     if kind == "neural":
         return dict(model=raw)
     raise ValueError("Unknown frozen comparison policy")
@@ -294,7 +316,7 @@ def _arguments(frozen, seed, caps):
 def _evaluate(name, frozen, spec, repetition, split):
     factory, goal = GAMES[name]
     caps = capabilities_for(factory)
-    initial_digest = _digest(frozen[1].export_state()) if frozen[0] == "neural" else None
+    initial_digest = _digest(frozen[1].export_state()) if frozen[0] in ("neural", "temporal") else None
     rows = {arm: [] for arm in ("empty", "candidate", "random")}
     with TemporaryDirectory(prefix="cv-play-comparison-eval-") as root:
         profile = Profile(Path(root))
@@ -308,7 +330,7 @@ def _evaluate(name, frozen, spec, repetition, split):
                 rows[arm].append(row)
             if len({values[-1]["initial_frame"] for values in rows.values()}) != 1:
                 raise ValueError("Comparison initial observations differ")
-    if frozen[0] == "neural" and initial_digest != _digest(frozen[1].export_state()):
+    if frozen[0] in ("neural", "temporal") and initial_digest != _digest(frozen[1].export_state()):
         raise ValueError("Frozen neural policy changed during evaluation")
     summary = {}
     for arm, values in rows.items():
