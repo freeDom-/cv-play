@@ -1,0 +1,71 @@
+name: Publish cv-play 0.9.0
+on:
+  push:
+    branches:
+      - release/publish-0.9.0
+    paths:
+      - .github/workflows/publish-0.9.0.yml
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: freeDom-/cv-play
+      TARGET: 29a406f22941c47c5b54c86f3d7f618bf87198b3
+      REVIEWED: 7c72a1ab51a311c14459f41c62cdba25dc7efdb1
+    steps:
+      - name: Verify release and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/pulls/72" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/72" --jq .merge_commit_sha)" = 1ff8224600e1f4c3324a4f707d97c28f4047a770
+          test "$(gh api "repos/$GH_REPO/pulls/73" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/73" --jq .merge_commit_sha)" = d06d6d66f655c299199c300d29a9a1ac37d35be5
+          test "$(gh api "repos/$GH_REPO/pulls/74" --jq .merged)" = true
+          test "$(gh api "repos/$GH_REPO/pulls/74" --jq .merge_commit_sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$REVIEWED" --jq .tree.sha)"
+          test "$(gh api "repos/$GH_REPO/actions/runs/48252568997" --jq .head_sha)" = "$REVIEWED"
+          test "$(gh api "repos/$GH_REPO/actions/runs/48252568997" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/48252568997/jobs" --jq '[.jobs[] | select(.conclusion=="success")] | length')" = 7
+          test "$(gh api "repos/$GH_REPO/contents/pyproject.toml?ref=$TARGET" --jq .content | base64 -d | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')" = 0.9.0
+          test "$(gh api "repos/$GH_REPO/contents/cvplay/__init__.py?ref=$TARGET" --jq .content | base64 -d | python -c 'import ast,sys; print(next(ast.literal_eval(n.value) for n in ast.parse(sys.stdin.read()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="__version__" for t in n.targets)))')" = 0.9.0
+          cat > /tmp/notes.md <<'NOTES'
+          ## Production-readiness and qualification foundations
+
+          This release contains merged PRs #69–73, with version metadata and qualification results synchronized in PR #74.
+
+          - #69: pinned build backend, deterministic archive member contents, clean wheel and source installation checks on Linux and Windows.
+          - #70: conservative CPU/memory estimates, opt-in automatic worker allocation and explicit CUDA admission without silent fallback.
+          - #71: bounded workspace inventory, advisory lease, verified SQLite/file backups, new-directory restoration and non-destructive retention planning.
+          - #72: six public reference genres with frozen declarative candidates, paired empty/random comparisons, native outcomes and independent training/development replay before holdout.
+          - #73: absolute HTTP request-read deadline, malformed header rejection, disconnection handling, fault injection, local API/capture diagnostics and full six-genre benchmark execution.
+
+          ## Getting started
+
+          Install with `python -m pip install .`, then run `cv-play serve` for the local workspace. New CLI commands include `resource-plan`, `workspace-storage`, `qualification-train`, `qualification-evaluate` and `system-qualify`. See README for operation-specific arguments.
+
+          ## Verified results and limitations
+
+          All seven release CI jobs passed, including Linux/Windows Python 3.11/3.13, clean wheel/source installation, Chromium smoke, Docker isolation, external games, CPU neural learning and local system diagnostics. Archive member contents are checked within one environment, not claimed byte-identical across platforms.
+
+          The full public benchmark qualified **0 of 6 games**. Frozen declarative candidates abstained on all reserved episodes; the board fixture also reported initial-frame overlap. Successful execution of the benchmark is not successful learning or evidence of game mastery. See PR #73 CI and docs/status.md for the result.
+
+          This is a local research preview, not production certification. Resource estimates are not OS-enforced quotas; retention does not automatically delete data. External CLI writers must be stopped before workspace maintenance. Actual GPU, interactive native Windows, physical controller, external-provider and previously unseen commercial-game qualification remain open.
+
+          Distribution and runtime both report 0.9.0.
+          NOTES
+          if gh api "repos/$GH_REPO/git/ref/tags/v0.9.0" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.9.0" --jq .object.sha)" = "$TARGET"
+          fi
+          if ! gh release view v0.9.0 >/dev/null 2>&1; then
+            gh release create v0.9.0 --target "$TARGET" --title "cv-play 0.9.0 — Production-readiness and qualification foundations" --latest --notes-file /tmp/notes.md
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.9.0" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v0.9.0
+          gh release view v0.9.0 --json url,tagName,isDraft,isPrerelease
