@@ -90,3 +90,54 @@ def test_no_observation_before_reset():
             env.observe()
     finally:
         env.close()
+
+
+@pytest.mark.parametrize("game",list(EXTERNAL_GAMES))
+def test_paired_external_comparison(tmp_path,game):
+    from cvplay.external_comparison import train_comparison,evaluate_comparison
+    root=tmp_path/"comparison"
+    trained=train_comparison(root,game,episodes=4,steps=24,authorize=True)
+    assert not trained["holdout_evaluated"]
+    assert set(trained["training"])=={"exact-credit","coarse-credit"}
+    assert all(len(arm["training"])==4 for arm in trained["training"].values())
+    exact,coarse=(trained["training"][a] for a in ("exact-credit","coarse-credit"))
+    assert exact["represented_state_actions"]==exact["observed_state_actions"]
+    assert coarse["represented_state_actions"]<=coarse["observed_state_actions"]
+    result=evaluate_comparison(root,trained["artifact"],authorize=True)
+    assert result["holdout_evaluated"] and not result["promotion"]
+    assert not result["generalization_claim"] and not result["cross_game_reward_aggregation"]
+    summary=result["holdout"]["summary"]
+    assert set(summary)=={"exact-credit","coarse-credit","random"}
+    assert all(arm["episodes"]==4 for arm in summary.values())
+    for arm in result["holdout"]["results"].values():
+        assert [row["seed"] for row in arm]==result["scope"]["seeds"]["holdout"]
+        assert all(not row["unknown_rewards"] and not row["http_requests"] for row in arm)
+    if game=="external-frozen-lake":
+        assert result["holdout_initial_frame_overlap"]>0
+        assert not result["initial_frames_disjoint"]
+    print("EXTERNAL_COMPARISON",game,json.dumps({
+        "training_accepted":{a:r["accepted_episodes"] for a,r in trained["training"].items()},
+        "development":trained["development"]["summary"],"holdout":summary,
+        "holdout_overlap":result["holdout_initial_frame_overlap"]},sort_keys=True))
+
+
+def test_external_comparison_replays_before_holdout(tmp_path,monkeypatch):
+    from cvplay import external_comparison as compare
+    from cvplay.reasoning_artifacts import ReasoningArtifacts
+    root=tmp_path/"comparison"
+    with pytest.raises(ValueError,match="authorization"):
+        compare.train_comparison(root,"external-frozen-lake")
+    assert not root.exists()
+    trained=compare.train_comparison(root,"external-frozen-lake",episodes=2,steps=3,authorize=True)
+    payload=ReasoningArtifacts(root).load(compare.KIND,trained["artifact"])
+    payload["training"]["exact-credit"]["policy_size"]+=1
+    bad=ReasoningArtifacts(root).save(compare.KIND,payload)
+    original=compare._evaluate
+    def guard(spec,policies,split):
+        assert split!="holdout"
+        return original(spec,policies,split)
+    monkeypatch.setattr(compare,"_evaluate",guard)
+    with pytest.raises(ValueError,match="evidence differs"):
+        compare.evaluate_comparison(root,bad,authorize=True)
+    with pytest.raises(ValueError,match="authorization"):
+        compare.evaluate_comparison(root,trained["artifact"])

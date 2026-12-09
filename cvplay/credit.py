@@ -106,6 +106,9 @@ class CreditPolicy:
         self.visits = Counter()
         self.trials = []
 
+    def state_key(self, obs):
+        return obs.digest
+
     def decide(self, obs, allowed_keys, history, goal):
         return self.decide_action(obs, ActionCapabilities(tuple(allowed_keys)), history, goal)
 
@@ -113,7 +116,7 @@ class CreditPolicy:
         pool = action_pool(obs, caps)
         if not pool:
             return Decision(None)
-        state = obs.digest
+        state = self.state_key(obs)
         def score(action):
             key = (state, action.key)
             total, count = self.values.get(key, (0.0, 0))
@@ -133,7 +136,7 @@ class CreditPolicy:
     def observe_outcome(self, obs, action, outcome, reward_source):
         if not self.training or len(self.trials) >= MAX_STEPS:
             raise RuntimeError("Unexpected trajectory feedback")
-        self.trials.append(Trial(obs.digest, action.key, outcome.reward, reward_source, outcome.terminal))
+        self.trials.append(Trial(self.state_key(obs), action.key, outcome.reward, reward_source, outcome.terminal))
 
     observe_action_outcome = observe_outcome
 
