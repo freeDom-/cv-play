@@ -494,3 +494,8 @@ predeclared longer collection horizons, persistent native replay and
 optimizer state, identical minibatch sizes and update counts, all-stage
 frozen evaluation against uniform, initial and random controls.
 CPU research path; no guaranteed playing-strength or wall-time advantage.
+
+#102 adds [reserved adapter and visual variation probes](active-transfer.md)
+with exact key scope, final frozen source checkpoints, all-source replay
+before target access, paired native random controls and no target updates.
+Reserved registered adapters are not genuinely unseen commercial games.
