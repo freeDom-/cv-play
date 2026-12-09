@@ -52,3 +52,25 @@ def test_heartbeat_owner_and_idempotent_close():
         assert errors==["Heartbeat must come from the session owner"]
     monitor.close()
     assert monitor.stopped()
+
+
+def test_windows_sharing_violation_retry_is_bounded():
+    from cvplay.watchdog import _retry_io
+    calls=[]
+    def transient():
+        calls.append(1)
+        if len(calls)<3:
+            error=PermissionError("sharing violation")
+            error.winerror=32
+            raise error
+        return "heartbeat"
+    assert _retry_io(transient,time.monotonic()+.2)=="heartbeat"
+    assert len(calls)==3
+    def permanent():
+        error=PermissionError("sharing violation")
+        error.winerror=32
+        raise error
+    with pytest.raises(PermissionError):
+        _retry_io(permanent,time.monotonic())
+    with pytest.raises(PermissionError):
+        _retry_io(lambda: (_ for _ in ()).throw(PermissionError("other error")),time.monotonic()+.2)
