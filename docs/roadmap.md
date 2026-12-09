@@ -352,3 +352,24 @@ human recording and proof of successful gameplay remain distinct.
 ### v0.11.0 external comparison (#86)
 
 Paired actual Gymnasium experiments compare exact visual credit and quantized visual credit under the same budgets, with a seeded random evaluation baseline and frozen training/development replay before holdout. See [external comparison](external-comparison.md). Results are diagnostic, not cross-game qualification or native desktop validation.
+
+## Learning effectiveness and neural acceleration (#88–93, v0.12.0 target)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #88 | Causal temporal visual representation | Episode-isolated stacks and sequence replay; equal-architecture repeated-current control; reproducible matched comparison |
+| #89 | PPO with truncated trajectory learning | Native reward and correct termination/bootstrap, clipped updates, paired evaluation |
+| #90 | Model-based reinforcement learning | Bounded learned transitions, uncertainty-aware candidate planning, native evaluation |
+| #91 | CUDA, batched rollouts and mixed precision | Explicit device admission, resource limits, CPU compatibility, honest hardware evidence |
+| #92 | Automated tuning and independent evaluation | Development-only search, fresh heldout experiments, report all negative outcomes and compute budgets |
+| #93 | Release | Review, seven green CI jobs, measured results, release metadata and publication |
+
+#88 adds opt-in temporal-dqn-v1 and temporal-control-v1 in qualification v2.
+The three-frame history is oldest to newest, repeated initial frame at
+episode start, advanced for both greedy and epsilon-random decisions. Replay
+constructs identical causal stacks from contiguous recorded native transitions;
+nonterminal step-limit truncations bootstrap. Both arms share architecture,
+initialization, training budget and target synchronization; the control repeats
+the current frame three times. No recurrent state, native desktop input,
+standalone optimizer recovery or positive qualification claim. Existing
+default algorithms, v3 selection and prior artifact behavior remain unchanged.
