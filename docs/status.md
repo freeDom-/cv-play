@@ -354,3 +354,8 @@ for selected configurations, native returns, budgets and caveats.
 ## v0.13.0 — Persistent knowledge and continual learning
 
 PRs #94–98 passed all seven CI jobs and merged. The reviewed #98 neural CPU experiment reproduced the staged continual/fresh DQN comparisons. Neither continual candidate achieved a positive holdout terminal; no continual advantage was established. Existing six-genre qualification remains 0/6. See [release notes](releases/v0.13.0.md) for all measured stage curves, actual costs and split-overlap limitations. CPU exact resume requires the original verified source recordings; continuous resets are offline-only.
+
+
+## v0.14.0 — Learning effectiveness and independent validation
+
+PRs #100–104 passed all seven CI jobs and merged. The final reviewed #104 neural CPU job reported 130 passed and three skipped CUDA tests. In the matched longer-budget experiment both DQN arms solve Stages 4/4 at the final checkpoint, guided reaching that result earlier; Stages initial frames overlap across splits. Both reach 2/4 positive holdout terminals on Platformer. In the separate shorter transfer probe, guided solves the original and inset Stages conditions but fails the palette cycle; no positive terminal occurs on reserved Platformer. Existing six-genre qualification remains 0/6. See [measured release notes](releases/v0.14.0.md). Per-game recovery, resource admission and dashboard controls are bounded CPU research tools, not native desktop or hard-quota validation.
