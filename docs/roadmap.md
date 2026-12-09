@@ -139,3 +139,15 @@ Native Windows input, actual endpoints and physical controllers require separate
 | #61 | Adaptive strategy | Development-only curriculum, transfer and algorithm decisions with independent frozen evaluation |
 
 Keep native provenance, no automatic approval of generated code, and no holdout-based selection. Release 0.7.0 covers these bounded offline learning foundations. Exact whole-episode/GPU recovery, continuous native learning and general game mastery remain open. Next milestone: application service and graphical UI.
+
+## Application service and UI increments #63–67 (v0.8.0 target)
+
+| PR | Target | Acceptance |
+|---|---|---|
+| #63 | Local application API | Versioned loopback API, session token, origin/host checks, bounded requests and cooperative jobs |
+| #64 | Game library and configuration | Isolated managed profiles, capability scope, model metadata and responsive local UI |
+| #65 | Training dashboard | Bounded existing learning/training workflow, durable progress and explicit pause/cancel |
+| #66 | Live supervision | Fresh preview, native opt-in authorization, cooperative stop and watchdog reliability |
+| #67 | Knowledge and replay | Read-only evidence, policy history and bounded validated recording review |
+
+No external bind, arbitrary commands, browser-supplied code, implicit network requests or automatic native input. Real interactive desktop validation remains an operator task.
