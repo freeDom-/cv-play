@@ -272,6 +272,7 @@ class Handler(BaseHTTPRequestHandler):
         self._read_lock=threading.Lock()
         self._read_done=False
         self._read_expired=False
+        self._read_until=time.monotonic()+self.read_deadline
         self._read_timer=threading.Timer(self.read_deadline,self._expire_read)
         self._read_timer.daemon=True
         self._read_timer.start()
@@ -288,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _complete_read(self):
         with self._read_lock:
-            if self._read_expired:
+            if self._read_expired or time.monotonic()>=self._read_until:
                 raise TimeoutError("Request read deadline exceeded")
             self._read_done=True
             self._read_timer.cancel()
@@ -324,8 +325,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Referrer-Policy","no-referrer")
         self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            # A disconnect or expired read must not produce a second response.
+            self.close_connection=True
 
     def dispatch(self,method):
         try:

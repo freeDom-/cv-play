@@ -31,7 +31,7 @@ def test_absolute_request_deadline(tmp_path,monkeypatch,body):
                         break
                 except socket.timeout:
                     continue
-                except (ConnectionResetError,BrokenPipeError):
+                except OSError:
                     disconnected=True
                     break
             assert disconnected
@@ -46,7 +46,8 @@ def test_ambiguous_request_headers(tmp_path):
                  f"Authorization: Bearer {server.token}\r\n"
                  "Content-Length: 0\r\nContent-Length: 4\r\n\r\n")
             conn.sendall(raw.encode())
-            assert b" 400 " in conn.recv(4096).split(b"\r\n")[0]
+            with conn.makefile("rb") as response:
+                assert b" 400 " in response.readline()
         assert request(server,"GET","/api/v1/status",headers={"Expect":"100-continue"})[0]==417
 
 
@@ -58,3 +59,18 @@ def test_system_qualification_metrics():
     assert report["capture"]["captures"]==3
     with pytest.raises(ValueError):
         qualify_system(requests=True)
+
+
+def test_read_completion_rejects_elapsed_deadline_even_if_timer_is_late():
+    import threading
+    from unittest.mock import Mock
+    handler=Handler.__new__(Handler)
+    handler._read_lock=threading.Lock()
+    handler._read_done=False
+    handler._read_expired=False
+    handler._read_until=time.monotonic()-1
+    handler._read_timer=Mock()
+    with pytest.raises(TimeoutError):
+        handler._complete_read()
+    assert not handler._read_done
+    handler._read_timer.cancel.assert_not_called()

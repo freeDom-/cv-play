@@ -2,6 +2,7 @@
 import http.client
 import json
 import math
+from statistics import median
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
@@ -14,7 +15,7 @@ from .capture_stream import capture_demo
 def _latency(values):
     ordered=sorted(values)
     return dict(samples=len(ordered),minimum_ms=ordered[0],
-                median_ms=ordered[(len(ordered)-1)//2],
+                median_ms=median(ordered),
                 p95_ms=ordered[math.ceil(.95*len(ordered))-1],
                 maximum_ms=ordered[-1])
 
