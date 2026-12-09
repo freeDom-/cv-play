@@ -21,6 +21,20 @@ def _latch(path):
         pass
 
 
+def _retry_io(operation,deadline):
+    """Retry only Windows sharing/access violations, without extending deadline."""
+    while True:
+        try:
+            return operation()
+        except PermissionError as exc:
+            if getattr(exc,"winerror",None) not in (5,32,33):
+                raise
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                raise
+            time.sleep(min(.005,remaining))
+
+
 def _monitor(root, timeout):
     root = Path(root)
     sentinel = root/"stop"
@@ -35,7 +49,7 @@ def _monitor(root, timeout):
         while not stop_requested(sentinel):
             if not parent.is_alive():
                 break
-            current = heartbeat.read_text(encoding="ascii")
+            current = _retry_io(lambda:heartbeat.read_text(encoding="ascii"),deadline)
             now = time.monotonic()
             if now >= deadline:
                 break
@@ -111,7 +125,8 @@ class Watchdog:
         try:
             pending.write_text(str(self.counter),encoding="ascii")
             # Atomic replacement prevents torn heartbeat reads.
-            pending.replace(self.root/"heartbeat")
+            _retry_io(lambda:pending.replace(self.root/"heartbeat"),
+                      time.monotonic()+min(.1,self.timeout_ms/4000))
         except OSError:
             _latch(self.stop_file)
             raise
