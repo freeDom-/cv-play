@@ -1,0 +1,307 @@
+"""Local-only HTTP application boundary; no remote input or arbitrary execution."""
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import hmac
+import json
+import re
+import secrets
+import threading
+import time
+import uuid
+
+from . import __version__
+from .storage import canonical
+
+MAX_BODY=32768
+MAX_RESPONSE=2*1024*1024
+MAX_JOBS=64
+ID=re.compile(r"[a-f0-9]{32}")
+
+
+def unique_fields(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON field")
+        result[key]=value
+    return result
+
+
+class Busy(RuntimeError):
+    pass
+
+
+class JobQueue:
+    """One trusted in-process worker; cooperative cancellation, no auto-restart.
+
+    The registry is process-local; persistent learning state belongs to the
+    underlying training stores, not to this execution status.
+    """
+    def __init__(self):
+        self.lock=threading.RLock()
+        self.jobs={}
+        self.active=None
+        self.closed=False
+
+    def start(self,kind,fn):
+        with self.lock:
+            if self.closed or self.active is not None:
+                raise Busy("Another application job is active")
+            if len(self.jobs)>=MAX_JOBS:
+                raise Busy("Job history is full; restart service after saving results")
+            ident=uuid.uuid4().hex
+            stop=threading.Event()
+            row=dict(id=ident,kind=kind,state="running",created=time.time(),
+                     progress={},result=None,error=None,cancel_requested=False)
+            def progress(**values):
+                # Validate before exposing data to another thread.
+                if len(canonical(values).encode())>MAX_RESPONSE//4:
+                    raise ValueError("Progress exceeds limit")
+                with self.lock:
+                    row["progress"]=json.loads(canonical(values))
+            def execute():
+                try:
+                    value=fn(stop,progress)
+                    data=canonical(value)
+                    if len(data.encode())>MAX_RESPONSE//2:
+                        raise ValueError("Job result exceeds limit")
+                    with self.lock:
+                        row.update(result=json.loads(data),state="cancelled" if stop.is_set() else "complete")
+                except BaseException as exc:
+                    with self.lock:
+                        row.update(state="failed",error=type(exc).__name__)
+                finally:
+                    with self.lock:
+                        self.active=None
+            worker=threading.Thread(target=execute,name="cv-play-job",daemon=False)
+            self.jobs[ident]=(row,stop,worker)
+            self.active=ident
+            try:
+                worker.start()
+            except BaseException:
+                self.active=None
+                del self.jobs[ident]
+                raise
+            return dict(row)
+
+    def get(self,ident):
+        with self.lock:
+            if ident not in self.jobs:
+                raise KeyError("Unknown job")
+            return json.loads(canonical(self.jobs[ident][0]))
+
+    def list(self):
+        with self.lock:
+            # Summaries only: do not multiply large results by history length.
+            return [{k:v for k,v in row.items() if k not in ("result","progress")}
+                    for row,_,_ in reversed(tuple(self.jobs.values()))]
+
+    def cancel(self,ident):
+        with self.lock:
+            row,stop,_=self.jobs[ident]
+            if row["state"]!="running":
+                raise Busy("Job is not running")
+            row["cancel_requested"]=True
+            stop.set()
+            return self.get(ident)
+
+    @contextmanager
+    def idle(self):
+        with self.lock:
+            if self.closed or self.active is not None:
+                raise Busy("Application is busy")
+            yield
+
+    def close(self):
+        with self.lock:
+            self.closed=True
+            if self.active is None:
+                return
+            row,stop,worker=self.jobs[self.active]
+            row["cancel_requested"]=True
+            stop.set()
+        worker.join()
+        
+
+class Application:
+    def __init__(self,root):
+        self.root=Path(root).resolve()
+        self.jobs=JobQueue()
+
+    def api(self,method,path,body):
+        if method=="GET" and path==["status"]:
+            with self.jobs.lock:
+                return dict(api_version=1,version=__version__,local_only=True,
+                            active_job=self.jobs.active,job_limit=MAX_JOBS)
+        if method=="GET" and path==["jobs"]:
+            return self.jobs.list()
+        if len(path) in (2,3) and path[0]=="jobs" and ID.fullmatch(path[1]):
+            if method=="GET" and len(path)==2:
+                return self.jobs.get(path[1])
+            if method=="POST" and path[2:]==["cancel"] and body=={}:
+                return self.jobs.cancel(path[1])
+        if method=="POST" and path==["diagnostics","capture"]:
+            if set(body)!={"frames","interval_ms"}:
+                raise ValueError("Expected frames and interval_ms")
+            frames,interval=body["frames"],body["interval_ms"]
+            if type(frames) is not int or not 1<=frames<=100 or type(interval) is not int or not 10<=interval<=100:
+                raise ValueError("Invalid capture diagnostic budget")
+            def task(stop,progress):
+                from .capture_stream import CaptureStream
+                from .realtime_game import RealtimeHurdles
+                stream=CaptureStream(RealtimeHurdles,interval_ms=interval,max_frames=frames,seconds=15).start()
+                sequence=0
+                try:
+                    while not stop.is_set():
+                        frame=stream.frames.read(sequence,timeout=.1)
+                        if frame:
+                            sequence=frame.sequence
+                            progress(captured=sequence,total=frames)
+                        elif stream.frames.stats()["closed"]:
+                            break
+                finally:
+                    stream.stop()
+                stats=stream.stats()
+                if stats["failed"]:
+                    raise RuntimeError("Capture diagnostic failed")
+                return stats
+            return self.jobs.start("capture-diagnostic",task)
+        raise KeyError("Unknown API route")
+
+    def close(self):
+        self.jobs.close()
+
+
+INDEX="""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cv-play</title></head><body><main><h1>cv-play application service</h1><p>Local API v1. The graphical workspace is under development.</p><p>Use the session token from the local terminal to authorize API requests.</p></main></body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version="HTTP/1.0"
+    server_version="cv-play"
+    sys_version=""
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
+    def log_message(self,*args):
+        # No tokens, query strings, screenshots or request data in logs.
+        pass
+
+    def reply(self,status,data,mime="application/json"):
+        if mime=="application/json":
+            data=canonical(data).encode()
+        elif isinstance(data,str):
+            data=data.encode()
+        if len(data)>MAX_RESPONSE:
+            status,data,mime=413,b'{"error":"Response too large"}',"application/json"
+        self.send_response(status)
+        self.send_header("Content-Type",mime)
+        self.send_header("Content-Length",str(len(data)))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def dispatch(self,method):
+        try:
+            if self.headers.get_all("Host")!=[self.server.host_header]:
+                self.reply(403,{"error":"Invalid host"});return
+            origins=self.headers.get_all("Origin",[])
+            if origins and origins!=[self.server.origin]:
+                self.reply(403,{"error":"Invalid origin"});return
+            if method=="GET" and (self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Length") not in (None,"0")):
+                self.reply(400,{"error":"GET body not supported"});return
+            if method=="GET" and self.path=="/":
+                self.reply(200,INDEX,"text/html; charset=utf-8");return
+            if not self.path.startswith("/api/v1/") or len(self.path)>256 or not re.fullmatch(r"/api/v1/[a-z0-9/-]+",self.path):
+                self.reply(404,{"error":"Unknown route"});return
+            auth=self.headers.get_all("Authorization",[])
+            if len(auth)!=1 or not hmac.compare_digest(auth[0].encode(),("Bearer "+self.server.token).encode()):
+                self.reply(401,{"error":"Authorization required"});return
+            body={}
+            if method=="POST":
+                if origins!=[self.server.origin] or self.headers.get("Transfer-Encoding") is not None:
+                    self.reply(403,{"error":"Same-origin JSON required"});return
+                lengths=self.headers.get_all("Content-Length",[])
+                if len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,6}",lengths[0]):
+                    self.reply(400,{"error":"Invalid request size"});return
+                size=int(lengths[0])
+                if size>MAX_BODY:
+                    self.reply(413,{"error":"Request too large"});return
+                if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/json":
+                    self.reply(415,{"error":"JSON required"});return
+                raw=self.rfile.read(size)
+                if len(raw)!=size:
+                    raise ValueError("Incomplete body")
+                body=json.loads(raw,object_pairs_hook=unique_fields)
+                if type(body) is not dict:
+                    raise ValueError("Expected JSON object")
+                canonical(body)
+            path=self.path[len("/api/v1/"):].split("/")
+            result=self.server.app.api(method,path,body)
+            self.reply(200,result)
+        except (ValueError,TypeError,RecursionError):
+            self.reply(400,{"error":"Invalid request"})
+        except KeyError:
+            self.reply(404,{"error":"Not found"})
+        except Busy:
+            self.reply(409,{"error":"Application busy or job not active"})
+        except (BrokenPipeError,ConnectionResetError,TimeoutError):
+            return
+        except Exception:
+            self.reply(500,{"error":"Application operation failed"})
+
+    def do_GET(self):
+        self.dispatch("GET")
+
+    def do_POST(self):
+        self.dispatch("POST")
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads=False
+    block_on_close=True
+    request_queue_size=8
+
+    def __init__(self,app,port=0):
+        if type(port) is not int or not 0<=port<=65535:
+            raise ValueError("Invalid port")
+        self.app=app
+        self.token=secrets.token_urlsafe(32)
+        self.slots=threading.BoundedSemaphore(8)
+        super().__init__(("127.0.0.1",port),Handler)
+        self.host_header=f"127.0.0.1:{self.server_port}"
+        self.origin="http://"+self.host_header
+
+    def process_request(self,request,address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request,address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self,*args):
+        try:
+            super().process_request_thread(*args)
+        finally:
+            self.slots.release()
+
+
+def serve(root,port=8765):
+    app=Application(root)
+    with Server(app,port) as server:
+        print(f"Open {server.origin}/#token={server.token}",flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            app.close()

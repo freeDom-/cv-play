@@ -45,6 +45,9 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    app=sub.add_parser("serve",help="Start local-only application service")
+    app.add_argument("--port",type=int,default=8765)
+    app.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
     strategy=sub.add_parser("strategy-train",help="Development-only curriculum and strategy selection")
     strategy.add_argument("--library",type=Path)
     strategy_eval=sub.add_parser("strategy-evaluate",help="Evaluate frozen selected strategy on holdout")
@@ -512,6 +515,13 @@ def _main(argv=None):
         model_parser.add_argument("--retries", type=int, default=None)
         model_parser.add_argument("--structured-json", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args(argv)
+    if args.command=="serve":
+        from .app_service import serve
+        try:
+            serve(args.workspace,args.port)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        return
     game = getattr(args, "game", None)
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
     if game and game != "stages" and default_profile:
