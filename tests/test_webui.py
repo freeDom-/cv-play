@@ -117,3 +117,36 @@ def test_browser_workspace(tmp_path):
             assert not errors,errors
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("CVPLAY_BROWSER_TEST")!="1",reason="Explicit browser integration required")
+def test_active_curve_dashboard_rendering(tmp_path):
+    from playwright.sync_api import sync_playwright,expect
+    ident="a"*32
+    summary={a:dict(mean_reward=0,positive_terminals=0,episodes=4) for a in ("guided","uniform","initial","random")}
+    metrics={a:dict(collection=dict(actions=12),optimizer_steps=4) for a in ("guided","uniform")}
+    report=dict(id=ident,state="ready",completed=1,total=1,error=None,holdout=None,
+                holdout_evaluated=False,games={"stages":[dict(stage=1,metrics=metrics,development=summary)]})
+    with running(tmp_path) as server,sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.route("**/api/v1/active-learning",lambda route:route.fulfill(json={
+                "available":True,"runs":[dict(id=ident,state="ready",completed=1,total=1)]}))
+            page.route("**/api/v1/active-learning/"+ident,lambda route:route.fulfill(json=report))
+            page.goto(server.origin+"/#token="+server.token)
+            expect(page.locator("#connection")).to_have_text("Local session",timeout=10000)
+            page.locator('nav [data-page="training"]').click()
+            page.locator("#active-runs button").click()
+            expect(page.locator("#active-state")).to_contain_text("ready")
+            expect(page.locator("#active-curves")).to_contain_text("guided: 0 return")
+            expect(page.locator("#active-curves")).to_contain_text("development")
+            expect(page.locator("#active-holdout")).to_be_enabled()
+            expect(page.locator("#active-advance")).to_be_disabled()
+            expect(page.locator("#active-cancel")).to_be_disabled()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            assert not errors,errors
+        finally:
+            browser.close()

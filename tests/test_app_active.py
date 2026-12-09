@@ -97,3 +97,28 @@ def test_explicit_recovery_and_cancel_only_current_job(tmp_path,neural,monkeypat
         assert recovered["state"]=="created"
     finally:
         app.close()
+
+
+def test_active_http_routes_preserve_local_boundary(tmp_path,monkeypatch):
+    from test_app_service import running,request
+    monkeypatch.setattr(app_active,"available",lambda:False)
+    with running(tmp_path) as server:
+        route="/api/v1/active-learning"
+        assert request(server,"GET",route,auth=False)[0]==401
+        assert request(server,"GET",route,headers={"Host":"attacker.example"})[0]==403
+        assert request(server,"POST",route,{},headers={"Origin":"http://evil.example"})[0]==403
+        assert request(server,"GET",route)[0]==200
+        assert request(server,"GET",route+"/../outside")[0]==404
+
+
+def test_bad_run_isolated_in_list(tmp_path,neural):
+    app=Application(tmp_path)
+    try:
+        path=app.active_learning.root/("a"*32)
+        path.mkdir()
+        (path/"active-run.sqlite3").write_bytes(b"not sqlite")
+        row=app.api("GET",["active-learning"],{})["runs"][0]
+        assert row["state"]=="unavailable"
+        assert app.api("GET",["status"],{})["local_only"]
+    finally:
+        app.close()

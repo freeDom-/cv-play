@@ -134,9 +134,16 @@ async function refreshTraining(){
     if(!qualifications.length)qualificationList.textContent="No qualification runs yet.";
     for(const row of qualifications)qualificationList.append(jobButton("Adaptive · "+row.completed+"/"+row.total,row.state,async()=>{qualificationRun=row.id;await refreshTraining();}));
     const activeList=$("active-runs");activeList.replaceChildren();
-    $("active-availability").textContent=activeRuns.available?"Optional CPU neural runtime available.":"Install cv-play[neural] to enable active learning.";
+    $("active-availability").textContent=activeRuns.available?"Optional neural package detected; CPU runtime checked before training.":"Install cv-play[neural] to enable active learning.";
     if(!activeRuns.runs.length)activeList.textContent="No active learning runs yet.";
-    for(const row of activeRuns.runs)activeList.append(jobButton("Active · "+(row.completed??"?")+"/"+(row.total??"?"),row.state,async()=>{activeRun=row.id;await refreshTraining();}));
+    for(const row of activeRuns.runs){
+        const button=jobButton("Active · "+(row.completed??"?")+"/"+(row.total??"?"),row.state,async()=>{
+            activeJob=null;$("active-cancel").disabled=true;activeRun=row.id;await refreshTraining();
+        });
+        button.disabled=row.state==="unavailable";
+        activeList.append(button);
+    }
+    if(!activeRuns.runs.some(row=>row.id===activeRun&&row.state!=="unavailable"))activeRun=null;
     const active=(await api("status")).active_job;
     if(generation!==trainingGeneration)return;
     $("active-create").disabled=!activeRuns.available||!!active;
@@ -172,7 +179,7 @@ async function refreshTraining(){
         $("qualification-result").textContent=JSON.stringify(row.games,null,2);
     }
     $("active-detail").hidden=!activeRun||!activeRuns.available;
-    activeJob=null;
+    activeJob=null;$("active-cancel").disabled=true;
     if(activeRun&&activeRuns.available){
         const row=await api("active-learning/"+activeRun);
         const job=active?await api("jobs/"+active):null;

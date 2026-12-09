@@ -1,5 +1,6 @@
 """Managed active training runs through the existing local job queue."""
 from importlib.util import find_spec
+from itertools import islice
 import sqlite3
 import uuid
 
@@ -55,7 +56,7 @@ class DashboardActive:
         if not available():
             return dict(available=False,runs=[])
         rows=[]
-        for path in self.root.iterdir():
+        for path in islice(self.root.iterdir(),MAX_RUNS+1):
             if len(rows)>=MAX_RUNS:
                 break
             if not IDENT.fullmatch(path.name):
@@ -76,7 +77,7 @@ class DashboardActive:
             from .active_experiment import scope
             spec=scope(**body)
             self._budget(spec)
-            if sum(1 for _ in self.root.iterdir())>=MAX_RUNS:
+            if sum(1 for _ in islice(self.root.iterdir(),MAX_RUNS))>=MAX_RUNS:
                 raise ValueError("Active run limit reached")
             ident=uuid.uuid4().hex
             run=cls.create(self.root/ident,**body)
