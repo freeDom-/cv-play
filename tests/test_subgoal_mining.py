@@ -148,3 +148,14 @@ def test_real_recording_memory_to_subgoal_artifact(tmp_path):
     result=mining.evaluate(training.root,development.root,root,report["artifact"],authorize=True)
     assert result["summary"]["candidate"]["positive_terminals"]>=1
     assert not result["independent_seed_claim"] and not result["promotion"]
+
+
+def test_positive_terminal_can_return_to_same_visual_state():
+    data=episodes([1,2])
+    for episode in data:
+        rows=episode["transitions"]
+        rows[-1][2]=rows[0][0]
+    assert mining._patterns(data)
+    for episode in data:
+        episode["transitions"][-1][4]=False
+    assert not mining._patterns(data)

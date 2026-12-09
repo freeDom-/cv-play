@@ -55,7 +55,7 @@ def _patterns(episodes):
             for length in range(2,min(MAX_LENGTH,end+1)+1):
                 window=rows[end-length+1:end+1]
                 if (any(r[3]<0 for r in window) or
-                        _state(window[0][0])==_state(window[-1][2])):
+                        (_state(window[0][0])==_state(window[-1][2]) and not window[-1][4])):
                     continue
                 support[_window(window)].add(episode["session"])
     ordered=sorted((p for p,sessions in support.items() if len(sessions)>=MIN_EPISODES),
