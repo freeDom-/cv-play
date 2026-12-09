@@ -455,3 +455,9 @@ native-supported sequence discovery, independent memory trajectory checks,
 frozen candidate reproduction, and observation/reward-guarded offline
 execution with actual native diagnostics and random controls. Semantic goal
 names, guaranteed seed-disjoint source data and live skills remain open.
+
+#96 adds [recoverable continual DQN](continual-dqn.md): verified append-only
+native replay manifests, completed-stage admission, atomic CPU optimizer and
+RNG update boundaries, stale-writer rejection, exact resumed training tests
+and numeric checkpoint export. Original source recordings remain required;
+no mixed-precision resume or independent source-seed claim.

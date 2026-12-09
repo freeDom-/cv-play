@@ -145,6 +145,22 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    continual_create=sub.add_parser("continual-dqn-create",help="Create a recoverable CPU DQN run from verified training sessions")
+    continual_create.add_argument("--source",type=Path,required=True)
+    continual_create.add_argument("--sessions",nargs="+",required=True)
+    continual_create.add_argument("--updates",type=int,default=8)
+    continual_create.add_argument("--seed",type=int,default=0)
+    continual_append=sub.add_parser("continual-dqn-append",help="Append a verified replay stage at a completed update boundary")
+    continual_append.add_argument("--source",type=Path,required=True)
+    continual_append.add_argument("--sessions",nargs="+",required=True)
+    continual_append.add_argument("--updates",type=int,default=8)
+    continual_advance=sub.add_parser("continual-dqn-advance",help="Perform bounded atomic native replay optimizer updates")
+    continual_advance.add_argument("--source",type=Path,required=True)
+    continual_advance.add_argument("--updates",type=int,default=1)
+    sub.add_parser("continual-dqn-status",help="Inspect durable replay and optimizer progress")
+    continual_export=sub.add_parser("continual-dqn-export",help="Export a completed stage as a numeric neural checkpoint")
+    continual_export.add_argument("--source",type=Path,required=True)
+    continual_export.add_argument("--destination",type=Path,required=True)
     subgoals=sub.add_parser("visual-subgoal-fit",help="Mine guarded visual sequence candidates from separate memory stores")
     subgoals.add_argument("--training",type=Path,required=True)
     subgoals.add_argument("--development",type=Path,required=True)
@@ -892,6 +908,31 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command.startswith("continual-dqn-"):
+        if default_profile:
+            parser.error("Specify a separate --profile for continual training")
+        try:
+            from .continual_dqn import ContinualDQN
+            run=ContinualDQN(args.profile)
+            if args.command=="continual-dqn-create":
+                report=ContinualDQN.create(args.profile,args.source,args.sessions,
+                                           updates=args.updates,seed=args.seed).status()
+            elif args.command=="continual-dqn-append":
+                report=run.append(args.source,args.sessions,updates=args.updates)
+            elif args.command=="continual-dqn-advance":
+                report=run.advance(args.source,updates=args.updates)
+            elif args.command=="continual-dqn-export":
+                report=run.export(args.source,args.destination)
+            else:
+                report=run.status()
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for continual DQN")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("visual-subgoal-fit","visual-subgoal-evaluate"):
         from .subgoal_mining import fit,evaluate
