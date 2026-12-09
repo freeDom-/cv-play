@@ -93,7 +93,10 @@ class ActiveRun:
         return run
 
     def _read(self,db):
-        row=db.execute("""SELECT CASE WHEN length(CAST(spec AS BLOB))<=? THEN spec END,checksum,state,error,artifact,
+        row=db.execute("""SELECT CASE WHEN length(CAST(spec AS BLOB))<=? THEN spec END,checksum,
+                          CASE WHEN length(state)<=32 THEN state END,
+                          CASE WHEN length(error)<=64 THEN error END,
+                          CASE WHEN length(artifact)<=64 THEN artifact END,
                           CASE WHEN length(CAST(holdout AS BLOB))<=? THEN holdout END,holdout_checksum,
                           holdout IS NOT NULL FROM run WHERE id=1""",(MAX_META,MAX_ARTIFACT_BYTES)).fetchone()
         if row is None:
@@ -114,6 +117,10 @@ class ActiveRun:
         if finished!=(state in ("ready","running-holdout","failed-holdout","complete")) or finished!=(artifact is not None):
             raise ValueError("Active run phase differs from completed boundaries")
         result=_decode(holdout,hcheck) if present else None
+        if result is not None and (type(result) is not dict or result.get("promotion") is not False
+                or result.get("holdout_evaluated") is not True or type(result.get("games")) is not dict
+                or set(result["games"])!=set(spec["games"])):
+            raise ValueError("Invalid completed active holdout report")
         return spec,state,error,artifact,games,result
 
     def status(self):
@@ -151,8 +158,11 @@ class ActiveRun:
             expected="ready" if holdout else "created"
             if current["state"]!=expected:
                 raise ValueError("Active run phase unavailable")
+            if cancelled is not None and cancelled():
+                return dict(current,cancelled=True,allocation=None)
             allocation=admission(current["spec"],memory_mib=memory_mib)
-            experiment.cancellation_point(cancelled)
+            if cancelled is not None and cancelled():
+                return dict(current,cancelled=True,allocation=allocation)
             claim="running-holdout" if holdout else "running-training"
             spec,artifact,games=self._phase(expected,claim)
             try:
@@ -161,6 +171,9 @@ class ActiveRun:
                     if payload!=dict(scope=spec,games=games,holdout_evaluated=False,promotion=False):
                         raise ValueError("Active run frozen artifact differs")
                     result=experiment.evaluate(self.root,artifact)
+                    if (result.get("holdout_evaluated") is not True or result.get("promotion") is not False
+                            or set(result["games"])!=set(spec["games"])):
+                        raise ValueError("Incomplete active holdout result")
                     data,check=_encode(experiment.summary(result))
                     with closing(self.connect(True)) as db,db:
                         db.execute("BEGIN IMMEDIATE")
@@ -188,12 +201,12 @@ class ActiveRun:
                         db.execute("UPDATE run SET state=?,artifact=? WHERE id=1",
                                    ("ready" if artifact else "created",artifact))
             except BaseException as exc:
-                next_state=("created" if not holdout and isinstance(exc,InterruptedError) else
+                next_state=("created" if not holdout and isinstance(exc,experiment.ActiveCancelled) else
                             "failed-holdout" if holdout else "failed-training")
                 with closing(self.connect(True)) as db,db:
                     db.execute("UPDATE run SET state=?,error=? WHERE id=1 AND state=?",
                                (next_state,type(exc).__name__[:64],claim))
-                if not holdout and isinstance(exc,InterruptedError):
+                if not holdout and isinstance(exc,experiment.ActiveCancelled):
                     return dict(self.status(),allocation=allocation,cancelled=True)
                 raise
             return dict(self.status(),allocation=allocation,cancelled=False)

@@ -60,9 +60,13 @@ def scope(games,horizons,episodes,updates,seed):
                 selection="none",holdout_used_for_selection=False)
 
 
+class ActiveCancelled(InterruptedError):
+    """Explicit cooperative cancellation, not an arbitrary I/O interruption."""
+
+
 def cancellation_point(cancelled):
     if cancelled is not None and cancelled():
-        raise InterruptedError("Active learning cancelled at a safe boundary")
+        raise ActiveCancelled("Active learning cancelled at a safe boundary")
 
 
 class Arm:

@@ -91,3 +91,32 @@ def test_corrupt_game_report_fails_closed(tmp_path):
         db.execute("UPDATE games SET report='{}'")
     with pytest.raises(ValueError,match="checksum"):
         run.status()
+
+
+def test_cancel_before_claim_and_arbitrary_interrupted_io(tmp_path,monkeypatch):
+    run=create(tmp_path/"run")
+    before=run.status()
+    cancelled=run.advance(cancelled=lambda:True)
+    assert cancelled["cancelled"] and run.status()==before
+    def io_error(*args,**kwargs):
+        raise InterruptedError("Unexpected I/O interruption")
+    monkeypatch.setattr(active_run.experiment,"_build_game",io_error)
+    with pytest.raises(InterruptedError,match="Unexpected"):
+        run.advance()
+    assert run.status()["state"]=="failed-training"
+
+
+def test_corrupt_frozen_artifact_blocks_holdout(tmp_path,monkeypatch):
+    run=create(tmp_path/"run",games=("stages",))
+    ready=run.advance()
+    from cvplay.reasoning_artifacts import ReasoningArtifacts
+    store=ReasoningArtifacts(run.root)
+    raw=store.load(active_run.experiment.KIND,ready["artifact"])
+    raw["games"]["stages"]["initial_sha256"]="0"*64
+    bad=store.save(active_run.experiment.KIND,raw)
+    with closing(run.connect(True)) as db,db:
+        db.execute("UPDATE run SET artifact=? WHERE id=1",(bad,))
+    monkeypatch.setattr(active_run.experiment,"evaluate",lambda *a:pytest.fail("Premature holdout"))
+    with pytest.raises(ValueError,match="artifact differs"):
+        run.advance(holdout=True)
+    assert run.status()["state"]=="failed-holdout"
