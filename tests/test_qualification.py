@@ -39,7 +39,7 @@ def test_frozen_multi_genre_qualification(tmp_path,monkeypatch):
         assert row["holdout_initial_frame_overlap"]==0
         arms=row["holdout"]["results"]
         assert all([r["seed"] for r in values]==list(SEEDS["holdout"]) for values in arms.values())
-        assert all(r["steps"]<=3 and not r["http_requests"] for values in arms.values())
+        assert all(r["steps"]<=3 and not r["http_requests"] for values in arms.values() for r in values)
 
 
 def test_fixtures_have_reachable_positive_terminal():
