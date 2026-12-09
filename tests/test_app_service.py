@@ -86,3 +86,18 @@ def test_single_job_and_cooperative_stop():
     queue.close()
     assert queue.get(row["id"])["state"]=="cancelled"
     assert queue.get(row["id"])["result"]["stopped"]
+
+
+def test_duplicate_fields_and_get_body(tmp_path):
+    with running(tmp_path) as server:
+        conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=5)
+        conn.request("POST","/api/v1/diagnostics/capture",
+                     body='{"frames":1,"frames":2,"interval_ms":10}',
+                     headers={"Authorization":"Bearer "+server.token,"Origin":server.origin,
+                              "Content-Type":"application/json"})
+        response=conn.getresponse()
+        assert response.status==400
+        response.read()
+        conn.close()
+        assert request(server,"GET","/api/v1/status",{})[0]==400
+        assert not server.app.jobs.list()

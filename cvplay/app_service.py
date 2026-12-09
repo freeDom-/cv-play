@@ -19,6 +19,15 @@ MAX_JOBS=64
 ID=re.compile(r"[a-f0-9]{32}")
 
 
+def unique_fields(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON field")
+        result[key]=value
+    return result
+
+
 class Busy(RuntimeError):
     pass
 
@@ -122,8 +131,9 @@ class Application:
 
     def api(self,method,path,body):
         if method=="GET" and path==["status"]:
-            return dict(api_version=1,version=__version__,local_only=True,
-                        active_job=self.jobs.active,job_limit=MAX_JOBS)
+            with self.jobs.lock:
+                return dict(api_version=1,version=__version__,local_only=True,
+                            active_job=self.jobs.active,job_limit=MAX_JOBS)
         if method=="GET" and path==["jobs"]:
             return self.jobs.list()
         if len(path) in (2,3) and path[0]=="jobs" and ID.fullmatch(path[1]):
@@ -204,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
             origins=self.headers.get_all("Origin",[])
             if origins and origins!=[self.server.origin]:
                 self.reply(403,{"error":"Invalid origin"});return
+            if method=="GET" and (self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Length") not in (None,"0")):
+                self.reply(400,{"error":"GET body not supported"});return
             if method=="GET" and self.path=="/":
                 self.reply(200,INDEX,"text/html; charset=utf-8");return
             if not self.path.startswith("/api/v1/") or len(self.path)>256 or not re.fullmatch(r"/api/v1/[a-z0-9/-]+",self.path):
@@ -221,12 +233,12 @@ class Handler(BaseHTTPRequestHandler):
                 size=int(lengths[0])
                 if size>MAX_BODY:
                     self.reply(413,{"error":"Request too large"});return
-                if self.headers.get_content_type()!="application/json":
+                if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/json":
                     self.reply(415,{"error":"JSON required"});return
                 raw=self.rfile.read(size)
                 if len(raw)!=size:
                     raise ValueError("Incomplete body")
-                body=json.loads(raw)
+                body=json.loads(raw,object_pairs_hook=unique_fields)
                 if type(body) is not dict:
                     raise ValueError("Expected JSON object")
                 canonical(body)
