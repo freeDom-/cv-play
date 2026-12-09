@@ -271,3 +271,34 @@ Review: retain the episode's bounded progress across the engine's sliding
 history window; block source proposals after target-native negative feedback
 even when an episode is truncated; frozen relational policies abstain unless
 a positive target-native estimate exists. Report blocked source actions.
+
+### Unified adaptive qualification (#80)
+
+Version 3 uses fresh public split seed ranges. A short-budget pilot compares
+trusted classical, novelty and relational learners and optionally CPU neural
+learners. Development uses the full action budget. The development-selected
+algorithm receives a larger-budget independent retraining round if its pilot
+does not qualify; select the better round using development evidence only.
+Report target and additional source training costs separately. This is
+adaptive budget allocation and retraining, not weight continuation or
+automatic tuning of arbitrary hyperparameters. Full-game boundaries are durable;
+interrupted claims fail closed. Reproduce all games before any authorized
+holdout, and preserve failed qualifications. No native input or promotion.
+
+```sh
+cv-play --profile NEW_PROFILE qualification-unified-create --neural
+cv-play --profile NEW_PROFILE qualification-unified-advance
+# repeat advance for each game, then explicitly authorize frozen holdout:
+cv-play --profile NEW_PROFILE qualification-unified-advance --holdout
+cv-play --profile NEW_PROFILE qualification-unified-status --game racing
+```
+
+The existing local training dashboard exposes this workflow and compact
+per-game reports. CPU jobs are serialized to bound resource use; parallel
+adaptive rollouts and recurrent observation inputs are not included.
+
+Review: workspace run listings read only bounded metadata, not every stored
+game report on each poll. Validate durable state/game boundaries and report
+byte lengths, and require the complete frozen repetition set before holdout.
+The dashboard returns compact summaries; detailed per-game evidence remains
+available through the CLI. This remains a serial CPU reference workflow.

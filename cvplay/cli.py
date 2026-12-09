@@ -69,6 +69,16 @@ def _main(argv=None):
     comparison.add_argument("--repetitions",type=int,default=3)
     comparison_eval=sub.add_parser("qualification-compare-evaluate",help="Reproduce and evaluate selected comparison policies")
     comparison_eval.add_argument("id")
+    unified=sub.add_parser("qualification-unified-create",help="Create durable adaptive public qualification")
+    unified.add_argument("--games",nargs="+",choices=("board","platformer","management","racing","rpg","strategy"),default=None)
+    unified.add_argument("--episodes",type=int,default=2)
+    unified.add_argument("--steps",type=int,default=24)
+    unified.add_argument("--repetitions",type=int,default=2)
+    unified.add_argument("--neural",action="store_true")
+    advance=sub.add_parser("qualification-unified-advance",help="Run the next game or explicitly authorized holdout")
+    advance.add_argument("--holdout",action="store_true")
+    status=sub.add_parser("qualification-unified-status",help="Read durable qualification progress")
+    status.add_argument("--game",choices=("board","platformer","management","racing","rpg","strategy"))
     storage=sub.add_parser("workspace-storage",help="Offline workspace usage, backup, verification and restore")
     storage.add_argument("operation",choices=("usage","backup","verify","restore","retention"))
     storage.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
@@ -601,6 +611,24 @@ def _main(argv=None):
                                      algorithms=args.algorithms or CLASSICAL,episodes=args.episodes,
                                      steps=args.steps,repetitions=args.repetitions)
                     if args.command=="qualification-compare-train" else evaluate_comparison(args.profile,args.id))
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
+    if args.command.startswith("qualification-unified-"):
+        from .unified_learning import UnifiedRun,GAMES
+        if args.profile.resolve()==Path(".cv-play/demo").resolve():
+            parser.error("Specify a separate unified qualification profile")
+        try:
+            if args.command=="qualification-unified-create":
+                report=UnifiedRun.create(args.profile,games=args.games or tuple(GAMES),
+                       episodes=args.episodes,steps=args.steps,repetitions=args.repetitions,
+                       neural=args.neural).status()
+            elif args.command=="qualification-unified-advance":
+                report=UnifiedRun(args.profile).advance(holdout=args.holdout)
+            else:
+                run=UnifiedRun(args.profile)
+                report=run.detail(args.game) if args.game else run.status()
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
