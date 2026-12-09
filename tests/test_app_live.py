@@ -1,0 +1,51 @@
+from PIL import Image
+from cvplay.core import Observation
+from cvplay.app_service import Application
+from test_app_service import running,request
+from test_app_training import call,wait
+
+
+def test_offline_preview_and_native_disabled(tmp_path):
+    with running(tmp_path) as server:
+        profile=call(server,"POST","profiles",{"label":"Demo","game":"stages","capabilities":None})
+        body={"profile":profile["id"],"mode":"preview","seconds":1,"window":None,"authorize":True,"catalog":[]}
+        assert request(server,"POST","/api/v1/live/start",body|{"authorize":False})[0]==400
+        job=call(server,"POST","live/start",body)
+        row=wait(server,job["id"])
+        assert row["state"]=="complete",row
+        assert row["result"]["actions"]==0 and row["progress"]["preview_jpeg"]
+        assert request(server,"GET","/api/v1/live/windows")[0]==400
+        native=call(server,"POST","profiles",{"label":"Windows","game":"windows","capabilities":{"keys":["a"],"extended":[],"buttons":[]}})
+        assert request(server,"POST","/api/v1/live/start",body|{"profile":native["id"]})[0]==400
+
+
+def test_native_session_explicit_identity_and_stop(tmp_path,monkeypatch):
+    from cvplay import app_live
+    import threading
+    entered=threading.Event()
+    calls=[]
+    monkeypatch.setattr(app_live,"supported",lambda:True)
+    monkeypatch.setattr(app_live,"FOCUS_DELAY",0)
+    monkeypatch.setattr(app_live,"window_identity",lambda hwnd:(12,34))
+    monkeypatch.setattr(app_live,"list_windows",lambda:[(5,"Mock Game")])
+    def native(profile,hwnd,caps,skills,**kwargs):
+        calls.append(kwargs)
+        kwargs["preview"](Observation.from_image(Image.new("RGB",(32,32),"red")),0)
+        entered.set()
+        assert kwargs["stop_event"].wait(5)
+        return {"actions":0,"stop":"cancelled"}
+    monkeypatch.setattr(app_live,"run_native_hybrid",native)
+    app=Application(tmp_path,enable_native=True)
+    try:
+        p=app.profiles.create({"label":"Windows","game":"windows","capabilities":{"keys":["a"],"extended":[],"buttons":[]}})
+        body={"profile":p["id"],"mode":"preview","seconds":5,"window":{"hwnd":"5","tid":12,"pid":34},"authorize":True,"catalog":[]}
+        assert app.live.windows()[0]["hwnd"]=="5"
+        job=app.live.start(body)
+        assert entered.wait(5)
+        app.jobs.cancel(job["id"])
+        app.jobs.close()
+        assert app.jobs.get(job["id"])["state"]=="cancelled"
+        assert calls[0]["expected_identity"]==(12,34) and calls[0]["preview_only"]
+        assert calls[0]["max_requests"]==0
+    finally:
+        app.close()
