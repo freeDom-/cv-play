@@ -145,6 +145,14 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    longitudinal=sub.add_parser("longitudinal-train",help="Run a predeclared progressive offline curriculum and freeze learning curves")
+    longitudinal.add_argument("--games",nargs="+",required=True)
+    longitudinal.add_argument("--horizons",type=int,nargs="+",default=[8,16,24])
+    longitudinal.add_argument("--episodes",type=int,default=4)
+    longitudinal.add_argument("--updates",type=int,default=8)
+    longitudinal.add_argument("--seed",type=int,default=7)
+    longitudinal_eval=sub.add_parser("longitudinal-evaluate",help="Reconstruct all curriculum evidence before frozen holdout curves")
+    longitudinal_eval.add_argument("id")
     continuous=sub.add_parser("continuous-offline",help="Run explicitly authorized bounded offline exploration with native-terminal resets")
     continuous.add_argument("--game",required=True)
     continuous.add_argument("--authorize",action="store_true",required=True)
@@ -914,6 +922,22 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command in ("longitudinal-train","longitudinal-evaluate"):
+        if default_profile:
+            parser.error("Specify a separate --profile for longitudinal experiments")
+        try:
+            from .longitudinal import train,evaluate
+            report=(train(args.profile,games=args.games,horizons=args.horizons,
+                          episodes=args.episodes,updates=args.updates,seed=args.seed)
+                    if args.command=="longitudinal-train" else evaluate(args.profile,args.id))
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for longitudinal experiments")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command=="continuous-offline":
         from .continuous_play import run,validate_limits
