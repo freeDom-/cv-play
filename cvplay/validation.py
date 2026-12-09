@@ -147,6 +147,8 @@ def model_validation(factory, *, authorize=False):
                     scope="synthetic-vision-endpoint",listed=report["listed"],
                     vision_probes=report["vision_probes"],action_probes=report["action_probes"],requests=report["requests"],
                     latency=report["latency"],structured_json_requested=report["structured_json_requested"],
+                    **{key:report[key] for key in ("structured_json_mode","structured_json_effective",
+                        "reasoning_effort","reasoning_backend","completion") if key in report},
                     elapsed_ms=round((time.perf_counter_ns()-started)/1e6,3))
     except Exception as exc:
         return dict(status="failed",requested=True,scope="synthetic-vision-endpoint",

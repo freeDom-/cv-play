@@ -42,7 +42,9 @@ def test_explicit_authorization_before_any_probe(monkeypatch):
 def test_model_probe_uses_synthetic_images_and_reports_timings(monkeypatch):
     model = OpenAIModel("http://localhost:9000/v1","test",max_calls=5)
     calls = []
-    def request(req):
+    def request(req, **limits):
+        if req.get_method()=="POST":
+            assert limits["attempt_limit"]>=1 and limits["end"]>0
         calls.append(req)
         model.calls += 1
         if req.get_method()=="GET":

@@ -79,7 +79,7 @@ def test_reasoning_truncation_and_shared_attempts(monkeypatch):
         completion("","length",1000,1000),completion(json.dumps({"action":CLICK}),tokens=1500,reasoning=1400)])
     decision=model.decide_action(frame(),CAPS,[],"test")
     assert decision.action.to_dict()==CLICK
-    assert [p["max_tokens"] for p in payloads]==[1000,1000,2048]
+    assert [p["max_tokens"] for p in payloads]==[1000,1000,8192]
     assert all(p["reasoning_effort"]=="low" for p in payloads)
     assert model.calls==3 and model.decisions==1 and model.token_retries==1
     assert model.telemetry()["reasoning_tokens"]==2400
@@ -171,3 +171,98 @@ def test_capability_prompt():
     assert "NEST" in prompt and "schema_version: 3" in prompt and "schema_version: 4" in prompt
     assert "schema_version: 3" not in action_system(ActionCapabilities(("a",)))
     assert "schema_version: 4" not in action_system(ActionCapabilities(("a",),("hold",)))
+
+
+def test_invalid_duplicate_is_not_hidden_by_numeric_equality():
+    raw=dict(schema_version=3,all=[CUE],action=CLICK,
+             skill=dict(SKILL,schema_version=3.0))
+    with pytest.raises(ValueError):
+        CAPS.parse_decision(raw,frame())
+
+
+def test_adaptive_ceiling_used_on_final_attempt(monkeypatch):
+    model=OpenAIModel("http://localhost:1234/v1","test",max_tokens=1000,retries=2)
+    responses=[completion("","length",1000,1000),completion("","length",2048,2048),
+               completion('{"key":"a"}',tokens=4138,reasoning=4052)]
+    payloads=mock_responses(monkeypatch,model,responses)
+    assert model.decide(frame(),("a",),[],"test").action.key=="a"
+    assert [p["max_tokens"] for p in payloads]==[1000,2048,8192]
+
+
+def test_transport_retries_consume_same_completion_budget(monkeypatch):
+    model=OpenAIModel("http://localhost:1234/v1","test",max_tokens=1000,retries=1)
+    responses=[HTTPError(model.url,429,"",{},BytesIO()),completion("","length",1000,1000)]
+    mock_responses(monkeypatch,model,responses)
+    with pytest.raises(ModelRequestError,match="finish_reason=length"):
+        model.decide(frame(),("a",),[],"test")
+    assert model.calls==2 and model.token_retries==0
+
+
+def test_local_http_gateway_full_f10_f11_f12_path(tmp_path):
+    from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+    from threading import Thread
+    from cvplay.cli import main
+    from cvplay.engine import run_episode
+    from cvplay.analysis import analyze_session
+    from cvplay.core import Outcome
+
+    payloads=[]
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+        def respond(self,status,payload):
+            body=json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def do_POST(self):
+            data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            payloads.append(data)
+            if data.get("response_format"):
+                self.respond(502,{})
+            elif data["max_tokens"]<4000:
+                self.respond(200,{"choices":[{"finish_reason":"length",
+                    "message":{"content":"","reasoning_content":"private scratchpad"}}],
+                    "usage":{"completion_tokens":1000,"completion_tokens_details":{"reasoning_tokens":1000}}})
+            else:
+                self.respond(200,{"choices":[{"finish_reason":"stop",
+                    "message":{"content":json.dumps({"schema_version":3,"all":[CUE],"action":CLICK})}}],
+                    "usage":{"completion_tokens":4100,"completion_tokens_details":{"reasoning_tokens":4000}}})
+
+    class Game:
+        allowed_keys=()
+        action_capabilities=CAPS
+        def observe(self):
+            return frame()
+        def act(self,action):
+            assert action.to_dict()==CLICK
+            return Outcome(1,True)
+        def close(self):
+            pass
+
+    server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+    thread=Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        root=tmp_path/"profile"
+        main(["--profile",str(root),"model-register","--endpoint",f"http://127.0.0.1:{server.server_port}/v1",
+              "--model","test","--structured-json-mode","auto","--max-tokens","1000",
+              "--reasoning-effort","off","--deadline","5","--retries","2"])
+        profile=Profile(root)
+        model=configured_model(profile,Namespace(endpoint=None,model=None),max_calls=3)
+        result=run_episode(Game(),profile,model,"test",max_steps=1,learn=True)
+        assert result.terminal and result.reward==1 and result.http_requests==3
+        assert model.structured_fallbacks==1 and model.token_retries==1
+        assert [p["max_tokens"] for p in payloads]==[1000,1000,8192]
+        assert all(p["chat_template_kwargs"]=={"enable_thinking":False} for p in payloads)
+        report=analyze_session(profile.root,result.session)
+        assert report["model_telemetry"]["reasoning_tokens"]==5000
+        assert report["model_telemetry"]["structured_fallbacks"]==1
+        text=(profile.root/"sessions"/result.session/"events.jsonl").read_text()
+        assert "private scratchpad" not in text
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

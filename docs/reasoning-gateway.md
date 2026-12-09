@@ -38,13 +38,18 @@ completion counters describe this process only, not a persistent provider capabi
   max 32768). --no-adaptive-tokens disables increases. A length finish is never
   executed even if the partial JSON happens to parse. Every retry consumes
   one of retries+1 physical attempts and the existing global max-calls budget.
+  Intermediate adaptive attempts increase geometrically (minimum 2048), while
+  the final available attempt uses the configured ceiling. If auto fallback
+  consumes one attempt, the remaining token escalation is still bounded.
   Transport retries, format fallback and token escalation share ONE logical
   completion deadline, not a new deadline per fallback. Model listing has its
   own request deadline; a training iteration/run can contain many completions.
   Blocking socket operations remain cooperative, not hard real-time interrupts.
 - **Diagnostics:** sanitized finish_reason, visible content status and numeric
   completion/reasoning tokens (when provider supplies them); normal logs never
-  store reasoning_content. Session model_telemetry records counter deltas.
+  store reasoning_content. Session model_telemetry records counter deltas,
+  including on failure; analyze exposes them. Integration validation reports
+  effective structured mode and completion counters when available.
 - **Decision schemas:** prompts distinguish authorized legacy key taps from
   extended actions; v4 anchors are only advertised for click/drag. Known
   flattened v3, identical duplicate v3 and nested v2/null-key variants normalize

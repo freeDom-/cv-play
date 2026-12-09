@@ -76,7 +76,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 raise ValueError("Invalid demonstration recording context")
         request_start = _http_requests(model)
         from .models import OpenAIModel
-        telemetry_model = model if isinstance(model,OpenAIModel) else None
+        telemetry_model = model if issubclass(type(model),OpenAIModel) else None
         telemetry_start = telemetry_model.telemetry() if telemetry_model is not None else {}
         caps = capabilities_for(env)
         if isinstance(model, PersistentExplorer):
@@ -257,6 +257,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
     except BaseException as exc:
         try:
             if rec is not None:
+                if telemetry_model is not None:
+                    telemetry = telemetry_model.telemetry()
+                    rec.event("model_telemetry", **{k:v-telemetry_start[k] for k,v in telemetry.items() if type(v) is int},
+                              last_completion=telemetry["last_completion"] if _http_requests(model)>request_start else None)
                 rec.event("session_error", error_type=type(exc).__name__,
                           http_requests=max(0, _http_requests(model)-request_start), model_calls=calls)
         except Exception:

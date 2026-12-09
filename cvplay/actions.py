@@ -125,8 +125,13 @@ class ActionCapabilities:
             flat = dict(schema_version=3, all=raw["all"], action=raw["action"])
             # Compare validated canonical skill representations; do not silently
             # choose between differing top-level and nested proposals.
-            if "skill" in raw and raw["skill"] != flat:
-                raise ValueError("Conflicting flattened and nested skills")
+            if "skill" in raw:
+                if raw["skill"] is None:
+                    raise ValueError("Conflicting flattened and nested skills")
+                # Validate both before comparison; numeric equality can hide
+                # invalid predicate values or schema versions.
+                if ExtendedSkill.parse(raw["skill"]) != ExtendedSkill.parse(flat):
+                    raise ValueError("Conflicting flattened and nested skills")
             raw = {k:v for k,v in raw.items() if k not in ("schema_version", "all")}
             raw["skill"] = flat
         hypothesis = raw.get("hypothesis", "")

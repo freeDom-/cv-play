@@ -93,11 +93,15 @@ def action_system(capabilities):
     base += ("For an extended action, skill may be {schema_version: 3, all: "
              "[{x,y,rgb,tolerance}, ...], action: EXACT COPY of the top-level action} nested under skill, "
              "with 1 to 16 predicates. Use skill:null when uncertain. Never mix key and action schemas. ")
-    if "click" in scope["extended"] or "drag" in scope["extended"]:
-        base += ("For authorized click/drag only, a nested schema_version: 4 relative skill can use "
-                 "target: {color: [R//32,G//32,B//32], min_cells: 3, max_cells: 384}, "
-                 "and action: {kind, button} for click; drag additionally requires end_target and "
-                 "duration_ms in action. The region center(s) must resolve exactly to the proposed absolute action. ")
+    relative_kinds = [kind for kind in ("click", "drag") if kind in scope["extended"]]
+    if relative_kinds:
+        base += ("For authorized " + "/".join(relative_kinds) + " only, a nested schema_version: 4 relative skill uses "
+                 "target: {color: [R//32,G//32,B//32], min_cells: 3, max_cells: 384}. ")
+        if "click" in relative_kinds:
+            base += 'For click its action is {kind: "click", button}. '
+        if "drag" in relative_kinds:
+            base += 'For drag its action is {kind: "drag", button, duration_ms} and the skill also requires end_target. '
+        base += "The region center(s) must resolve exactly to the proposed absolute action. "
     if scope["keys"]:
         base += ("For a key TAP ONLY use the alternate envelope {key: authorized key, hypothesis: string, "
                  "skill: null or {x,y,rgb,tolerance,key}}. A nested schema_version: 2 composite key skill "
@@ -418,7 +422,9 @@ class OpenAIModel:
                 if (self.adaptive_tokens and budget < self.max_retry_tokens and
                         self.calls-start_calls < self.retries+1 and self.calls < self.max_calls and
                         time.monotonic() < deadline):
-                    budget = min(self.max_retry_tokens, max(2048, budget*2))
+                    # On the last available attempt, use the configured ceiling.
+                    left = min(self.retries+1-(self.calls-start_calls), self.max_calls-self.calls)
+                    budget = self.max_retry_tokens if left == 1 else min(self.max_retry_tokens, max(2048, budget*2))
                     self.token_retries += 1
                     continue
                 raise ModelRequestError("Model completion truncated; reduce reasoning effort or increase max_tokens; " +
