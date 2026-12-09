@@ -410,3 +410,10 @@ Record prediction agreement, support, planned actions and fallback counts
 against actual observations. Visual aliasing and empirical confidence limit
 generalization; matched episode budgets need not yield equal compute.
 No learned neural dynamics, native input or promotion.
+
+Review: supported modal edges additionally need evidence from at least two
+collected episodes, preventing a repeated loop in one episode from meeting
+the frequency gate by itself. Freeze derived planning scores and episode
+support as well as native TD values and observed counts. Check the actual
+recorded action against the estimate used by the policy. Repeated public
+seeds still do not provide calibrated or statistically independent confidence.

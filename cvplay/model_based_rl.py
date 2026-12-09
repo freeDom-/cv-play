@@ -19,6 +19,7 @@ GAMMA = .95
 ALPHA = .3
 HORIZON = 3
 MIN_SUPPORT = 3
+MIN_EPISODES = 2
 MIN_FREQUENCY = .8
 MAX_TRANSITIONS = 4096
 MAX_KEYS = 32
@@ -38,6 +39,7 @@ class Learner:
         self.caps,self.planning=caps,planning
         self.values={}
         self.outcomes=defaultdict(Counter)
+        self.episode_support=Counter()
         self.observations=0
         self.updates=0
         self.predicted=0
@@ -48,7 +50,7 @@ class Learner:
     def estimate(self,state,key):
         counts=self.outcomes.get((state,key),{})
         support=sum(counts.values())
-        if support<MIN_SUPPORT:
+        if support<MIN_SUPPORT or self.episode_support[state,key]<MIN_EPISODES:
             return None
         outcome,count=min(counts.items(),key=lambda item:(-item[1],item[0]))
         if count/support<MIN_FREQUENCY:
@@ -94,6 +96,7 @@ class Learner:
             old=self.values.get(pair,0.)
             self.values[pair]=old+ALPHA*(reward+GAMMA*future-old)
             self.outcomes[pair][after,reward,terminal]+=1
+        self.episode_support.update({(state,key) for state,key,*_ in samples})
         self.observations+=len(samples)
         self.updates+=1
         self.predicted+=model.metrics["predicted"]
@@ -105,16 +108,18 @@ class Learner:
     def snapshot(self):
         rows=[]
         for (state,key),counts in sorted(self.outcomes.items()):
-            rows.append([state,key,self.values[state,key],
+            rows.append([state,key,self.values[state,key],self.episode_support[state,key],
                          [[a,r,t,n] for (a,r,t),n in sorted(counts.items())]])
         return dict(version=1,planning=self.planning,capabilities=self.caps.describe(),
-                    observations=self.observations,rows=rows)
+                    observations=self.observations,updates=self.updates,rows=rows,
+                    plans=[[s,k,v] for (s,k),v in sorted(self.plans.items())])
 
     def diagnostics(self):
         return dict(observed_transitions=self.observations,state_actions=len(self.values),
                     supported_edges=sum(self.estimate(*pair) is not None for pair in self.outcomes),
                     planned_edges=len(self.plans),predicted=self.predicted,correct=self.correct,
                     planned_actions=self.plan_actions,horizon=HORIZON,min_support=MIN_SUPPORT,
+                    min_episodes=MIN_EPISODES,
                     min_frequency=MIN_FREQUENCY,confidence_kind="empirical_frequency_not_calibrated",
                     predicted_native_authority=False)
 
@@ -184,7 +189,8 @@ class Policy:
         predicted=correct=planned=0
         for (before,key,state,estimate,used),row in zip(self.trace,rows):
             if (before!=sha256(row.before).hexdigest() or key!=row.action
-                    or state!=visual_state(row.before)):
+                    or state!=visual_state(row.before) or estimate!=self.learner.estimate(state,key)
+                    or (used and (state,key) not in self.learner.plans)):
                 raise ValueError("Model-based proposal differs from native evidence")
             self.learner.caps.authorize(Action(key))
             after=visual_state(row.after)

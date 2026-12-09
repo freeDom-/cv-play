@@ -89,3 +89,31 @@ def test_model_based_comparison(tmp_path):
         assert not row["model_based"]["predicted_native_authority"]
     evaluated=evaluate_comparison(root,trained["artifact"])
     assert evaluated["holdout_evaluated"] and not evaluated["promotion"]
+
+
+def test_repeated_loop_in_one_episode_cannot_establish_support():
+    learner=Learner(ActionCapabilities(("a",)),planning=True)
+    model=learner.episode(2,training=True)
+    png=frame((255,0,0))
+    obs=Observation(png,0.)
+    rows,history=[],[]
+    for i in range(4):
+        action=model.decide(obs,learner.caps.keys,history,"").action
+        rows.append(Transition("a"*32,i,png,png,action.key,0.,"native",False))
+        history.append(dict(before=obs.digest,key=action.key,after=obs.digest))
+    learner.update(model,rows,step_budget=4)
+    state=visual_state(png)
+    assert learner.episode_support[state,"a"]==1
+    assert learner.estimate(state,"a") is None
+    assert learner.snapshot()["plans"]==[]
+
+
+def test_frozen_plan_digest_includes_derived_scores():
+    learner=Learner(ActionCapabilities(("a",)),planning=True)
+    for i in range(3):
+        model,rows=collect(learner,i)
+        learner.update(model,rows,step_budget=2)
+    before=learner.snapshot()
+    pair=next(iter(learner.plans))
+    learner.plans[pair]+=1.
+    assert learner.snapshot()!=before
