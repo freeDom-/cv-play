@@ -26,9 +26,16 @@ cv-play --profile NEW_ARTIFACT_PROFILE visual-lifecycle-validate ARTIFACT_ID --r
 
 Candidate menu/start, paused/resume and ended/restart actions are exact recorded
 action identities, not generated inputs. Both endpoints must be recognized,
-and at least two distinct labeled attempts per split must agree with the
-transition to playing with no contradictions. This is observational agreement,
+and at least two distinct successful attempts from different recording
+sessions per split must agree with the transition to playing, with no known
+failures or unknown outcomes for annotated source phases. Repeated decoded
+pairs cannot inflate the support; completely unannotated source phases are
+not included in this statistic. This is observational agreement,
 not proof the action caused the screen transition or a guarantee of safe
 restart. No input is dispatched, no native evidence created and no policy
 promoted. Some games lack distinguishable region inventories or have identical
 screens across splits; these fail or abstain rather than claim validation.
+
+Review: require successful observations in separate sessions, and report unknown
+outcomes separately from failures while withholding restart validation. This
+is still an operator-annotation agreement test, not a causal intervention.

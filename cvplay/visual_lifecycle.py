@@ -49,7 +49,8 @@ def parse_manifest(raw):
             if (type(row) is not dict or set(row) != {"step", "before", "after"}
                     or type(row["step"]) is not int or not 0 <= row["step"] < MAX_STEPS
                     or row["step"] in seen or all(row[k] is None for k in ("before", "after"))
-                    or any(row[k] is not None and row[k] not in PHASES for k in ("before", "after"))):
+                    or any(row[k] is not None and (type(row[k]) is not str or row[k] not in PHASES)
+                           for k in ("before", "after"))):
                 raise ValueError("Invalid lifecycle annotation")
             seen.add(row["step"])
             total += 1
@@ -82,10 +83,11 @@ def _collect(root, manifest):
             if digest in frames and frames[digest] != (feature, phase):
                 raise ValueError("Identical decoded frames have contradictory phase labels")
             frames[digest] = (feature, phase)
-        if a is not None and b is not None:
+        if a is not None:
             transitions.append((row, a, b))
     return frames, transitions, dict(meta, labeled_frames=len(frames),
-                                    labeled_transitions=len(transitions),
+                                    labeled_transitions=sum(b is not None for _, _, b in transitions),
+                                    unknown_transition_outcomes=sum(b is None for _, _, b in transitions),
                                     annotation_sha256=_digest(manifest))
 
 
@@ -144,17 +146,23 @@ def _action_stats(transitions, phase, key, prototypes):
     rows = {}
     for row, before, after in transitions:
         if before == phase and row.action == key:
-            success = (after == "playing" and
-                       predict(row.before, prototypes)["phase"] == phase and
-                       predict(row.after, prototypes)["phase"] == "playing")
-            # Duplicate pixels cannot inflate support; keep failures if any.
-            rows[row.pair] = rows.get(row.pair, True) and success
-    return dict(attempts=len(rows), successes=sum(rows.values()),
-                failures=sum(not x for x in rows.values()))
+            success = None if after is None else (
+                after == "playing" and predict(row.before, prototypes)["phase"] == phase
+                and predict(row.after, prototypes)["phase"] == "playing")
+            # A duplicate pair cannot inflate support, including across sessions.
+            # Unknown labels remain unknown; any observed failure is retained.
+            old = rows.get(row.pair)
+            if old is None or old[0] is True and success is not True or old[0] is None and success is False:
+                rows[row.pair] = (success, row.session)
+    return dict(attempts=len(rows), successes=sum(v is True for v, _ in rows.values()),
+                failures=sum(v is False for v, _ in rows.values()),
+                unknown=sum(v is None for v, _ in rows.values()),
+                successful_sessions=len({s for v,s in rows.values() if v is True}))
 
 
 def _action_pass(stats):
-    return stats["attempts"] >= MIN_ACTION_SUPPORT and stats["failures"] == 0
+    return (stats["successes"] >= MIN_ACTION_SUPPORT and stats["successful_sessions"] >= 2
+            and stats["failures"] == 0 and stats["unknown"] == 0)
 
 
 def _candidate_actions(train, dev, prototypes, gates):

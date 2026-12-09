@@ -33,9 +33,14 @@ def recording(root, marker, *, wrong_restart=False):
     return dict(schema_version=1,game="test-game",sessions=[dict(id=rec.id,log_sha256=digest,labels=labels)])
 
 
+def split(root, marker, **kwargs):
+    a,b=recording(root,marker,**kwargs),recording(root,marker+1,**kwargs)
+    return dict(a,sessions=a["sessions"]+b["sessions"])
+
+
 def test_lifecycle_fit_and_independent_restart_validation(tmp_path):
     source=tmp_path/"source"
-    train,dev,holdout=[recording(source,m) for m in (1,2,3)]
+    train,dev,holdout=[split(source,m) for m in (1,3,5)]
     report=fit(source,tmp_path/"artifact",train,dev)
     assert all(report["development_gates"].values())
     assert len(report["actions"])==3 and all(a["accepted"] for a in report["actions"])
@@ -44,7 +49,7 @@ def test_lifecycle_fit_and_independent_restart_validation(tmp_path):
     assert all(result["validated_phases"].values())
     assert all(a["validated"] for a in result["actions"])
     assert not result["native_authority"] and not result["promotion"]
-    rejected=validate(source,tmp_path/"artifact",report["artifact"],recording(source,4,wrong_restart=True))
+    rejected=validate(source,tmp_path/"artifact",report["artifact"],split(source,7,wrong_restart=True))
     assert not next(a for a in rejected["actions"] if a["from_phase"]=="ended")["validated"]
 
 
@@ -85,3 +90,24 @@ def test_no_holdout_manifest_read_before_frozen_replay(tmp_path,monkeypatch):
     monkeypatch.setattr(lifecycle,"load_manifest",lambda p:pytest.fail("Premature holdout access"))
     with pytest.raises(ValueError,match="evidence differs"):
         validate(source,root,ident,tmp_path/"holdout.json")
+
+
+def test_unknown_restart_outcome_blocks_validation(tmp_path):
+    source=tmp_path/"source"
+    train,dev,holdout=[split(source,m) for m in (1,3,5)]
+    # Unknown does not become a negative label but prevents a claim that every
+    # observed restart attempt succeeded.
+    holdout["sessions"][0]["labels"][3]["after"]=None
+    report=fit(source,tmp_path/"artifact",train,dev)
+    result=validate(source,tmp_path/"artifact",report["artifact"],holdout)
+    restart=next(a for a in result["actions"] if a["from_phase"]=="ended")
+    assert restart["holdout"]["unknown"]==1
+    assert restart["holdout"]["failures"]==0 and not restart["validated"]
+
+
+def test_single_session_cannot_validate_restart(tmp_path):
+    source=tmp_path/"source"
+    train,dev=[recording(source,m) for m in (1,2)]
+    report=fit(source,tmp_path/"artifact",train,dev)
+    assert all(report["development_gates"].values())
+    assert not any(a["accepted"] for a in report["actions"])
