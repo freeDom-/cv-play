@@ -74,3 +74,22 @@ def test_windows_sharing_violation_retry_is_bounded():
         _retry_io(permanent,time.monotonic())
     with pytest.raises(PermissionError):
         _retry_io(lambda: (_ for _ in ()).throw(PermissionError("other error")),time.monotonic()+.2)
+
+
+def test_windows_crt_eacces_without_winerror(monkeypatch):
+    import errno
+    from cvplay import watchdog
+    calls=[]
+    def transient():
+        calls.append(1)
+        if len(calls)==1:
+            raise PermissionError(errno.EACCES,"temporary CRT sharing denial")
+        return "heartbeat"
+    monkeypatch.setattr(watchdog,"_WINDOWS",True)
+    assert watchdog._retry_io(transient,time.monotonic()+.2)=="heartbeat"
+    assert len(calls)==2
+    calls.clear()
+    monkeypatch.setattr(watchdog,"_WINDOWS",False)
+    with pytest.raises(PermissionError):
+        watchdog._retry_io(transient,time.monotonic()+.2)
+    assert len(calls)==1
