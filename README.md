@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.5.0 adds cross-game declarative knowledge transfer, isolated parallel rollouts, shared batched neural inference and bounded algorithm optimization; it is not a universal game-playing solution yet.
+Visual-first game learning and playing framework. Version 0.7.0 adds durable offline learning orchestration, CPU DQN optimizer recovery, iterative isolated rollout learning, declarative refinement and adaptive strategy selection. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
