@@ -145,6 +145,12 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    continuous=sub.add_parser("continuous-offline",help="Run explicitly authorized bounded offline exploration with native-terminal resets")
+    continuous.add_argument("--game",required=True)
+    continuous.add_argument("--authorize",action="store_true",required=True)
+    continuous.add_argument("--seconds",type=int,default=30)
+    continuous.add_argument("--episodes",type=int,default=4)
+    continuous.add_argument("--actions",type=int,default=64)
     continual_create=sub.add_parser("continual-dqn-create",help="Create a recoverable CPU DQN run from verified training sessions")
     continual_create.add_argument("--source",type=Path,required=True)
     continual_create.add_argument("--sessions",nargs="+",required=True)
@@ -908,6 +914,21 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command=="continuous-offline":
+        from .continuous_play import run,validate_limits
+        from .knowledge_library import environments
+        if default_profile:
+            parser.error("Specify a separate --profile for continuous supervision")
+        try:
+            validate_limits(args.seconds,args.episodes,args.actions)
+            if args.game not in environments():
+                raise ValueError("Continuous supervision requires a registered offline game")
+            report=run(Profile(args.profile),args.game,authorize=args.authorize,
+                       seconds=args.seconds,episodes=args.episodes,actions=args.actions)
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("continual-dqn-"):
         if default_profile:

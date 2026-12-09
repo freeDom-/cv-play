@@ -81,20 +81,29 @@ class LiveDashboard:
         return rows
 
     def start(self,body):
-        if set(body)!={"profile","mode","seconds","window","authorize","catalog"}:
+        required={"profile","mode","seconds","window","authorize","catalog"}
+        if type(body) is not dict or set(body) not in (required,required|{"episodes","actions"}):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
+        continuous=mode=="continuous"
+        if continuous!=(set(body)==required|{"episodes","actions"}):
+            raise ValueError("Invalid continuous session fields")
         seconds=body["seconds"]
-        if (type(mode) is not str or mode not in ("preview","play","explore") or
-                type(seconds) is not int or not 1<=seconds<=30 or
+        if (type(mode) is not str or mode not in ("preview","play","explore","continuous") or
+                type(seconds) is not int or not 1<=seconds<=(120 if continuous else 30) or
                 type(body["authorize"]) is not bool or not body["authorize"] or
                 type(body["catalog"]) is not list or len(body["catalog"])>32):
             raise ValueError("Explicit supervised session authorization and limits required")
+        if continuous:
+            from .continuous_play import validate_limits
+            validate_limits(seconds,body["episodes"],body["actions"])
         with self.jobs.idle():
             info,profile=self.profiles.open(body["profile"])
             caps=parse_caps({key:info["capabilities"][key] for key in ("keys","extended","buttons")})
             native=info["game"]=="windows"
             if native:
+                if continuous:
+                    raise ValueError("Continuous reset is offline-only")
                 if not self.native_enabled():
                     raise ValueError("Native Windows supervision is not enabled")
                 hwnd,identity=_window(body["window"])
@@ -111,13 +120,23 @@ class LiveDashboard:
             else:
                 if body["catalog"]:
                     skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
-                else:
+                elif not continuous:
                     skills=freeze(profile.champion()[1],caps)
-                if not skills:
+                if not skills and not continuous:
                     raise ValueError("Play requires an explicitly supplied catalog or existing champion")
             def task(stop,progress):
                 preview=Preview(progress)
                 extra={}
+                if continuous:
+                    from .continuous_play import run
+                    current={"episode":1}
+                    def continuous_progress(**values):
+                        current["episode"]=values["episode"]
+                        progress(**values)
+                    preview=Preview(lambda **values:progress(episode=current["episode"],**values))
+                    return run(profile,info["game"],authorize=True,seconds=seconds,
+                               episodes=body["episodes"],actions=body["actions"],
+                               skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress)
                 if mode=="explore":
                     from .visual_exploration import VisualExplorer
                     extra["local_policy"]=VisualExplorer(caps)

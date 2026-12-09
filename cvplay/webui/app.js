@@ -211,14 +211,19 @@ function liveProfileChanged(){
     $("live-start").disabled=!profile||!!liveJob||(native&&!liveEnabled);
     const unsupported=native&&(!profile.capabilities.keys.length||profile.capabilities.extended.length||profile.capabilities.buttons.length||profile.capabilities.keys.includes("f12"));
     $("live-mode").querySelector('option[value="explore"]').disabled=!!unsupported;
-    if(unsupported&&$("live-mode").value==="explore")$("live-mode").value="preview";
+    $("live-mode").querySelector('option[value="continuous"]').disabled=!!native;
+    if((unsupported&&$("live-mode").value==="explore")||(native&&$("live-mode").value==="continuous"))$("live-mode").value="preview";
     liveModeChanged();
     $("live-catalog").value="";$("live-authorize").checked=false;
     $("live-profile").disabled=!!liveJob;$("live-mode").disabled=!!liveJob;
 }
 function liveModeChanged(){
-    $("catalog-options").hidden=$("live-mode").value!=="play";
-    $("exploration-options").hidden=$("live-mode").value!=="explore";
+    const mode=$("live-mode").value,continuous=mode==="continuous";
+    $("catalog-options").hidden=mode!=="play"&&!continuous;
+    $("continuous-options").hidden=!continuous;
+    $("exploration-options").hidden=mode!=="explore";
+    $("live-seconds").max=continuous?120:30;
+    if(!continuous&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
     $("live-authorize").checked=false;
 }
 function clearPreview(){
@@ -231,7 +236,7 @@ async function refreshLive(){
     if(liveJob){await pollLive();return;}
     if(status.active_job){
         const row=await api("jobs/"+status.active_job);
-        if(["native-preview","native-play","native-explore","offline-preview","offline-play","offline-explore"].includes(row.kind)){
+        if(["native-preview","native-play","native-explore","offline-preview","offline-play","offline-explore","offline-continuous"].includes(row.kind)){
             liveJob=row.id;liveSequence=0;await pollLive();
         }
     }
@@ -250,9 +255,11 @@ $("live-form").addEventListener("submit",guard(async()=>{
     const mode=$("live-mode").value;
     const selectedWindow=liveWindows.find(w=>w.hwnd===$("window").value);
     const window=profile.game==="windows"&&selectedWindow?{hwnd:selectedWindow.hwnd,tid:selectedWindow.tid,pid:selectedWindow.pid}:null;
-    const catalog=mode==="play"&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
+    const catalog=(mode==="play"||mode==="continuous")&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
     if(profile.game==="windows"&&!window)throw Error("Select an authorized window first");
-    const row=await api("live/start",{profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:$("live-authorize").checked});
+    const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:$("live-authorize").checked};
+    if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
+    const row=await api("live/start",body);
     $("live-authorize").checked=false;liveJob=row.id;liveSequence=0;clearPreview();$("live-report").textContent="";
     await pollLive();
 }));
@@ -267,7 +274,7 @@ async function pollLive(){
         const progress=row.progress||{};
         $("live-start").disabled=row.state==="running";$("live-stop").disabled=row.state!=="running"||row.cancel_requested;
         $("live-profile").disabled=row.state==="running";$("live-mode").disabled=row.state==="running";
-        $("live-state").textContent=row.cancel_requested&&row.state==="running"?"Stop requested":progress.stage==="focus-countdown"&&row.state==="running"?"Focus the authorized window now (5 seconds)":row.state+" · "+(progress.actions??0)+" actions";
+        $("live-state").textContent=row.cancel_requested&&row.state==="running"?"Stop requested":progress.stage==="focus-countdown"&&row.state==="running"?"Focus the authorized window now (5 seconds)":row.state+" · "+(progress.actions??0)+" actions"+(progress.episode?" · episode "+progress.episode:"");
         if(progress.preview_jpeg&&progress.sequence!==liveSequence){
             const bytes=Uint8Array.from(atob(progress.preview_jpeg),c=>c.charCodeAt(0));
             const url=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));

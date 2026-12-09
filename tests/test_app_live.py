@@ -90,3 +90,20 @@ def test_offline_visual_exploration_requires_authorization(tmp_path):
         assert row["state"]=="complete",row
         assert row["result"]["actions"]>0 and row["result"]["reasoning_requests"]==0
         assert not row["result"]["exploration"]["promotion"]
+
+
+def test_continuous_offline_dashboard_scope(tmp_path):
+    with running(tmp_path) as server:
+        profile=call(server,"POST","profiles",{"label":"Demo","game":"stages","capabilities":None})
+        body={"profile":profile["id"],"mode":"continuous","seconds":2,"window":None,
+              "authorize":True,"catalog":[],"episodes":2,"actions":4}
+        assert request(server,"POST","/api/v1/live/start",body|{"authorize":False})[0]==400
+        assert request(server,"POST","/api/v1/live/start",body|{"episodes":9})[0]==400
+        job=call(server,"POST","live/start",body)
+        row=wait(server,job["id"])
+        assert row["state"]=="complete",row
+        assert row["result"]["actions"]<=4 and len(row["result"]["episodes"])<=2
+        assert not row["result"]["native_desktop"] and not row["result"]["automatic_promotion"]
+        native=call(server,"POST","profiles",{"label":"Windows","game":"windows",
+                     "capabilities":{"keys":["a"],"extended":[],"buttons":[]}})
+        assert request(server,"POST","/api/v1/live/start",body|{"profile":native["id"]})[0]==400
