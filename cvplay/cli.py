@@ -53,6 +53,9 @@ def _main(argv=None):
     resource.add_argument("--worker-mib",type=int,default=256)
     resource.add_argument("--memory-budget-mib",type=int)
     resource.add_argument("--gpu-mib",type=int,default=256)
+    system=sub.add_parser("system-qualify",help="Measure bounded local API and capture diagnostics")
+    system.add_argument("--requests",type=int,default=12)
+    system.add_argument("--frames",type=int,default=12)
     qualification=sub.add_parser("qualification-train",help="Train independent public multi-genre fixtures")
     qualification.add_argument("--games",nargs="+",choices=("board","platformer","management","racing","rpg","strategy"),default=None)
     qualification.add_argument("--steps",type=int,default=24)
@@ -553,6 +556,16 @@ def _main(argv=None):
         if hasattr(args,"batch_size"):
             args.batch_size=min(args.batch_size,args.workers)
         print(json.dumps(dict(resource_plan=allocation)),file=sys.stderr)
+    if args.command=="system-qualify":
+        from .system_qualification import qualify_system
+        try:
+            report=qualify_system(requests=args.requests,frames=args.frames)
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        if not report["passed"]:
+            raise SystemExit(1)
+        return
     if args.command in ("qualification-train","qualification-evaluate"):
         from .qualification import train_suite,evaluate_suite,GAMES
         if args.profile.resolve()==Path(".cv-play/demo").resolve():
