@@ -145,6 +145,14 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    semantic_ingest=sub.add_parser("visual-memory-ingest",help="Import a verified native training session into persistent visual knowledge")
+    semantic_ingest.add_argument("--source",type=Path,required=True)
+    semantic_ingest.add_argument("--session",required=True)
+    sub.add_parser("visual-memory-status",help="Inspect persistent visual memory scope and coverage")
+    semantic_query=sub.add_parser("visual-memory-query",help="Inspect observed associations for a local PNG")
+    semantic_query.add_argument("--frame",type=Path,required=True)
+    semantic_query.add_argument("--representation",choices=("exact","spatial","relational"),default="relational")
+    semantic_query.add_argument("--limit",type=int,default=16)
     search=sub.add_parser("learning-search-train",help="Run a bounded fresh development-only learning search")
     search.add_argument("--games",nargs="+",required=True)
     search.add_argument("--episodes",type=int,default=4)
@@ -876,6 +884,22 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command.startswith("visual-memory-"):
+        from .semantic_memory import VisualMemory,query_file
+        if default_profile:
+            parser.error("Specify a separate --profile for visual memory")
+        try:
+            memory=VisualMemory(args.profile)
+            if args.command=="visual-memory-ingest":
+                report=memory.ingest(args.source,args.session)
+            elif args.command=="visual-memory-status":
+                report=memory.status()
+            else:
+                report=query_file(args.profile,args.frame,representation=args.representation,limit=args.limit)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("learning-search-train","learning-search-evaluate"):
         if default_profile:
