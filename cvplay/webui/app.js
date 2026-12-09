@@ -25,6 +25,7 @@ function showPage(name){
     if(name==="training")guard(refreshTraining)();
     if(name==="live")guard(refreshLive)();
     if(name==="knowledge")guard(refreshKnowledge)();
+    if(name==="diagnostics")guard(refreshResources)();
 }
 document.querySelectorAll("nav button").forEach(el=>el.addEventListener("click",()=>showPage(el.dataset.page)));
 function split(id){return $(id).value.split(",").map(x=>x.trim()).filter(Boolean);}
@@ -366,3 +367,6 @@ async function showReplayFrame(id,session,digest){
 }
 $("replay-prev").addEventListener("click",guard(()=>loadTimeline(replayPage-1)));
 $("replay-next").addEventListener("click",guard(()=>loadTimeline(replayPage+1)));
+
+async function refreshResources(){ $("resources").textContent=JSON.stringify(await api("resources"),null,2); }
+$("refresh-resources").addEventListener("click",guard(refreshResources));

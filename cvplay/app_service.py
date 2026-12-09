@@ -150,6 +150,9 @@ class Application:
                 return self.live.windows()
         if method=="POST" and path==["live","start"]:
             return self.live.start(body)
+        if method=="GET" and path==["resources"]:
+            from .resources import discover
+            return discover()
         if method=="GET" and path==["games"]:
             from .app_profiles import games
             return games()
