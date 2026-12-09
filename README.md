@@ -412,3 +412,17 @@ Run `python scripts/verify_distribution.py` to build twice with fixed source epo
 ## Resource planning
 
 `cv-play resource-plan --episodes 8 --workers auto` reports CPU slots, available memory and a conservative allocation. Add `--device cuda --gpu-mib 512` for an explicitly requested PyTorch CUDA probe. CUDA requests never silently fall back to CPU. `--workers auto` is supported by parallel, batched, iterative and tuning CLI workflows; existing numeric worker settings retain their original bounds. Automatic planning reserves one CPU slot where possible and 512 MiB of known available memory, estimates 256 MiB per worker, and limits the pool to four workers. These are admission estimates, not process memory caps; external allocations and GPU memory can change. Linux discovery considers affinity and cgroup v2 limits visible at the standard mount; Windows uses available physical memory. Unknown memory permits one automatic worker. The dashboard exposes CPU/memory diagnostics only.
+
+## Workspace storage maintenance
+
+Stop the service and all external CLI writers before maintenance. Commands:
+
+```sh
+cv-play workspace-storage usage --workspace .cv-play-app
+cv-play workspace-storage backup --workspace .cv-play-app --backup ./backups
+cv-play workspace-storage verify --backup ./backups/BACKUP_ID
+cv-play workspace-storage restore --backup ./backups/BACKUP_ID --workspace ./restored-workspace
+cv-play workspace-storage retention --backup ./backups --keep 3
+```
+
+Backup uses SQLite's snapshot API and hashes every copied regular file; it publishes a new directory only after verification. Restore requires a new destination and verifies member hashes and SQLite integrity. A service/maintenance lease rejects overlapping supported processes; external CLI writers must be stopped separately. Retention is an explicit **plan only** for old verified backup IDs, never automatic deletion of recordings or learning data. The local filesystem is trusted; checksums detect corruption, not malicious rewriting of both manifest and data. Inventory is bounded to 20,000 entries and 16 GiB. Keep an independent backup on another device. No crash-resume or cross-process transaction across databases is implied.
