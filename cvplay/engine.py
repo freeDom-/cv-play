@@ -75,6 +75,9 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                     learn is not True or objective is not None or tool is not None or plan is not None or skills or temporal_samples):
                 raise ValueError("Invalid demonstration recording context")
         request_start = _http_requests(model)
+        from .models import OpenAIModel
+        telemetry_model = model if issubclass(type(model),OpenAIModel) else None
+        telemetry_start = telemetry_model.telemetry() if telemetry_model is not None else {}
         caps = capabilities_for(env)
         if isinstance(model, PersistentExplorer):
             model.check_profile(profile, caps)
@@ -242,6 +245,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                         (runner.reason or (None if runner.complete else "episode ended before plan completed"))
                         if runner is not None else None,
                         runner.recoveries if recovery_budget is not None else 0)
+        if telemetry_model is not None:
+            telemetry = telemetry_model.telemetry()
+            rec.event("model_telemetry", **{k:v-telemetry_start[k] for k,v in telemetry.items() if type(v) is int},
+                      last_completion=telemetry["last_completion"] if requests else None)
         rec.event("session_end", steps=steps, reward=result.reward, terminal=terminal, model_calls=calls, unknown_rewards=unknown, tool_calls=tool_calls, http_requests=requests,
                   **({"plan_completed": result.plan_completed, "plan_steps": result.plan_steps, "plan_stop": result.plan_stop}
                      if runner is not None else {}),
@@ -250,6 +257,10 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
     except BaseException as exc:
         try:
             if rec is not None:
+                if telemetry_model is not None:
+                    telemetry = telemetry_model.telemetry()
+                    rec.event("model_telemetry", **{k:v-telemetry_start[k] for k,v in telemetry.items() if type(v) is int},
+                              last_completion=telemetry["last_completion"] if _http_requests(model)>request_start else None)
                 rec.event("session_error", error_type=type(exc).__name__,
                           http_requests=max(0, _http_requests(model)-request_start), model_calls=calls)
         except Exception:

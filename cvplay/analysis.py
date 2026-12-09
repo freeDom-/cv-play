@@ -21,6 +21,7 @@ def analyze_session(root: Path, session_id: str) -> dict:
     terminal = False
     http_requests = None
     model_calls = None
+    model_telemetry = None
     last = None
     with path.open(encoding="utf-8") as fp:
         for line in fp:
@@ -34,6 +35,10 @@ def analyze_session(root: Path, session_id: str) -> dict:
                     terminal = event["terminal"]
                 http_requests = event.get("http_requests")
                 model_calls = event.get("model_calls")
+            elif last == "model_telemetry":
+                model_telemetry = {key:event.get(key) for key in ("completion_tokens","reasoning_tokens",
+                    "completions_with_usage","completions_with_reasoning_usage","structured_fallbacks","token_retries",
+                    "last_completion")}
             elif last == "action_request":
                 pending[event["step"]] = event
                 requests[event["source"]] += 1
@@ -68,5 +73,6 @@ def analyze_session(root: Path, session_id: str) -> dict:
     return {"session": session_id, "successful_keys": dict(successes), "nonpositive_keys": dict(failures),
             "unknown_keys": dict(unknown), "unchanged_keys": dict(unchanged), "decision_sources": dict(requests),
             "terminal": terminal, "http_requests": http_requests, "model_calls": model_calls, "reward_sources": {source: dict(counts) for source, counts in reward_sources.items()},
+            **({"model_telemetry":model_telemetry} if model_telemetry is not None else {}),
             "complete_recording": last == "session_end" and not pending and not incomplete,
             "improvements": suggestions}

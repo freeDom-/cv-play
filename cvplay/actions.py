@@ -115,8 +115,25 @@ class ActionCapabilities:
             raise ValueError("Invalid decision")
         if "action" not in raw:
             return Decision.parse(raw, self.keys)
+        # Normalize only the observed unambiguous v3 envelope variants.
+        # Never change an action, accept arbitrary extra fields, or infer a v4 anchor.
         if set(raw) - {"action", "hypothesis", "skill"}:
-            raise ValueError("Invalid extended decision fields")
+            if (set(raw) - {"action", "hypothesis", "skill", "schema_version", "all"} or
+                    type(raw.get("schema_version")) is not int or raw["schema_version"] != 3 or
+                    "all" not in raw or raw["action"] is None):
+                raise ValueError("Invalid extended decision fields (nest schema_version 3 or 4 under skill)")
+            flat = dict(schema_version=3, all=raw["all"], action=raw["action"])
+            # Compare validated canonical skill representations; do not silently
+            # choose between differing top-level and nested proposals.
+            if "skill" in raw:
+                if raw["skill"] is None:
+                    raise ValueError("Conflicting flattened and nested skills")
+                # Validate both before comparison; numeric equality can hide
+                # invalid predicate values or schema versions.
+                if ExtendedSkill.parse(raw["skill"]) != ExtendedSkill.parse(flat):
+                    raise ValueError("Conflicting flattened and nested skills")
+            raw = {k:v for k,v in raw.items() if k not in ("schema_version", "all")}
+            raw["skill"] = flat
         hypothesis = raw.get("hypothesis", "")
         if not isinstance(hypothesis, str) or len(hypothesis) > 1000:
             raise ValueError("Invalid hypothesis")
@@ -126,12 +143,23 @@ class ActionCapabilities:
         skill = None
         if raw.get("skill") is not None:
             from .relative import RelativeSkill
-            if isinstance(raw["skill"], dict) and raw["skill"].get("schema_version") == 4:
-                skill = RelativeSkill.parse(raw["skill"])
+            candidate = raw["skill"]
+            version = candidate.get("schema_version") if isinstance(candidate,dict) else None
+            if (type(version) is int and version == 2 and action is not None and
+                    set(candidate) == {"schema_version", "all", "key"} and candidate["key"] is None):
+                # The model supplied predicates and an explicit extended action;
+                # a null legacy key carries no contradictory action information.
+                candidate = dict(schema_version=3, all=candidate["all"], action=raw["action"])
+                version = 3
+            if type(version) is int and version == 4:
+                skill = RelativeSkill.parse(candidate)
                 if obs is None or action is None or skill.resolve(obs) != action:
                     raise ValueError("Relative skill must resolve to proposed action")
+            elif type(version) is int and version == 3:
+                skill = ExtendedSkill.parse(candidate)
             else:
-                skill = ExtendedSkill.parse(raw["skill"])
+                label = str(version) if type(version) is int and 0 <= version <= 9999 else "missing or invalid"
+                raise ValueError(f"Invalid extended skill fields: schema_version {label}; expected 3 or 4")
         if skill is not None and not isinstance(skill, RelativeSkill) and skill.action != action:
             raise ValueError("Skill must use proposed action")
         return Decision(action, hypothesis, skill)
