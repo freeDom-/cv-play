@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.13.0 adds persistent visual memory, native-supported subgoal candidates, recoverable continual DQN, bounded continuous offline play and progressive longitudinal learning curves. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.14.0 adds matched active exploration, longer-budget learning curves, reserved adapter and visual variation evaluation, durable active training runs and local dashboard controls. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -496,3 +496,7 @@ unseen-game learning and automatic live promotion are not qualified.
 ### Persistent learning in v0.13.0
 
 The new workflows are described in [visual memory](docs/visual-memory.md), [guarded subgoal mining](docs/visual-subgoals.md), [continual DQN](docs/continual-dqn.md), [continuous offline play](docs/continuous-play.md), and [longitudinal evaluation](docs/longitudinal.md). See [v0.13.0 release notes](docs/releases/v0.13.0.md) for measured evidence and limitations.
+
+### Active learning experiments in v0.14.0
+
+The new workflows are described in [active collection](docs/active-collection.md), [compute-matched learning curves](docs/active-learning.md), [reserved adapter and visual variation probes](docs/active-transfer.md), and [durable active training and dashboard](docs/active-run.md). See [v0.14.0 release notes](docs/releases/v0.14.0.md) for measured evidence and limitations. CPU only for these experiments; no native desktop learning, actual CUDA validation or unseen commercial-game qualification claim.
