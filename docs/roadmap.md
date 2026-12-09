@@ -379,3 +379,15 @@ chain and training checks the digest of each actual decision stack against
 the independently reconstructed recording. A stale or reused episode context
 fails closed. The equal-capacity control is a diagnostic ablation; it does not
 by itself prove improved temporal reasoning or generalization.
+
+#89 adds opt-in ppo-v1, reusing the existing actor/critic network and finite
+authorized action catalog. Each rollout stores the exact mixture-distribution
+action probability and critic estimate; replay checks recorded native action
+identity, policy generation and behavior probabilities. GAE distinguishes
+native terminals from explicit step-budget truncation and uses the final
+recorded observation to bootstrap only the latter. Three clipped full-batch
+optimizer epochs per collected prefix; the rollout cannot be reused after
+an update or a partial optimizer failure. The comparator retains the existing
+complete-episode actor. Collection budgets match, but optimizer compute does
+not; report it explicitly. No checkpoint/resume format change, live PPO or
+positive learning claim.
