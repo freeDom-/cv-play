@@ -29,7 +29,7 @@ from .tictactoe import TicTacToe
 KIND = "genre-qualification-v2"
 CLASSICAL = ("finite-v1", "adaptive-v1", "relative-v1", "credit-v1")
 TEMPORAL = ("temporal-dqn-v1", "temporal-control-v1")
-NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1") + TEMPORAL
+NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1", "ppo-v1") + TEMPORAL
 DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1") + TEMPORAL
 RELATIONAL = ("relational-v1", "relational-transfer-v1")
 ALGORITHMS = CLASSICAL + NEURAL + ("novelty-v1",) + RELATIONAL
@@ -187,10 +187,14 @@ def _fit(name, algorithm, spec, repetition):
         windows = []
         if algorithm == "dqn-nstep-v1":
             from .long_horizon import episode_windows, prioritized_sample, update_windows
-    elif algorithm == "actor-critic-v1":
+    elif algorithm in ("actor-critic-v1", "ppo-v1"):
         from .actor_critic import ActorCriticTrainer, SamplingActor
-        policy = create_algorithm(algorithm, capabilities=caps, seed=30_000 + repetition, device="cpu")
-        trainer = ActorCriticTrainer(policy)
+        policy = create_algorithm("actor-critic-v1", capabilities=caps, seed=30_000 + repetition, device="cpu")
+        if algorithm == "ppo-v1":
+            from .ppo import Collector, PPOTrainer
+            trainer = PPOTrainer(policy)
+        else:
+            trainer = ActorCriticTrainer(policy)
     with TemporaryDirectory(prefix="cv-play-comparison-train-") as root:
         profile = Profile(Path(root))
         profile.bind_environment(name)
@@ -207,12 +211,14 @@ def _fit(name, algorithm, spec, repetition):
                 model = policy.episode(rng=rng, epsilon=max(.05, 1 - i / max(1, episodes * .7)))
             elif algorithm in DQN_ALGORITHMS:
                 model = EpsilonPolicy(policy, rng, max(.05, 1 - i / max(1, episodes * .7)))
+            elif algorithm == "ppo-v1":
+                model = Collector(policy, rng)
             elif algorithm == "actor-critic-v1":
                 model = SamplingActor(policy, rng)
             else:
                 model = policy
             row, batch, audit = _run(factory, goal, profile, seeds[i % len(seeds)], steps,
-                              model=model, learn=True, transitions=algorithm in DQN_ALGORITHMS)
+                              model=model, learn=True, transitions=algorithm in DQN_ALGORITHMS or algorithm == "ppo-v1")
             rows.append(row)
             if algorithm in RELATIONAL:
                 if model.pending is not None or model.native_audit != audit:
@@ -251,6 +257,12 @@ def _fit(name, algorithm, spec, repetition):
                     if replay:
                         trainer.update(rng.sample(replay, min(BATCH, len(replay))))
                         updates += 1
+            elif algorithm == "ppo-v1":
+                if batch:
+                    trainer.update(model,batch,step_budget=steps)
+                    updates += 1
+                elif model.samples:
+                    raise ValueError("Missing PPO recorded trajectory")
             elif algorithm == "actor-critic-v1":
                 if (model.pending is not None or
                         [(sha256(t.png).hexdigest(), policy.actions[t.action].key, t.reward,
@@ -286,6 +298,7 @@ def _fit(name, algorithm, spec, repetition):
                            if algorithm == "dqn-nstep-v1" else {}),
                         **({"temporal": dict(stack=3, distinct_history=algorithm == TEMPORAL[0],
                                             replay_items=len(replay))} if algorithm in TEMPORAL else {}),
+                        **({"ppo": trainer.diagnostics()} if algorithm == "ppo-v1" else {}),
                         **({"relational": dict(source=source_report, source_proposals=source_proposals,
                                                source_authority="candidate-only",
                                                blocked_source_actions=len(source_blocked))}
