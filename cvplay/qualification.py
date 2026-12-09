@@ -3,6 +3,8 @@ from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from PIL import __version__ as pillow_version
+import sys
 
 from .actions import capabilities_for
 from .benchmark_games import TimingPlatformer,ResourceWorkshop,SPLIT_SEEDS
@@ -33,7 +35,8 @@ def scope(games,steps):
             type(steps) is not int or not 1<=steps<=40):
         raise ValueError("Invalid qualification specification")
     return dict(schema_version=1,games=list(games),steps=steps,train=list(SEEDS["train"]),
-                development=list(SEEDS["development"]),public_reference=True)
+                development=list(SEEDS["development"]),public_reference=True,
+                renderer=dict(pillow=pillow_version,python=list(sys.version_info[:3])))
 
 
 def _episode(factory,goal,profile,seed,steps,model=None,skills=(),learn=False):
@@ -130,7 +133,7 @@ def evaluate_suite(root,ident):
     if (set(payload)!={"scope","games","holdout_evaluated","promotion"} or spec!=scope(games,steps) or
             payload["holdout_evaluated"] is not False or payload["promotion"] is not False or set(payload["games"])!=set(games)):
         raise ValueError("Qualification artifact differs")
-    output={}
+    verified={}
     for name in games:
         row=payload["games"][name]
         training=_train(name,steps)
@@ -141,8 +144,13 @@ def evaluate_suite(root,ident):
                       development_pass=overlap==0 and _pass(dev))
         if row!=expected:
             raise ValueError("Qualification training or development evidence differs")
+        verified[name]=train_frames|_frames(dev)
+    # Validate all candidates before accessing any reserved layout.
+    output={}
+    for name in games:
+        row=payload["games"][name]
         report=_evaluate(name,row["skills"],"holdout",steps)
-        held_overlap=len((train_frames|_frames(dev))&_frames(report))
+        held_overlap=len(verified[name]&_frames(report))
         output[name]=dict(development_pass=row["development_pass"],holdout=report,
                           holdout_initial_frame_overlap=held_overlap,
                           qualified=row["development_pass"] and held_overlap==0 and _pass(report))
