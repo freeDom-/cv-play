@@ -48,6 +48,7 @@ def _main(argv=None):
     app=sub.add_parser("serve",help="Start local-only application service")
     app.add_argument("--port",type=int,default=8765)
     app.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
+    app.add_argument("--enable-native",action="store_true",help="Allow explicitly authorized supervised Windows sessions")
     strategy=sub.add_parser("strategy-train",help="Development-only curriculum and strategy selection")
     strategy.add_argument("--library",type=Path)
     strategy_eval=sub.add_parser("strategy-evaluate",help="Evaluate frozen selected strategy on holdout")
@@ -518,7 +519,7 @@ def _main(argv=None):
     if args.command=="serve":
         from .app_service import serve
         try:
-            serve(args.workspace,args.port)
+            serve(args.workspace,args.port,enable_native=args.enable_native)
         except (ValueError,OSError) as exc:
             parser.error(str(exc))
         return
