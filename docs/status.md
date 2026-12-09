@@ -334,3 +334,18 @@ The [reviewed PR #80 neural CPU qualification](https://github.com/freeDom-/cv-pl
 | Strategy | credit-v1 | 4/4 | 4/4 |
 
 These are public reference fixtures, not a statistically independent commercial-game test. The changed seeds, board fixture, learners and budgets prevent a controlled comparison with the earlier v1 result. No candidate was promoted.
+
+
+## v0.11.0 and v0.12.0
+
+v0.11.0 introduced recorded visual objective and lifecycle candidates,
+supervised key-only exploration, offline demonstrations, and paired actual
+external-game comparisons. See [v0.11.0 release notes](releases/v0.11.0.md).
+
+v0.12.0 adds temporal DQN, PPO with truncated trajectory learning,
+empirical model-based RL, explicitly admitted accelerated batched DQN,
+and bounded development-only learning search. The reviewed #92 CI
+completed all seven jobs. Its fresh reference experiment qualified **0/6**,
+and all three external-game candidates had zero positive holdout terminals.
+Actual CUDA tests were skipped. See [v0.12.0 release notes](releases/v0.12.0.md)
+for selected configurations, native returns, budgets and caveats.
