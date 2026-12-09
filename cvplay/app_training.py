@@ -1,9 +1,8 @@
 """Dashboard adapters for persistent reference training and learning runs."""
 from contextlib import closing
-from pathlib import Path
 import json
-import re
 import uuid
+from types import SimpleNamespace
 
 from .app_profiles import GOALS,IDENT
 from .knowledge_library import environments
@@ -29,11 +28,15 @@ class DashboardTraining:
             raise ValueError("Invalid learning directory")
         self.root.mkdir(exist_ok=True)
 
-    def store(self,profile_id):
-        info,profile=self.profiles.open(profile_id)
+    def store(self,profile_id,*,read_only=False):
+        if read_only:
+            info=self.profiles.get(profile_id)
+            profile=SimpleNamespace(root=self.profiles._path(profile_id))
+        else:
+            info,profile=self.profiles.open(profile_id)
         if info["game"] not in environments():
             raise ValueError("Native desktop training is not supported")
-        return info,TrainingJobs(profile)
+        return info,TrainingJobs(profile,read_only=read_only)
 
     def create(self,profile_id,body):
         if set(body)!={"iterations","episodes","max_steps","explorer","autonomous"}:
@@ -50,7 +53,12 @@ class DashboardTraining:
             return store.get(store.create(spec,environments()[game]))
 
     def list(self,profile_id):
-        info,store=self.store(profile_id)
+        info=self.profiles.get(profile_id)
+        if info["game"] not in environments():
+            raise ValueError("Native desktop training is not supported")
+        if not (self.profiles._path(profile_id)/"training.sqlite3").is_file():
+            return []
+        _,store=self.store(profile_id,read_only=True)
         with closing(store.connect()) as db:
             rows=db.execute("""SELECT j.id,j.state,j.request,j.error,j.spec,
                          (SELECT COUNT(*) FROM iterations i WHERE i.job=j.id)
@@ -59,7 +67,9 @@ class DashboardTraining:
                 for i,s,r,e,spec,c in rows]
 
     def get(self,profile_id,job_id):
-        _,store=self.store(profile_id)
+        if not (self.profiles._path(profile_id)/"training.sqlite3").is_file():
+            raise KeyError("Unknown training job")
+        _,store=self.store(profile_id,read_only=True)
         try:
             return store.get(ident(job_id))
         except ValueError as exc:
@@ -92,7 +102,11 @@ class DashboardTraining:
                     if current["state"]!="queued":
                         break
                     if stop.is_set():
-                        store.request(job_id,"pause")
+                        try:
+                            store.request(job_id,"pause")
+                        except ValueError:
+                            if store.get(job_id)["state"] not in ("complete","cancelled"):
+                                raise
                         break
                     if not store.run_one(job_id,game,factory,resume=False):
                         break

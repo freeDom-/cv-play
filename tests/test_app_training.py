@@ -50,3 +50,31 @@ def test_learning_phases_and_holdout_authorization(tmp_path):
         assert wait(server,job["id"])["state"]=="complete"
         assert call(server,"GET",path)["state"]=="trained"
         assert request(server,"POST","/api/v1/learning",{"algorithm":"dqn","episodes":8,"seed":0,"device":"cuda"})[0]==400
+
+
+def test_read_only_training_list_and_pause_running_iteration(tmp_path,monkeypatch):
+    import threading
+    entered=threading.Event()
+    release=threading.Event()
+    def train(*args,**kwargs):
+        entered.set()
+        assert release.wait(5)
+        return {"training_seeds":[0]}
+    monkeypatch.setattr("cvplay.training.train_iteration",train)
+    with running(tmp_path) as server:
+        profile=call(server,"POST","profiles",{"label":"Demo","game":"stages","capabilities":None})
+        base="profiles/"+profile["id"]+"/training"
+        path=server.app.profiles._path(profile["id"])
+        assert call(server,"GET",base)==[]
+        assert not (path/"training.sqlite3").exists()
+        row=call(server,"POST",base,{"iterations":2,"episodes":2,"max_steps":12,"explorer":"adaptive","autonomous":False})
+        job=call(server,"POST",base+"/"+row["id"]+"/start",{})
+        try:
+            assert entered.wait(5)
+            state=call(server,"POST",base+"/"+row["id"]+"/pause",{})
+            assert state["request"]=="pause" and state["state"]=="running"
+        finally:
+            release.set()
+        assert wait(server,job["id"])["state"]=="complete"
+        state=call(server,"GET",base+"/"+row["id"])
+        assert state["state"]=="paused" and state["completed"]==1
