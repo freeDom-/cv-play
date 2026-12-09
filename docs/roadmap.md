@@ -311,3 +311,24 @@ independent real-game evaluation. Actual provider, Windows and GPU
 qualification remain outstanding. Stacked/recurrent visual input,
 parallel adaptive rollout collection and stronger exploration/credit learning
 remain research tasks. Version 1.0 is evidence-gated, not feature-count-gated.
+
+## Visual-driven experimentation increments #82–86 (v0.11.0 target)
+
+| PR | Target | Acceptance |
+|---|---|---|
+| #82 | Recorded visual objectives | Unlabeled change hypotheses, explicit operator annotations, frozen development and holdout validation; no native authority |
+| #83 | Visual lifecycle | Bounded screen phase inference, restart/menu candidate validation, uncertain state abstention |
+| #84 | Supervised exploration | Explicit session and action scope, bounded exploration, operator stop, visual feedback never native reward |
+| #85 | Human demonstrations | Explicit recording, provenance and split isolation, imitation-assisted exploration with independent evaluation |
+| #86 | Independent game integration | Real external offline game trials, matched baselines, learning diagnostics and documented native hardware limits |
+| #87 | Release | Review and CI, measured results, release metadata and publication |
+
+The v0.10.0 result was 0/6 qualified. New public results must distinguish
+actual learning from successful benchmark execution. Native hardware
+validation remains operator-run. No visual cue alone authorizes actions,
+changes native evidence or proves game understanding.
+
+#82 adds [recorded visual objectives](visual-objectives.md): generic completed
+engine recording analysis, bounded descriptive hypotheses, human label
+calibration, frozen candidate checks and conservative decoded-frame split
+isolation. Actual autonomous interpretation of unlabeled cues remains open.

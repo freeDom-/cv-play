@@ -404,6 +404,16 @@ def _main(argv=None):
     sub.add_parser("objective-discover",help="Discover candidate native-associated visual objectives on reserved offline data")
     obj_eval = sub.add_parser("objective-evaluate",help="Evaluate frozen objective cues on reserved holdout data")
     obj_eval.add_argument("id")
+    recorded_scan = sub.add_parser("visual-objective-scan",help="Discover unlabeled visual changes in local engine recordings")
+    recorded_scan.add_argument("--sessions",nargs="+",required=True)
+    recorded_fit = sub.add_parser("visual-objective-fit",help="Fit visual cues from explicit operator annotations")
+    recorded_fit.add_argument("--recordings",type=Path,required=True)
+    recorded_fit.add_argument("--train",type=Path,required=True)
+    recorded_fit.add_argument("--development",type=Path,required=True)
+    recorded_eval = sub.add_parser("visual-objective-validate",help="Validate frozen cues against independent operator annotations")
+    recorded_eval.add_argument("id")
+    recorded_eval.add_argument("--recordings",type=Path,required=True)
+    recorded_eval.add_argument("--holdout",type=Path,required=True)
     tracking = sub.add_parser("track-session", help="Track uncertain local visual object identities in a completed recording")
     tracking.add_argument("session")
     temporal = sub.add_parser("temporal-analyze", help="Analyze observation history and visual effects")
@@ -965,6 +975,21 @@ def _main(argv=None):
         except (ValueError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(result,indent=2))
+        return
+    if args.command.startswith("visual-objective-"):
+        from .recorded_objectives import scan,fit,validate,load_manifest
+        if default_profile:
+            parser.error("Specify an explicit --profile for recorded objectives")
+        try:
+            if args.command=="visual-objective-scan":
+                report=scan(args.profile,args.sessions)
+            elif args.command=="visual-objective-fit":
+                report=fit(args.recordings,args.profile,load_manifest(args.train),load_manifest(args.development))
+            else:
+                report=validate(args.recordings,args.profile,args.id,args.holdout)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("objective-discover","objective-evaluate"):
         from .objective_discovery import discover_objectives,evaluate_objectives
