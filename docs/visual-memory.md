@@ -32,3 +32,10 @@ recordings are trusted inputs. The store is not a substitute for native
 evidence, a policy checkpoint, or a full replay archive. No native input,
 reward creation or promotion is provided. Keep original recordings for
 future independent replay and learning.
+
+Review: check aggregate stored bytes before loading episode payloads, validate
+new entries before opening a write transaction, and bound query outcome
+lists to the 16 most frequent observations per action. Total distinct
+outcomes and omitted counts remain visible; no action becomes authoritative.
+Regression tests cover duplicate trajectories, unknown/proxy exclusion and
+unchanged source evidence.

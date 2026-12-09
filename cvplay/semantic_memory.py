@@ -29,6 +29,7 @@ MAX_TRANSITIONS = 4096
 MAX_BYTES = 8 * 1024 * 1024
 MAX_ENTRY_BYTES = 512 * 1024
 MAX_QUERY_RESULTS = 32
+MAX_QUERY_OUTCOMES = 16
 
 
 def digest(value):
@@ -146,9 +147,12 @@ class VisualMemory:
         if row is None or not isinstance(row[0],str):
             raise ValueError("Missing visual memory scope")
         scope=json.loads(row[0])
-        if scope!=_scope(scope.get("game")) or canonical(scope)!=row[0]:
+        if type(scope) is not dict or scope!=_scope(scope.get("game")) or canonical(scope)!=row[0]:
             raise ValueError("Visual memory scope or renderer changed")
         caps=_caps(scope["capabilities"])
+        count,size=db.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(data AS BLOB))),0) FROM episodes").fetchone()
+        if count>MAX_EPISODES or size>MAX_BYTES:
+            raise ValueError("Visual memory capacity exceeded")
         rows=db.execute("SELECT session,identity,checksum,CASE WHEN length(CAST(data AS BLOB))<=? THEN data END FROM episodes ORDER BY session LIMIT ?",
                         (MAX_ENTRY_BYTES,MAX_EPISODES+1)).fetchall()
         if len(rows)>MAX_EPISODES:
@@ -172,6 +176,8 @@ class VisualMemory:
     def ingest(self,source,session):
         _separate(source,self.root)
         scope,payload=_entry(source,session)
+        from .replay import _caps
+        _validate(payload,_caps(scope["capabilities"]))
         raw=canonical(payload)
         if len(raw.encode())>MAX_ENTRY_BYTES:
             raise ValueError("Visual memory episode exceeds byte budget")
@@ -217,7 +223,7 @@ class VisualMemory:
                     native_authority=False,action_authority=False,promotion=False)
 
     def query(self,png,*,representation="relational",limit=16):
-        if representation not in ("exact","spatial","relational") or type(limit) is not int or not 1<=limit<=MAX_QUERY_RESULTS:
+        if type(representation) is not str or representation not in ("exact","spatial","relational") or type(limit) is not int or not 1<=limit<=MAX_QUERY_RESULTS:
             raise ValueError("Invalid visual memory query")
         scope,episodes,_,_=self.snapshot()
         observation=describe(png)
@@ -238,8 +244,9 @@ class VisualMemory:
                 episodes=len({s for s,*_ in rows}),exact_inputs=len({b for _,b,*_ in rows}),
                 mean_observed_reward=sum(r for _,_,_,r,_ in rows)/total,
                 distinct_outcomes=len(outcomes),modal_fraction=max(outcomes.values())/total,
+                omitted_outcomes=max(0,len(outcomes)-MAX_QUERY_OUTCOMES),
                 outcomes=[dict(next_state=a,reward=r,terminal=t,count=n)
-                          for (a,r,t),n in sorted(outcomes.items())]))
+                          for (a,r,t),n in sorted(outcomes.items(),key=lambda item:(-item[1],item[0]))[:MAX_QUERY_OUTCOMES]]))
         candidates.sort(key=lambda c:(-c["episodes"],-c["observations"],c["action"]))
         return dict(scope=scope,representation=representation,observation=observation,
                     candidates=candidates[:limit],total_candidates=len(candidates),

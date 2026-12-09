@@ -85,3 +85,45 @@ def test_relational_translation_and_spatial_distinction():
     assert a["exact"]!=b["exact"] and a["spatial"]!=b["spatial"]
     assert a["relational"]==b["relational"]
     assert a["descriptor"]==b["descriptor"]
+
+
+def test_identical_trajectory_deduplicates_across_sessions(tmp_path,monkeypatch):
+    from cvplay import semantic_memory as sm
+    profile=Profile(tmp_path/"source")
+    profile.bind_environment("stages")
+    training=episode(profile)
+    scope,payload=sm._entry(profile.root,training.session)
+    memory=VisualMemory(tmp_path/"memory")
+    assert memory.ingest(profile.root,training.session)["imported"]
+    other="b"*32
+    monkeypatch.setattr(sm,"_entry",lambda source,session:(scope,dict(payload,session=other)))
+    assert memory.ingest(profile.root,other)["reason"]=="duplicate-trajectory"
+    assert memory.status()["episodes"]==1
+
+
+def test_native_feedback_rejects_proxy_and_unknown_before_import(tmp_path,monkeypatch):
+    from dataclasses import replace
+    from cvplay import semantic_memory as sm
+    profile=Profile(tmp_path/"source")
+    profile.bind_environment("stages")
+    training=episode(profile)
+    original=sm._episode
+    scope,rows,size=original(profile,training.session)
+    for invalid in (replace(rows[0],reward_source="visual_proxy"),replace(rows[0],reward=None)):
+        monkeypatch.setattr(sm,"_episode",lambda source,session:(scope,[invalid,*rows[1:]],size))
+        root=tmp_path/"memory"
+        with pytest.raises(ValueError,match="native"):
+            VisualMemory(root).ingest(profile.root,training.session)
+        assert not root.exists()
+
+
+def test_read_only_source_evidence_remains_unchanged(tmp_path):
+    profile=Profile(tmp_path/"source")
+    profile.bind_environment("stages")
+    training=episode(profile)
+    with closing(profile.connect()) as db:
+        before=db.execute("SELECT * FROM evidence ORDER BY session,step").fetchall()
+    memory=VisualMemory(tmp_path/"memory")
+    memory.ingest(profile.root,training.session)
+    with closing(profile.connect()) as db:
+        assert db.execute("SELECT * FROM evidence ORDER BY session,step").fetchall()==before
