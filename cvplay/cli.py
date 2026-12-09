@@ -53,6 +53,11 @@ def _main(argv=None):
     resource.add_argument("--worker-mib",type=int,default=256)
     resource.add_argument("--memory-budget-mib",type=int)
     resource.add_argument("--gpu-mib",type=int,default=256)
+    qualification=sub.add_parser("qualification-train",help="Train independent public multi-genre fixtures")
+    qualification.add_argument("--games",nargs="+",choices=("board","platformer","management","racing","rpg","strategy"),default=None)
+    qualification.add_argument("--steps",type=int,default=24)
+    qualification_eval=sub.add_parser("qualification-evaluate",help="Evaluate frozen multi-genre catalogs")
+    qualification_eval.add_argument("id")
     storage=sub.add_parser("workspace-storage",help="Offline workspace usage, backup, verification and restore")
     storage.add_argument("operation",choices=("usage","backup","verify","restore","retention"))
     storage.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
@@ -548,6 +553,17 @@ def _main(argv=None):
         if hasattr(args,"batch_size"):
             args.batch_size=min(args.batch_size,args.workers)
         print(json.dumps(dict(resource_plan=allocation)),file=sys.stderr)
+    if args.command in ("qualification-train","qualification-evaluate"):
+        from .qualification import train_suite,evaluate_suite,GAMES
+        if args.profile.resolve()==Path(".cv-play/demo").resolve():
+            parser.error("Specify a separate qualification profile")
+        try:
+            report=(train_suite(args.profile,games=args.games or tuple(GAMES),steps=args.steps)
+                    if args.command=="qualification-train" else evaluate_suite(args.profile,args.id))
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command=="workspace-storage":
         from .workspace_storage import usage,backup,verify,restore,retention,lease
         try:
