@@ -60,3 +60,5 @@ completion counters describe this process only, not a persistent provider capabi
 
 Real Strata testing is still needed. The reported local driver and raw responses
 were not supplied; regression fixtures reproduce the documented failure shapes.
+
+Review hardening: format fallback honors Retry-After within the same deadline. A completion must contain exactly one choice; refusal, tool-call and function-call channels cannot become gameplay decisions even if the provider omits finish_reason. Prompts include a complete nested JSON example constructed from authorized capabilities. Training rejects model-only flags when no model is selected.

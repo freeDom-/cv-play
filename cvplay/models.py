@@ -92,7 +92,27 @@ def action_system(capabilities):
     base += "Authorized extended action shapes: " + "; ".join(formats[k] for k in scope["extended"]) + ". "
     base += ("For an extended action, skill may be {schema_version: 3, all: "
              "[{x,y,rgb,tolerance}, ...], action: EXACT COPY of the top-level action} nested under skill, "
-             "with 1 to 16 predicates. Use skill:null when uncertain. Never mix key and action schemas. ")
+             "with 1 to 16 predicates. Each predicate uses normalized x and y, rgb: [R,G,B] "
+             "(integers 0..255), and integer tolerance 0..64. Use skill:null when uncertain. "
+             "Never mix key and action schemas. ")
+    # A complete, syntactically valid example removes ambiguity about nesting.
+    # Construct it from the actual scope, never from an unauthorized action.
+    kind = scope["extended"][0]
+    example = {"kind":kind}
+    if kind in ("hold","chord"):
+        example.update(keys=scope["keys"][:1 if kind=="hold" else 2],duration_ms=100)
+    else:
+        example["point"] = [.5,.5]
+        if kind in ("click","drag"):
+            example["button"] = scope["buttons"][0]
+        if kind == "drag":
+            example.update(end=[.75,.75],duration_ms=100)
+        if kind == "scroll":
+            example["ticks"] = 1
+    base += "Illustrative syntax only (not an instruction to execute or assume a cue): " + json.dumps(
+        dict(action=example,hypothesis="Example",skill=dict(schema_version=3,
+             all=[dict(x=.5,y=.5,rgb=[0,0,0],tolerance=0)],action=example)),
+        separators=(",",":")) + ". "
     relative_kinds = [kind for kind in ("click", "drag") if kind in scope["extended"]]
     if relative_kinds:
         base += ("For authorized " + "/".join(relative_kinds) + " only, a nested schema_version: 4 relative skill uses "
@@ -116,9 +136,10 @@ class NoRedirect(HTTPRedirectHandler):
 
 class ModelRequestError(RuntimeError):
     """Sanitized gateway failure; never expose response bodies or credentials."""
-    def __init__(self, message, *, status=None):
+    def __init__(self, message, *, status=None, retry_after=0):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
 
 
 def _json_decoder():
@@ -284,7 +305,9 @@ class OpenAIModel:
                 transient = not isinstance(reason, ssl.SSLError)
                 message = f"Model endpoint {self.endpoint_label}: " + (
                     "TLS error" if not transient else "connection error or timeout")
-            if status in early_statuses or not transient or attempt == attempts - 1 or self.calls >= self.max_calls:
+            if status in early_statuses:
+                raise ModelRequestError(message, status=status, retry_after=retry_after) from None
+            if not transient or attempt == attempts - 1 or self.calls >= self.max_calls:
                 raise ModelRequestError(message, status=status) from None
             delay = max(retry_after, min(8.0, .5 * 2**attempt) * random.uniform(.8, 1.2))
             if delay >= end - time.monotonic():
@@ -399,15 +422,27 @@ class OpenAIModel:
                         exc.status in STRUCTURED_FALLBACK_STATUSES and
                         self.calls-start_calls < self.retries+1 and self.calls < self.max_calls and
                         time.monotonic() < deadline):
+                    # A format comparison is still a retry against the same
+                    # provider. Respect its backoff without resetting the deadline.
+                    if exc.retry_after > 0:
+                        if exc.retry_after >= deadline - time.monotonic():
+                            raise ModelRequestError(str(exc) + "; retry exceeds deadline", status=exc.status) from None
+                        time.sleep(exc.retry_after)
                     use_structured = False
                     tried_plain = True
                     continue
                 raise
             try:
                 result = _json_decoder().decode(data.decode("utf-8").strip())
-                choice = result["choices"][0]
+                choices = result["choices"]
+                if not isinstance(choices, list) or len(choices) != 1:
+                    raise ValueError("Expected exactly one completion choice")
+                choice = choices[0]
                 meta = _completion_metadata(result, choice, budget)
-                content = choice["message"].get("content")
+                message = choice["message"]
+                if not isinstance(message, dict):
+                    raise ValueError("Invalid completion message")
+                content = message.get("content")
             except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
                 raise ModelRequestError("Invalid model completion envelope") from None
             self.last_completion = meta
@@ -417,6 +452,12 @@ class OpenAIModel:
             if meta["reasoning_tokens"] is not None:
                 self.reasoning_tokens += meta["reasoning_tokens"]
                 self.completions_with_reasoning_usage += 1
+            # Reject non-text response channels even if a provider omitted or
+            # misreported finish_reason. Never interpret a refusal or tool call
+            # as a game decision, including when visible JSON is also present.
+            if (meta["finish_reason"] in ("content_filter", "tool_calls", "function_call") or
+                    any(message.get(field) for field in ("refusal", "tool_calls", "function_call"))):
+                raise ModelRequestError("Model completion cannot be used as a decision; " + _metadata_message(meta))
             if meta["finish_reason"] == "length":
                 # Never execute even parseable output from a truncated completion.
                 if (self.adaptive_tokens and budget < self.max_retry_tokens and
@@ -429,8 +470,6 @@ class OpenAIModel:
                     continue
                 raise ModelRequestError("Model completion truncated; reduce reasoning effort or increase max_tokens; " +
                                         _metadata_message(meta))
-            if meta["finish_reason"] in ("content_filter", "tool_calls", "function_call"):
-                raise ModelRequestError("Model completion cannot be used as a decision; " + _metadata_message(meta))
             try:
                 parsed = parse_object(content)
             except (ValueError, TypeError, RecursionError):

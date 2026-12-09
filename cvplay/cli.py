@@ -1512,6 +1512,8 @@ def _main(argv=None):
         if stored and not (args.offline or args.authorize or args.endpoint):
             parser.error("Stored model: use --authorize to send screenshots or --offline")
         use_endpoint = bool(args.endpoint or (stored and args.authorize))
+        if not use_endpoint and any(getattr(args,k,None) is not None for k in MODEL_OPTIONS):
+            parser.error("Model options require a configured and authorized model")
         if args.explorer and (game not in extended_games or use_endpoint):
             parser.error("--explorer is only supported for offline extended-action games")
         explorer = args.explorer or ("relative" if game in ("anchors", "moving") else "adaptive" if game in ("markers", "tictactoe") else "finite")

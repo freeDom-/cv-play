@@ -266,3 +266,62 @@ def test_local_http_gateway_full_f10_f11_f12_path(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_auto_fallback_respects_retry_after(monkeypatch):
+    model=OpenAIModel("http://localhost:1234/v1","test",structured_json_mode="auto",deadline=20)
+    sleeps=[]
+    payloads=mock_responses(monkeypatch,model,[
+        HTTPError(model.url,502,"",{"Retry-After":"3"},BytesIO()),completion('{"key":"a"}')])
+    monkeypatch.setattr("cvplay.models.time.sleep",sleeps.append)
+    assert model.decide(frame(),("a",),[],"test").action.key=="a"
+    assert sleeps==[3] and len(payloads)==2
+
+
+def test_auto_fallback_retry_after_exceeds_deadline(monkeypatch):
+    model=OpenAIModel("http://localhost:1234/v1","test",structured_json_mode="auto",deadline=1)
+    payloads=mock_responses(monkeypatch,model,[HTTPError(model.url,502,"",{"Retry-After":"3"},BytesIO())])
+    with pytest.raises(ModelRequestError,match="retry exceeds deadline"):
+        model.decide(frame(),("a",),[],"test")
+    assert len(payloads)==1 and model.structured_json_effective
+
+
+@pytest.mark.parametrize("extra",[
+    {"refusal":"private provider text"},
+    {"tool_calls":[{"id":"private tool"}]},
+    {"function_call":{"name":"private tool"}}])
+def test_non_decision_channels_rejected_even_without_finish_reason(monkeypatch,extra):
+    model=OpenAIModel("http://localhost:1234/v1","test")
+    response=BytesIO(json.dumps({"choices":[{"message":{"content":'{"key":"a"}',**extra}}]}).encode())
+    mock_responses(monkeypatch,model,[response])
+    with pytest.raises(ModelRequestError,match="cannot be used as a decision") as err:
+        model.decide(frame(),("a",),[],"test")
+    assert "private" not in str(err.value) and model.calls==1
+
+
+def test_multiple_completion_choices_fail_closed(monkeypatch):
+    model=OpenAIModel("http://localhost:1234/v1","test")
+    response=BytesIO(json.dumps({"choices":[{"message":{"content":'{"key":"a"}'}},
+                                          {"message":{"content":'{"key":"b"}'}}]}).encode())
+    mock_responses(monkeypatch,model,[response])
+    with pytest.raises(ModelRequestError,match="Invalid model completion envelope"):
+        model.decide(frame(),("a","b"),[],"test")
+
+
+@pytest.mark.parametrize("caps",[
+    CAPS,ActionCapabilities(("a",),("hold",)),ActionCapabilities(("a","b"),("chord",)),
+    ActionCapabilities((),("move",)),ActionCapabilities((),("scroll",)),
+    ActionCapabilities((),("drag",),("right",))])
+def test_prompt_nested_example_is_valid_for_scope(caps):
+    prompt=action_system(caps)
+    prefix="Illustrative syntax only (not an instruction to execute or assume a cue): "
+    example,_=json.JSONDecoder().raw_decode(prompt.split(prefix,1)[1])
+    decision=caps.parse_decision(example,frame())
+    assert decision.skill.action==decision.action
+
+
+def test_offline_training_does_not_silently_ignore_model_settings(tmp_path):
+    from cvplay.cli import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--profile",str(tmp_path),"train-demo","--reasoning-effort","low"])
+    assert exc.value.code==2
