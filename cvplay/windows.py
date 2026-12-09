@@ -17,7 +17,7 @@ SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
 
 
 class WindowsGame:
-    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None):
+    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None, external_stop=None, expected_identity=None):
         if sys.platform != "win32":
             raise RuntimeError("Native Windows Python is required")
         if (not allowed_keys and not extended) or "f12" in allowed_keys:
@@ -42,7 +42,8 @@ class WindowsGame:
         self.user.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
         self.user.keybd_event.restype = None
         self._stop_file = stop_file
-        if stop_requested(stop_file):
+        self._external_stop = external_stop
+        if stop_requested(stop_file) or (external_stop is not None and external_stop.is_set()):
             raise InterruptedError("External stop requested")
         self._stopped = threading.Event()
         self._closed = threading.Event()
@@ -61,6 +62,8 @@ class WindowsGame:
             raise RuntimeError("Another cv-play input session is active")
         try:
             self._window_identity = self._identity()
+            if expected_identity is not None and self._window_identity != expected_identity:
+                raise RuntimeError("Authorized window identity changed")
             if self._pointer:
                 self._init_pointer()
             self._check()
@@ -73,11 +76,15 @@ class WindowsGame:
     def _watch_stop(self):
         try:
             while not self._closed.wait(.02):
-                if stop_requested(getattr(self, "_stop_file", None)) or self.user.GetAsyncKeyState(0x7B) & 0x8000:
+                if self._external_cancelled() or stop_requested(getattr(self, "_stop_file", None)) or self.user.GetAsyncKeyState(0x7B) & 0x8000:
                     self._stopped.set()
                     return
         except Exception:
             self._stopped.set()  # Fail closed if polling fails.
+
+    def _external_cancelled(self):
+        event=getattr(self,"_external_stop",None)
+        return event is not None and event.is_set()
 
     def _identity(self):
         pid = wintypes.DWORD()
@@ -94,7 +101,7 @@ class WindowsGame:
         if self._closed.is_set() or self._stopped.is_set():
             raise InterruptedError("Input session stopped")
         self._require_owner()
-        if stop_requested(getattr(self, "_stop_file", None)):
+        if self._external_cancelled() or stop_requested(getattr(self, "_stop_file", None)):
             self._stopped.set()
             raise InterruptedError("External stop requested")
         if self.user.GetAsyncKeyState(0x7B) & 0x8000:
@@ -294,6 +301,20 @@ class WindowsGame:
             if self._lease:
                 self.kernel.CloseHandle(self._lease)
                 self._lease = None
+
+
+def window_identity(hwnd):
+    """Read window identity only; no capture or input."""
+    if sys.platform != "win32":
+        raise RuntimeError("Native Windows Python is required")
+    user=ctypes.WinDLL("user32",use_last_error=True)
+    user.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowThreadProcessId.restype=wintypes.DWORD
+    pid=wintypes.DWORD()
+    tid=user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+    if not tid or not pid.value:
+        raise RuntimeError("Cannot identify authorized game window")
+    return tid,pid.value
 
 
 def list_windows():

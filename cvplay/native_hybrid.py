@@ -1,5 +1,6 @@
 """Opt-in native hybrid gameplay with an independent cooperative watchdog."""
 import sys
+import threading
 import time
 
 from .actions import ActionCapabilities
@@ -16,7 +17,8 @@ def supported():
 def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       model=None, authorize_model=False, objective=None,
                       seconds=10, interval_ms=50, max_age_ms=500,
-                      max_actions=20, max_requests=10, watchdog_ms=3000):
+                      max_actions=20, max_requests=10, watchdog_ms=3000,
+                      preview_only=False, stop_event=None, preview=None, expected_identity=None):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -37,7 +39,10 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             type(watchdog_ms) is not int or not 2000 <= watchdog_ms <= 10000):
         raise ValueError("Invalid native gameplay limits")
     frozen = freeze(skills,caps) if skills else ()
-    if not frozen and (model is None or max_requests == 0):
+    if (type(preview_only) is not bool or (stop_event is not None and not isinstance(stop_event,threading.Event)) or
+            (preview is not None and not callable(preview)) or (preview_only and (frozen or model is not None))):
+        raise ValueError("Invalid native preview or stop options")
+    if not preview_only and not frozen and (model is None or max_requests == 0):
         raise ValueError("A local catalog or authorized model is required")
     if not supported():
         raise RuntimeError("Native Windows Python is required")
@@ -48,11 +53,19 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     try:
         with Watchdog(timeout_ms=watchdog_ms) as monitor:
             monitor.pulse()
+            extra={}
+            if stop_event is not None:
+                extra["external_stop"]=stop_event
+            if expected_identity is not None:
+                extra["expected_identity"]=expected_identity
             env = WindowsGame(hwnd,caps.keys,extended=caps.extended,buttons=caps.buttons,
-                              stop_file=monitor.stop_file)
+                              stop_file=monitor.stop_file,**extra)
             last = 0.
             def cancelled():
                 nonlocal last
+                if stop_event is not None and stop_event.is_set():
+                    monitor.request_stop()
+                    return True
                 if monitor.stopped():
                     return True
                 now = time.monotonic()
@@ -75,7 +88,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 max_age_ms=max_age_ms,max_actions=max_actions,
                                 max_requests=max_requests if model is not None else 0,
                                 cancelled=cancelled,expected_capabilities=caps,
-                                recording=recording,objective=objective)
+                                recording=recording,objective=objective,preview=preview)
             watchdog_stopped = monitor.stopped()
         report.update(session=recording.id,watchdog_stop=watchdog_stopped,
                       network_authorized=authorize_model,

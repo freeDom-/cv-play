@@ -86,7 +86,7 @@ class Reasoner:
 
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
-               expected_capabilities=None, recording=None, objective=None):
+               expected_capabilities=None, recording=None, objective=None, preview=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -102,7 +102,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 type(max_age_ms) is not int or not 10 <= max_age_ms <= 1000 or
                 type(max_actions) is not int or not 1 <= max_actions <= 256 or
                 type(max_requests) is not int or not 0 <= max_requests <= 256 or
-                (cancelled is not None and not callable(cancelled))):
+                (cancelled is not None and not callable(cancelled)) or
+                (preview is not None and not callable(preview))):
             raise ValueError("Invalid hybrid limits")
         caps = capabilities_for(env)
         if expected_capabilities is not None and caps != expected_capabilities:
@@ -138,6 +139,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             tick_start = time.monotonic()
             ticks += 1
             frame = mailbox.publish(env.observe())
+            if preview is not None:
+                preview(frame.observation,generation)
             if ticks == 1 and recording is not None:
                 recording.event("initial_observation",frame=recording.frame(frame.observation),
                                 geometry=frame.observation.geometry,terminal=False,terminal_source="unknown")

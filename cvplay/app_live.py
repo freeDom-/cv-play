@@ -1,0 +1,140 @@
+"""Bounded local gameplay supervision; no browser action injection or network calls."""
+import base64
+from io import BytesIO
+import re
+import time
+
+from PIL import Image
+
+from .app_profiles import parse_caps,GOALS
+from .core import Skill
+from .hybrid import run_hybrid
+from .knowledge_library import environments
+from .native_hybrid import run_native_hybrid,supported
+from .reactive import freeze
+from .windows import list_windows,window_identity
+
+FOCUS_DELAY=5
+MAX_PREVIEW_BYTES=128*1024
+MAX_WINDOWS=100
+
+
+def _window(raw):
+    if (type(raw) is not dict or set(raw)!={"hwnd","tid","pid"} or
+            type(raw["hwnd"]) is not str or re.fullmatch(r"[1-9][0-9]{0,19}",raw["hwnd"]) is None or
+            int(raw["hwnd"])>2**64-1 or
+            any(type(raw[k]) is not int or not 1<=raw[k]<=2**32-1 for k in ("tid","pid"))):
+        raise ValueError("Invalid authorized window")
+    return int(raw["hwnd"]),(raw["tid"],raw["pid"])
+
+
+class Preview:
+    """A throttled, derived JPEG for human inspection only."""
+    def __init__(self,progress):
+        self.progress=progress
+        self.last=0.
+        self.sequence=0
+
+    def __call__(self,obs,actions):
+        now=time.monotonic()
+        if now-self.last<.25:
+            return
+        self.last=now
+        with Image.open(BytesIO(obs.png)) as frame:
+            frame=frame.convert("RGB")
+            frame.thumbnail((480,360))
+            buffer=BytesIO()
+            frame.save(buffer,format="JPEG",quality=65)
+        data=buffer.getvalue()
+        if len(data)>MAX_PREVIEW_BYTES:
+            return
+        self.sequence+=1
+        self.progress(stage="observing",sequence=self.sequence,actions=actions,
+                      capture_age_ms=round((time.monotonic()-obs.captured_at)*1000,1),
+                      preview_jpeg=base64.b64encode(data).decode("ascii"))
+
+
+class LiveDashboard:
+    def __init__(self,profiles,jobs,enabled=False):
+        if type(enabled) is not bool:
+            raise ValueError("Invalid native enable flag")
+        self.profiles=profiles
+        self.jobs=jobs
+        self.enabled=enabled
+
+    def native_enabled(self):
+        return self.enabled and supported()
+
+    def windows(self):
+        if not self.native_enabled():
+            raise ValueError("Native Windows supervision is not enabled")
+        if self.jobs.active is not None:
+            raise ValueError("List windows before starting a session")
+        rows=[]
+        for hwnd,title in list_windows()[:MAX_WINDOWS]:
+            try:
+                tid,pid=window_identity(hwnd)
+            except RuntimeError:
+                continue
+            rows.append(dict(hwnd=str(hwnd),title=title[:250],tid=tid,pid=pid))
+        return rows
+
+    def start(self,body):
+        if set(body)!={"profile","mode","seconds","window","authorize","catalog"}:
+            raise ValueError("Invalid supervised session")
+        mode=body["mode"]
+        seconds=body["seconds"]
+        if (type(mode) is not str or mode not in ("preview","play") or
+                type(seconds) is not int or not 1<=seconds<=30 or
+                type(body["authorize"]) is not bool or not body["authorize"] or
+                type(body["catalog"]) is not list or len(body["catalog"])>32):
+            raise ValueError("Explicit supervised session authorization and limits required")
+        with self.jobs.idle():
+            info,profile=self.profiles.open(body["profile"])
+            caps=parse_caps({key:info["capabilities"][key] for key in ("keys","extended","buttons")})
+            native=info["game"]=="windows"
+            if native:
+                if not self.native_enabled():
+                    raise ValueError("Native Windows supervision is not enabled")
+                hwnd,identity=_window(body["window"])
+                if window_identity(hwnd)!=identity:
+                    raise ValueError("Authorized window identity changed")
+            elif body["window"] is not None:
+                raise ValueError("Offline sessions do not accept native windows")
+            skills=()
+            if mode=="preview":
+                if body["catalog"]:
+                    raise ValueError("Preview does not accept a playable catalog")
+            else:
+                if body["catalog"]:
+                    skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
+                else:
+                    skills=freeze(profile.champion()[1],caps)
+                if not skills:
+                    raise ValueError("Play requires an explicitly supplied catalog or existing champion")
+            def task(stop,progress):
+                preview=Preview(progress)
+                if native:
+                    progress(stage="focus-countdown",seconds=FOCUS_DELAY,actions=0)
+                    if stop.wait(FOCUS_DELAY):
+                        return dict(stop="cancelled before capture",actions=0,native_delivery_verified=False)
+                    if window_identity(hwnd)!=identity:
+                        raise ValueError("Authorized window identity changed")
+                    try:
+                        return run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
+                            authorize=True,seconds=seconds,max_requests=0,max_actions=32,
+                            preview_only=mode=="preview",stop_event=stop,preview=preview,
+                            expected_identity=identity)
+                    except InterruptedError:
+                        return dict(stop="interrupted",actions=None,recording_complete=False,
+                                    native_delivery_verified=False)
+                env=environments()[info["game"]]()
+                try:
+                    env.reset(0)
+                except BaseException:
+                    env.close()
+                    raise
+                return run_hybrid(env,skills,lambda obs:None,seconds=seconds,max_requests=0,
+                                  max_actions=32,max_age_ms=500,cancelled=stop.is_set,
+                                  expected_capabilities=caps,preview=preview)
+            return self.jobs.start("native-"+mode if native else "offline-"+mode,task)
