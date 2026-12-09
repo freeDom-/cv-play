@@ -110,6 +110,13 @@ class Sample:
                     labels=dict(zip(TARGETS, self.labels)))
 
 
+def decoded_digest(data):
+    with Image.open(BytesIO(data)) as image:
+        if image.format != "PNG" or image.mode != "RGB" or not 1<=image.width<=1280 or not 1<=image.height<=960:
+            raise ValueError("Invalid recorded RGB frame")
+        return sha256(f"{image.width}x{image.height}:".encode()+image.tobytes()).hexdigest()
+
+
 def _dataset(root, sessions, *, operator_contexts=None):
     root = Path(root)
     if root.is_symlink() or not root.is_dir() or (root / "sessions").is_symlink():
@@ -150,7 +157,9 @@ def _dataset(root, sessions, *, operator_contexts=None):
             raise ValueError("Recording timestamps out of order")
         if operator_contexts is not None and (events[1].get("mode") != "operator-visual-demo"
                 or events[1].get("operator_demonstration") != operator_contexts.get(ident)
-                or events[1].get("learn") is not False or events[1].get("objective") is not None):
+                or events[1].get("learn") is not False or events[1].get("objective") is not None
+                or events[1].get("tool") is not None or events[1].get("skills") != []
+                or events[1].get("temporal_samples") != 0 or events[1].get("plan") is not None):
             raise ValueError("Recording is not an explicit operator demonstration")
         caps = _caps(events[1].get("action_capabilities"))
         if capabilities is None:
@@ -173,8 +182,7 @@ def _dataset(root, sessions, *, operator_contexts=None):
                 budget -= len(data)
                 if budget < 0:
                     raise ValueError("Recording frame byte budget exceeded")
-                with Image.open(BytesIO(data)) as image:
-                    pixel_hash = sha256(f"{image.width}x{image.height}:".encode() + image.tobytes()).hexdigest()
+                pixel_hash = decoded_digest(data)
                 cache[key] = (pixel_hash, features(data))
                 decoded.add(pixel_hash)
             return cache[key]

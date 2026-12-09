@@ -70,7 +70,7 @@ def test_operator_record_and_independent_imitation(tmp_path,registered):
     report=run_hybrid(env,(),lambda _:pytest.fail("Unexpected remote call"),
                     seconds=2,interval_ms=10,max_age_ms=1000,max_actions=4,
                     max_requests=0,local_policy=policy,recording=recording)
-    assert report["exploration"]["operator_hint_matches"]==4
+    assert report["exploration"]["operator_hint_matches"]==2
     assert report["reward"] is None and not report["promotion"]
     events=[json.loads(line) for line in (profile.root/"sessions"/train["sessions"][0]["id"]/"events.jsonl").read_text().splitlines()]
     assert all(e["source"]=="operator" for e in events if e["event"]=="action_request")
@@ -110,4 +110,23 @@ def test_untrusted_recording_cannot_be_imported(tmp_path,registered):
                     log_sha256=sha256(log.read_bytes()).hexdigest(),seed=seed)])
     dev=manifest(profile,registered,"development")
     with pytest.raises(ValueError,match="explicit operator demonstration"):
+        fit(profile.root,tmp_path/"artifact",train,dev)
+
+
+def test_replay_rejects_mislabeled_seed_even_with_matching_metadata(tmp_path,registered):
+    from cvplay import operator_demonstrations as demonstrations
+    from cvplay.storage import canonical
+    profile=Profile(tmp_path/"source")
+    train=manifest(profile,registered,"train")
+    dev=manifest(profile,registered,"development")
+    source=train["sessions"][0]
+    source["seed"]=SEEDS["train"][5]
+    log=profile.root/"sessions"/source["id"]/"events.jsonl"
+    events=[json.loads(line) for line in log.read_text().splitlines()]
+    config=next(e for e in events if e["event"]=="configuration")
+    config["operator_demonstration"]["seed"]=source["seed"]
+    data=("".join(canonical(event)+"\n" for event in events)).encode()
+    log.write_bytes(data)
+    source["log_sha256"]=sha256(data).hexdigest()
+    with pytest.raises(ValueError,match="does not reproduce"):
         fit(profile.root,tmp_path/"artifact",train,dev)

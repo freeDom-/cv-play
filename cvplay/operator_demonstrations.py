@@ -16,7 +16,7 @@ from .core import Action, Decision
 from .engine import run_episode
 from .knowledge_library import environments
 from .recorded_objectives import (
-    _dataset, _disjoint, _separate, _ids, _unique, _digest, MAX_MANIFEST,
+    _dataset, _disjoint, _separate, _ids, _unique, _digest, decoded_digest, MAX_MANIFEST,
 )
 from .replay import _read, DIGEST
 from .reasoning_artifacts import ReasoningArtifacts
@@ -142,13 +142,31 @@ def load_manifest(path, split):
 
 def _collect(root, manifest, split):
     manifest=parse_manifest(manifest,split)
-    _,caps=game_scope(manifest["game"])
+    factory,caps=game_scope(manifest["game"])
     sessions=[dict(id=s["id"],log_sha256=s["log_sha256"],labels=[])
               for s in manifest["sessions"]]
     contexts={s["id"]:context(manifest["game"],split,s["seed"]) for s in manifest["sessions"]}
     rows,meta=_dataset(root,sessions,operator_contexts=contexts)
     if meta["capabilities"]!=caps.describe():
         raise ValueError("Demonstration action scope differs")
+    # Reproduce each offline trajectory from its declared seed and actual
+    # logged actions. This verifies reproducibility, not human identity.
+    # No native return is used as an imitation label.
+    for session in manifest["sessions"]:
+        env=factory()
+        try:
+            env.reset(session["seed"])
+            terminal=False
+            for row in (r for r in rows if r.session==session["id"]):
+                if terminal or decoded_digest(env.observe().png)!=row.pair[0]:
+                    raise ValueError("Demonstration does not reproduce from declared seed")
+                action=Action(row.action)
+                caps.authorize(action)
+                terminal=env.act(action).terminal
+                if decoded_digest(env.observe().png)!=row.pair[1]:
+                    raise ValueError("Demonstration action result does not reproduce")
+        finally:
+            env.close()
     examples={}
     for row in rows:
         digest=row.pair[0]
@@ -217,7 +235,8 @@ def _build(source, train, development):
     return dict(schema_version=1,renderer=pillow_version,game=train["game"],
                 train_manifest=train,development_manifest=development,training=am,development=bm,
                 prototypes=prototypes,training_metrics=training,development_metrics=dev,
-                accepted=_gate(training,train["sessions"]) and _gate(dev,development["sessions"]),
+                accepted=_gate(training,train["sessions"]) and _gate(dev,development["sessions"])
+                         and set(training["actions"])==set(dev["actions"]),
                 source="explicit-operator-interface",native_authority=False,
                 action_authority=False,promotion=False,holdout_evaluated=False)
 
@@ -256,7 +275,8 @@ def validate(source,root,ident,holdout):
     _disjoint(payload["development"],meta)
     metrics=_metrics(examples,payload["prototypes"])
     return dict(artifact=ident,game=payload["game"],holdout=meta,metrics=metrics,
-                validated=payload["accepted"] and _gate(metrics,holdout["sessions"]),
+                validated=payload["accepted"] and _gate(metrics,holdout["sessions"])
+                          and set(metrics["actions"])==set(payload["training_metrics"]["actions"]),
                 source="explicit-operator-interface",native_authority=False,
                 action_authority=False,promotion=False,holdout_evaluated=True)
 

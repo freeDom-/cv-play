@@ -29,8 +29,10 @@ cv-play --profile NEW_ARTIFACT_PROFILE operator-imitation-validate ARTIFACT_ID -
 Fit bounded visual region prototypes from training only. Unknown or ambiguous
 visual inputs abstain. Acceptance requires at least eight distinct labeled
 inputs, two action classes, two examples per represented action and two
-recording sessions per split, with at least 90% overall accuracy and each
-represented action's recall. Exact decoded-frame overlaps across splits are
+recording sessions per split, with the same represented action classes in
+every split and at least 90% overall accuracy and each represented action's
+recall. The collector replays recorded actions from the declared reserved
+seed and checks every decoded before/after observation. Exact decoded-frame overlaps across splits are
 rejected, including identical starting screens. This may make some registered
 reference games unsuitable for validation.
 
@@ -43,3 +45,8 @@ untested proposal in the exact registered offline game through the trusted
 VisualExplorer API. It cannot grant native input authority, bypass the
 action broker, promote a policy or supply reward. Independent gameplay
 comparison belongs to the next milestone.
+
+Review: replay the full offline trajectory to detect mislabeled seed or action
+effects, require matching represented action classes across splits, verify
+exclusive operator recording configuration and test that hints prioritize only
+untried actions. Demonstrations from nondeterministic renderers may fail replay.
