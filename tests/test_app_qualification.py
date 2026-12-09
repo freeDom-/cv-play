@@ -21,5 +21,6 @@ def test_managed_qualification(tmp_path):
         assert app.jobs.get(job["id"])["state"] == "complete"
         assert app.api("GET", ["qualification", ident], {})["state"] == "ready"
         assert not app.api("GET", ["qualification", ident], {})["holdout_evaluated"]
+        assert app.api("GET", ["qualification"], {})[0]["state"] == "ready"
     finally:
         app.close()

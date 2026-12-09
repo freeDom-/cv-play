@@ -48,9 +48,7 @@ class DashboardQualification:
             if len(rows) >= MAX_RUNS:
                 break
             if IDENT.fullmatch(path.name):
-                status = self._run(path.name).status()
-                rows.append(dict(id=path.name, state=status["state"],
-                                 completed=status["completed"], total=status["total"]))
+                rows.append(dict(id=path.name, **self._run(path.name).overview()))
         return sorted(rows, key=lambda row: row["id"])
 
     def get(self, ident):

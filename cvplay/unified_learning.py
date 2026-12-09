@@ -96,6 +96,8 @@ def selected_runs(record):
 
 
 def evaluate_game(game, record, policies, spec):
+    if len(policies) != spec["repetitions"]:
+        raise ValueError("Frozen unified repetition count differs")
     seen = _apply_overlap([*record["pilot"].values(), record["refine"]])
     rows = []
     for repetition, frozen in enumerate(policies):
@@ -169,15 +171,48 @@ class UnifiedRun:
             db.execute("INSERT INTO run VALUES (1,?,'created',NULL)", (_encode(spec),))
         return run
 
-    def _read(self, db):
-        row = db.execute("SELECT CASE WHEN length(spec)<=? THEN spec END,state,error FROM run WHERE id=1",
+    def _metadata(self, db):
+        row = db.execute("""SELECT CASE WHEN length(CAST(spec AS BLOB))<=? THEN spec END,
+                         CASE WHEN length(state)<=32 THEN state END,
+                         CASE WHEN length(error)<=64 THEN error END FROM run WHERE id=1""",
                          (MAX_REPORT,)).fetchone()
         if row is None:
             raise ValueError("Unified learning run missing")
         spec, state, error = _decode(row[0]), row[1], row[2]
-        rows = db.execute("""SELECT name,CASE WHEN length(training)<=? THEN training END,
-                             CASE WHEN length(holdout)<=? THEN holdout END, holdout IS NOT NULL
+        names = spec.get("games") if isinstance(spec, dict) else None
+        if (not isinstance(spec, dict) or spec.get("schema_version") != 3
+                or type(names) is not list or not 1 <= len(names) <= len(GAMES)
+                or any(type(name) is not str or name not in GAMES for name in names)
+                or len(set(names)) != len(names)
+                or state not in ("created", "running-training", "ready", "running-holdout", "complete", "failed")):
+            raise ValueError("Invalid unified run metadata")
+        return spec, state, error
+
+    def overview(self):
+        """Compact listing without decoding historical per-game evidence."""
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            spec, state, _ = self._metadata(db)
+            rows = db.execute("SELECT name,holdout IS NOT NULL FROM games LIMIT ?",
+                              (len(GAMES) + 1,)).fetchall()
+            self._check_boundaries(spec, state, rows)
+        return dict(state=state, completed=len(rows), total=len(spec["games"]))
+
+    @staticmethod
+    def _check_boundaries(spec, state, rows):
+        names = spec["games"]
+        if (len(rows) > len(names) or any(name not in names for name, _ in rows)
+                or (state in ("ready", "running-holdout", "complete") and len(rows) != len(names))
+                or (state in ("created", "running-training") and len(rows) >= len(names))
+                or any(bool(present) != (state == "complete") for _, present in rows)):
+            raise ValueError("Unified game boundaries differ")
+
+    def _read(self, db):
+        spec, state, error = self._metadata(db)
+        rows = db.execute("""SELECT name,CASE WHEN length(CAST(training AS BLOB))<=? THEN training END,
+                             CASE WHEN length(CAST(holdout AS BLOB))<=? THEN holdout END, holdout IS NOT NULL
                              FROM games LIMIT ?""", (MAX_REPORT, MAX_REPORT, len(GAMES) + 1)).fetchall()
+        self._check_boundaries(spec, state, [(name, present) for name, _, _, present in rows])
         if len(rows) > len(GAMES) or any(row[0] not in spec["games"] for row in rows):
             raise ValueError("Unexpected unified game report")
         games = {name: (_decode(training), _decode(holdout) if present else None)

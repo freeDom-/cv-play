@@ -63,3 +63,18 @@ def test_tampering_blocks_all_holdout(tmp_path, monkeypatch):
         run.advance(holdout=True)
     assert run.status()["state"] == "failed"
     assert not run.status()["holdout_evaluated"]
+
+
+def test_overview_and_corrupt_boundary(tmp_path, monkeypatch):
+    run = UnifiedRun.create(tmp_path/"run", games=("racing",), episodes=2,
+                            steps=4, repetitions=1)
+    assert run.overview() == {"state":"created","completed":0,"total":1}
+    run.advance()
+    def fail(_):
+        raise AssertionError("Overview must not decode game reports")
+    monkeypatch.setattr(run, "_read", fail)
+    assert run.overview() == {"state":"ready","completed":1,"total":1}
+    with closing(run.connect(True)) as db, db:
+        db.execute("UPDATE run SET state='complete'")
+    with pytest.raises(ValueError, match="boundaries"):
+        run.overview()

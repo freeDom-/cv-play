@@ -296,3 +296,9 @@ cv-play --profile NEW_PROFILE qualification-unified-status --game racing
 The existing local training dashboard exposes this workflow and compact
 per-game reports. CPU jobs are serialized to bound resource use; parallel
 adaptive rollouts and recurrent observation inputs are not included.
+
+Review: workspace run listings read only bounded metadata, not every stored
+game report on each poll. Validate durable state/game boundaries and report
+byte lengths, and require the complete frozen repetition set before holdout.
+The dashboard returns compact summaries; detailed per-game evidence remains
+available through the CLI. This remains a serial CPU reference workflow.
