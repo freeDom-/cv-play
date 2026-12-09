@@ -320,6 +320,17 @@ The full six-genre reference run in [PR #73 CI](https://github.com/freeDom-/cv-p
 - #79: relational visual context, bounded progress hierarchy and candidate-only source transfer with target-native values and negative-transfer suppression.
 - #80: adaptive pilot/retraining selection, new public seed ranges, durable per-game boundaries, all-game replay before holdout, CLI and local dashboard.
 
-### v0.10.0 qualification (release preparation)
+### v0.10.0 qualification
 
-The initial [PR #80 neural CPU qualification](https://github.com/freeDom-/cv-play/actions/runs/48299987484/job/148289393748) completed the full six-genre v3 suite with two repetitions, two pilot episodes, twelve pilot steps, a twenty-four-step full budget, optional CPU neural learners and up to four retraining episodes. It qualified **0 of 6 games**. The strategy candidate achieved positive terminal outcomes on all four holdout episodes but tied the seeded random comparator; board and RPG candidates had occasional positive outcomes without meeting the native qualification gate. Final reviewed-revision results must be recorded before release preparation is merged.
+The [reviewed PR #80 neural CPU qualification](https://github.com/freeDom-/cv-play/actions/runs/48300337104/job/148290630040) reproduced the initial six-genre v3 results with two repetitions, two pilot episodes, twelve pilot steps, a twenty-four-step full budget, optional CPU neural learners and up to four retraining episodes. **0 of 6 games qualified.** No game met the development gate in either repetition; all selected candidates came from the pilot round. PR #80 passed all seven CI jobs and merged at `a973c6b`. The release revision has a separate CI gate.
+
+| Genre | Selected learner | Positive candidate holdout outcomes | Random comparator |
+|---|---|---:|---:|
+| Board | credit-v1 | 1/4 | 0/4 |
+| Platformer | dqn-v1 | 0/4 | 0/4 |
+| Management | credit-v1 | 0/4 | 0/4 |
+| Racing | credit-v1 | 0/4 | 0/4 |
+| RPG | credit-v1 | 1/4 | 1/4 |
+| Strategy | credit-v1 | 4/4 | 4/4 |
+
+These are public reference fixtures, not a statistically independent commercial-game test. The changed seeds, board fixture, learners and budgets prevent a controlled comparison with the earlier v1 result. No candidate was promoted.
