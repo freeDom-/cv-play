@@ -38,3 +38,14 @@ def test_native_scope_and_offline_scope(tmp_path):
     assert store.list()[0]["game"]=="windows"
     with pytest.raises(KeyError):
         store.get("../outside")
+
+
+def test_profile_scope_cannot_be_rebound(tmp_path):
+    store=ManagedProfiles(tmp_path)
+    row=store.create({"label":"One","game":"stages","capabilities":None})
+    info,profile=store.open(row["id"])
+    from contextlib import closing
+    with closing(profile.connect()) as db,db:
+        db.execute("UPDATE metadata SET value='gates' WHERE key='environment'")
+    with pytest.raises(ValueError,match="environment"):
+        store.get(row["id"])

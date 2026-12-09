@@ -7,7 +7,7 @@ try {
     token=supplied||sessionStorage.getItem("cvplay-token")||"";
 } catch (_) { token=supplied||""; }
 if(location.hash)history.replaceState(null,"",location.pathname);
-let games=[],selected=null,diagnostic=null;
+let games=[],selected=null,diagnostic=null,selectionGeneration=0;
 const notice=text=>{$("notice").textContent=text;};
 async function api(path,body){
     const headers={"Authorization":"Bearer "+token};
@@ -44,7 +44,8 @@ async function loadProfiles(){
     }
 }
 async function selectProfile(id){
-    const row=await api("profiles/"+id);selected=row;
+    const generation=++selectionGeneration;
+    const row=await api("profiles/"+id);if(generation!==selectionGeneration)return;selected=row;
     $("profile-detail").hidden=false;$("profile-title").textContent=row.label;
     $("profile-game").textContent=row.game;$("profile-scope").textContent=JSON.stringify(row.capabilities,null,2);
     $("endpoint").value=row.model?.endpoint||"";$("model").value=row.model?.model||"";
@@ -57,13 +58,15 @@ $("create-profile").addEventListener("submit",guard(async()=>{
 }));
 $("model-form").addEventListener("submit",guard(async()=>{
     if(!selected)return;
-    selected=await api("profiles/"+selected.id+"/model",{model:{endpoint:$("endpoint").value,model:$("model").value}});
+    const id=selected.id;
+    const row=await api("profiles/"+id+"/model",{model:{endpoint:$("endpoint").value,model:$("model").value}});
+    if(selected?.id===id)selected=row;
     notice("Model settings saved; no network request sent");
 }));
 $("clear-model").addEventListener("click",guard(async()=>{
     if(!selected)return;
-    await api("profiles/"+selected.id+"/model",{model:null});
-    await selectProfile(selected.id);notice("Model settings cleared");
+    const id=selected.id;await api("profiles/"+id+"/model",{model:null});
+    if(selected?.id===id)await selectProfile(id);notice("Model settings cleared");
 }));
 $("capture").addEventListener("click",guard(async()=>{
     const row=await api("diagnostics/capture",{frames:20,interval_ms:50});

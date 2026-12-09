@@ -55,6 +55,8 @@ class ManagedProfiles:
         self.root=Path(root)
         self.directory=self.root/"profiles"
         self.path=self.root/"profiles.sqlite3"
+        if self.root.is_symlink() or self.directory.is_symlink() or self.path.is_symlink():
+            raise ValueError("Invalid workspace path")
         self.root.mkdir(parents=True,exist_ok=True)
         self.directory.mkdir(exist_ok=True)
         self._check()
@@ -117,10 +119,12 @@ class ManagedProfiles:
         if type(ident) is not str or IDENT.fullmatch(ident) is None:
             raise KeyError("Unknown profile")
         with closing(self.connect()) as db:
-            row=db.execute("SELECT label,game,scope,created FROM profiles WHERE id=?",(ident,)).fetchone()
+            row=db.execute("SELECT label,game,CASE WHEN length(CAST(scope AS BLOB))<=16384 THEN scope END,created FROM profiles WHERE id=?",(ident,)).fetchone()
         if row is None:
             raise KeyError("Unknown profile")
         name,game,raw,created=row
+        if not isinstance(raw,str) or not isinstance(name,str) or not 1<=len(name)<=100:
+            raise ValueError("Stored profile metadata exceeds limits")
         scope=json.loads(raw)
         caps=parse_caps({key:scope[key] for key in ("keys","extended","buttons")})
         if caps.describe()!=scope or game not in GOALS or (game!="windows" and caps!=capabilities_for(environments()[game])):
@@ -129,14 +133,17 @@ class ManagedProfiles:
         with closing(sqlite3.connect((path/"knowledge.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
             if db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()!=(game,):
                 raise ValueError("Profile environment differs")
-            config=db.execute("SELECT value FROM metadata WHERE key='model_config'").fetchone()
+            config=db.execute("SELECT CASE WHEN length(CAST(value AS BLOB))<=4096 THEN value END FROM metadata WHERE key='model_config'").fetchone()
         # Only non-secret display fields are returned. Existing configuration
         # may have been produced by CLI; never expose arbitrary credential fields.
         model=None
         if config:
+            if not isinstance(config[0],str):
+                raise ValueError("Stored model metadata exceeds limits")
             raw=json.loads(config[0])
             if raw is not None:
                 model={key:raw[key] for key in ("endpoint","model")}
+                model_config(model)
         return dict(id=ident,label=name,game=game,capabilities=scope,created=created,model=model)
 
     def list(self):
