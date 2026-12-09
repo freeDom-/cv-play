@@ -296,3 +296,13 @@ On the same independent target game, compare adaptive and relative explorers and
 - #67: Read-only policy history, native-qualified candidate/evidence browser, data-only operator catalog validation and paged recording review. Referenced PNGs are checked by digest and dimensions, then displayed as derived JPEGs. Recording completeness is structural, not proof of native reward authenticity. Browser smoke test on Linux plus HTTP regression tests.
 
 The service is a local research workspace, not a multi-user or remote-control server. Do not expose it through a proxy/tunnel. Native interactive Windows, actual controllers, provider quality and autonomous native learning still require separate validation. Jobs are not automatically recovered after a crash. Large histories are bounded, and aggregate storage retention/quotas remain future work.
+
+## Production qualification increments #69–73
+
+- #69: pinned build backend and clean wheel/source installation; deterministic member-content comparison in one environment.
+- #70: conservative CPU/memory estimates and opt-in automatic worker allocation; explicit CUDA admission, no silent fallback or OS-level hard quota.
+- #71: bounded storage inventory, verified offline backup and restore, explicit retention plan and cooperative workspace lease.
+- #72: six public reference genres with frozen candidate catalogs and paired native outcome comparisons. A failed qualification is a valid result, not a promotion.
+- #73: fixed HTTP read deadline, malformed header regression and bounded local API/capture diagnostics.
+
+These are production-readiness foundations, not proof of arbitrary-game mastery or production certification. Actual GPU, interactive native Windows, physical controller, external-provider and previously unseen commercial-game qualification remain open. No automatic backup pruning, distributed scheduler or hard OS resource enforcement.

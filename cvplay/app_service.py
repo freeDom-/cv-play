@@ -7,6 +7,7 @@ import hmac
 import json
 import re
 import secrets
+import socket
 import threading
 import time
 import uuid
@@ -263,9 +264,46 @@ class Handler(BaseHTTPRequestHandler):
     server_version="cv-play"
     sys_version=""
 
+    read_deadline=10.0
+
     def setup(self):
         super().setup()
         self.connection.settimeout(5)
+        self._read_lock=threading.Lock()
+        self._read_done=False
+        self._read_expired=False
+        self._read_timer=threading.Timer(self.read_deadline,self._expire_read)
+        self._read_timer.daemon=True
+        self._read_timer.start()
+
+    def _expire_read(self):
+        with self._read_lock:
+            if self._read_done:
+                return
+            self._read_expired=True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _complete_read(self):
+        with self._read_lock:
+            if self._read_expired:
+                raise TimeoutError("Request read deadline exceeded")
+            self._read_done=True
+            self._read_timer.cancel()
+
+    def finish(self):
+        self._read_timer.cancel()
+        super().finish()
+
+    def send_error(self,code,message=None,explain=None):
+        # Do not reflect malformed request text in error responses.
+        self.close_connection=True
+        try:
+            self.reply(code,{"error":"Invalid or unsupported HTTP request"})
+        except OSError:
+            pass
 
     def log_message(self,*args):
         # No tokens, query strings, screenshots or request data in logs.
@@ -296,9 +334,12 @@ class Handler(BaseHTTPRequestHandler):
             origins=self.headers.get_all("Origin",[])
             if origins and origins!=[self.server.origin]:
                 self.reply(403,{"error":"Invalid origin"});return
-            if method=="GET" and (self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Length") not in (None,"0")):
+            if self.headers.get_all("Expect",[]):
+                self.reply(417,{"error":"Request expectation unsupported"});return
+            if method=="GET" and (self.headers.get_all("Transfer-Encoding",[]) or self.headers.get_all("Content-Length",[]) not in ([],["0"])):
                 self.reply(400,{"error":"GET body not supported"});return
             if method=="GET" and self.path in ASSETS:
+                self._complete_read()
                 name,mime=ASSETS[self.path]
                 self.reply(200,resource_files("cvplay").joinpath("webui",name).read_bytes(),mime);return
             if not self.path.startswith("/api/v1/") or len(self.path)>256 or not re.fullmatch(r"/api/v1/[a-z0-9/-]+",self.path):
@@ -325,6 +366,7 @@ class Handler(BaseHTTPRequestHandler):
                 if type(body) is not dict:
                     raise ValueError("Expected JSON object")
                 canonical(body)
+            self._complete_read()
             path=self.path[len("/api/v1/"):].split("/")
             result=self.server.app.api(method,path,body)
             self.reply(200,result)

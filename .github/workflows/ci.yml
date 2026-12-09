@@ -16,6 +16,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
+      - name: Local system qualification
+        if: matrix.python == '3.11'
+        run: python -m cvplay.cli system-qualify
       - name: Distribution build and clean installation
         if: matrix.python == '3.11'
         run: |
