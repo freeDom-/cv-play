@@ -6,6 +6,7 @@ are unchanged; the comparison stores reproducible numeric policy digests.
 """
 from collections import deque
 from dataclasses import dataclass
+from hashlib import sha256
 import random
 
 import torch
@@ -15,6 +16,7 @@ from .actions import ActionCapabilities
 from .core import Action, Decision, MAX_FRAME_BYTES
 from .dqn import BATCH, TARGET_INTERVAL, bellman_targets
 from .long_horizon import _native, _sequence
+from .replay import Transition
 from .neural import encode_png, validate_keys, validate_seed, resolve_device, export_parameters, restore_parameters
 
 STACK = 3
@@ -58,7 +60,7 @@ def encode_stack(stack, temporal):
 @dataclass(frozen=True)
 class TemporalTransition:
     before: tuple
-    native: object
+    native: Transition
 
     def __post_init__(self):
         _native(self.native)
@@ -133,22 +135,36 @@ class EpisodePolicy:
         self.policy,self.rng,self.epsilon = policy,rng,epsilon
         self.stack = None
         self.actions = 0
+        self.previous = None
+        self.audit = []
 
     def decide(self, obs, allowed_keys, history, goal):
         if tuple(allowed_keys) != self.policy.keys:
             raise ValueError("Temporal DQN action scope differs")
         if self.actions >= 1000:
             raise ValueError("Temporal episode action budget exceeded")
+        if self.previous is not None:
+            if not history:
+                raise ValueError("Missing temporal decision history")
+            last = history[-1]
+            if ((last.get("before"),last.get("key")) != self.previous
+                    or last.get("after") != obs.digest):
+                raise ValueError("Temporal decision history differs")
         self.stack = initial_stack(obs.png) if self.stack is None else shift_stack(self.stack,obs.png)
-        self.actions += 1
         if self.epsilon and self.rng.random() < self.epsilon:
-            return Decision(Action(self.rng.choice(self.policy.keys)), "Seeded temporal DQN exploration")
-        with torch.inference_mode():
-            scores = self.policy.network(encode_stack(self.stack,self.policy.temporal).unsqueeze(0).to(self.policy.device))
-            if not torch.isfinite(scores).all().item():
-                raise ValueError("Nonfinite temporal neural output")
-            index = scores.argmax(1).item()
-        return Decision(Action(self.policy.keys[index]),"Frozen causal visual stack")
+            key = self.rng.choice(self.policy.keys)
+            reason = "Seeded temporal DQN exploration"
+        else:
+            with torch.inference_mode():
+                scores = self.policy.network(encode_stack(self.stack,self.policy.temporal).unsqueeze(0).to(self.policy.device))
+                if not torch.isfinite(scores).all().item():
+                    raise ValueError("Nonfinite temporal neural output")
+                key = self.policy.keys[scores.argmax(1).item()]
+            reason = "Frozen causal visual stack"
+        self.actions += 1
+        self.previous = (obs.digest,key)
+        self.audit.append((tuple(sha256(png).hexdigest() for png in self.stack),key))
+        return Decision(Action(key),reason)
 
     def decide_action(self,obs,caps,history,goal):
         if caps != ActionCapabilities(self.policy.keys):

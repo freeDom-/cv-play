@@ -239,7 +239,15 @@ def _fit(name, algorithm, spec, repetition):
                         update_windows(trainer, prioritized_sample(windows, rng, min(BATCH, len(windows))))
                         updates += 1
                 else:
-                    replay.extend(episode_transitions(batch) if batch and algorithm in TEMPORAL else batch)
+                    if algorithm in TEMPORAL:
+                        items = episode_transitions(batch) if batch else ()
+                        expected = [(tuple(sha256(png).hexdigest() for png in item.before),item.native.action)
+                                    for item in items]
+                        if model.audit != expected:
+                            raise ValueError("Temporal decision history differs from recorded replay")
+                        replay.extend(items)
+                    else:
+                        replay.extend(batch)
                     if replay:
                         trainer.update(rng.sample(replay, min(BATCH, len(replay))))
                         updates += 1

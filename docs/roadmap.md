@@ -373,3 +373,9 @@ initialization, training budget and target synchronization; the control repeats
 the current frame three times. No recurrent state, native desktop input,
 standalone optimizer recovery or positive qualification claim. Existing
 default algorithms, v3 selection and prior artifact behavior remain unchanged.
+
+Review: every post-initial decision verifies the preceding action/observation
+chain and training checks the digest of each actual decision stack against
+the independently reconstructed recording. A stale or reused episode context
+fails closed. The equal-capacity control is a diagnostic ablation; it does not
+by itself prove improved temporal reasoning or generalization.

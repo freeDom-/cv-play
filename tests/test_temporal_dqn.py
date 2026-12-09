@@ -60,14 +60,22 @@ def test_fresh_episode_and_random_actions_keep_history():
     p=TemporalPolicy(("a","s"),7)
     a=p.episode(rng=random.Random(3),epsilon=1)
     f=frames()
-    for png in f[:3]:
-        a.decide(Observation(png,0.),p.keys,[],"")
+    history=[]
+    for i,png in enumerate(f[:3]):
+        obs=Observation(png,0.)
+        decision=a.decide(obs,p.keys,history,"")
+        history.append(dict(before=obs.digest,key=decision.action.key,
+                            after=Observation(f[i+1],0.).digest))
     assert a.stack==tuple(f[:3])
     b=p.episode()
     b.decide(Observation(f[3],0.),p.keys,[],"")
     assert b.stack==(f[3],)*3
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError,match="scope"):
         b.decide(Observation(f[3],0.),("z",),[],"")
+    with pytest.raises(ValueError,match="history"):
+        a.decide(Observation(f[0],0.),p.keys,history,"")
+    with pytest.raises(ValueError,match="history"):
+        b.decide(Observation(f[3],0.),p.keys,[],"")
 
 
 def test_native_truncation_training_and_frozen_comparison(tmp_path):
