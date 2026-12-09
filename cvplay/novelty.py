@@ -41,7 +41,7 @@ class VisitUpdate:
             if count >= MAX_PROPOSALS or (count == 0 and states >= MAX_STATES):
                 raise RuntimeError("Novelty memory budget changed")
         visits, positives = self.previous
-        if visits >= MAX_VISITS:
+        if self.positive not in (0, 1) or visits >= MAX_VISITS:
             raise RuntimeError("Novelty visit budget exhausted")
         db.execute("""INSERT INTO novelty_visits VALUES (?,?,?,?,?)
             ON CONFLICT(scope,state,proposal) DO UPDATE SET
@@ -69,7 +69,7 @@ class NoveltyExplorer(PersistentExplorer):
                 scope TEXT NOT NULL,state TEXT NOT NULL,proposal TEXT NOT NULL,
                 visits INTEGER NOT NULL,positives INTEGER NOT NULL,
                 PRIMARY KEY(scope,state,proposal))""")
-            rows = db.execute("""SELECT state,CASE WHEN length(proposal)<=4096 THEN proposal END,
+            rows = db.execute("""SELECT CASE WHEN length(state)=64 THEN state END,CASE WHEN length(proposal)<=4096 THEN proposal END,
                 visits,positives FROM novelty_visits WHERE scope=? ORDER BY state,proposal LIMIT ?""",
                 (self.scope, MAX_STATES * MAX_PROPOSALS + 1)).fetchall()
         if len(rows) > MAX_STATES * MAX_PROPOSALS:
@@ -101,14 +101,18 @@ class NoveltyExplorer(PersistentExplorer):
             return Decision(None, "Novelty state budget exhausted")
         recent = Counter(row.get("key") for row in history[-8:]
                          if row.get("before") == obs.digest)
+        # Alternate one exploitation opportunity with two exploration opportunities.
+        # Never favor a repeatedly ineffective action solely because it once paid off.
+        exploit = sum(c for c, _ in bucket.values()) % 3 == 2
         best = None
         rank = None
         for action in proposals(obs, capabilities):
             count, positive = bucket.get(action, (0, 0))
             if count >= MAX_VISITS or (not count and len(bucket) >= MAX_PROPOSALS):
                 continue
-            score = (count == 0, -count, -recent[action.key],
-                     positive / count if count else 0., -self.global_visits[action])
+            rate = positive / count if count else 0.
+            score = (exploit and rate >= .5 and recent[action.key] < 2,
+                     count == 0, -count, -recent[action.key], rate, -self.global_visits[action])
             if rank is None or score > rank:
                 best, rank = action, score
         if best is None:
@@ -120,7 +124,8 @@ class NoveltyExplorer(PersistentExplorer):
                       for (x, y), rgb in zip(PROBES, obs.pixels(PROBES)))
         first = parts[0]
         skill = cls(first.x, first.y, first.rgb, 0, best, parts[1:])
-        return Decision(best, "Explore least visited authorized state/action", skill)
+        return Decision(best, "Replay promising authorized action" if rank[0] else
+                        "Explore least visited authorized state/action", skill)
 
     def memory_update(self, obs, action, outcome, reward_source):
         self.capabilities.authorize(action)

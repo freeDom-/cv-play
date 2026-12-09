@@ -221,3 +221,8 @@ cv-play --profile NEW_PROFILE qualification-compare-train --algorithms finite-v1
 Coarse fingerprints can alias distinct states; memory caps stop exploration rather
 than silently evicting records. Counts are exploration diagnostics, not semantic
 coverage or demonstrated generalization. No native desktop activation or promotion.
+
+Review: every third visit offers bounded exploitation of actions with at least
+half positive native outcomes; exact recent repeats suppress exploitation.
+Other visits prioritize unvisited proposals. The heuristic is not an optimal
+exploration schedule and does not change frozen evaluation.

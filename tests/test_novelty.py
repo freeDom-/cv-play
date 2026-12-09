@@ -1,3 +1,4 @@
+from contextlib import closing
 from PIL import Image
 import pytest
 
@@ -25,14 +26,14 @@ def test_persistent_novelty_and_native_provenance(tmp_path):
     obs = game.observe()
     first = model.decide(obs, caps.keys, [], "").action
     update = model.memory_update(obs, first, Outcome(1), "visual_proxy")
-    with profile.connect() as db:
+    with closing(profile.connect()) as db, db:
         update.write(db)
     model.observe_outcome(obs, first, Outcome(1), "visual_proxy")
     reopened = NoveltyExplorer(profile, "demo", caps)
     assert reopened.diagnostics()["visits"] == 1
     assert reopened.visits[fingerprint(obs)][first] == (1, 0)
     assert reopened.decide(obs, caps.keys, [], "").action != first
-    with profile.connect() as db, pytest.raises(RuntimeError, match="changed"):
+    with closing(profile.connect()) as db, db, pytest.raises(RuntimeError, match="changed"):
         update.write(db)
     with pytest.raises(ValueError):
         reopened.decide(obs, ("a",), [], "")
@@ -61,3 +62,21 @@ def test_novelty_comparison_replays(tmp_path):
     assert row["novelty"]["visits"] == sum(r["steps"] for r in row["training"])
     assert not result["holdout_evaluated"]
     assert evaluate_comparison(root, result["artifact"])["holdout_evaluated"]
+
+
+def test_exploitation_is_periodic_and_loop_bounded(tmp_path):
+    profile = Profile(tmp_path / "profile")
+    caps = ActionCapabilities(DemoGame.allowed_keys)
+    model = NoveltyExplorer(profile, "demo", caps)
+    game = DemoGame()
+    obs = game.observe()
+    first = model.decide(obs, caps.keys, [], "").action
+    for action, reward in ((first, 1), (model.decide(obs, caps.keys, [], "").action, 1)):
+        # Record two successful visits, simulating a repeated useful action.
+        with closing(profile.connect()) as db, db:
+            model.memory_update(obs, action, Outcome(reward), "native").write(db)
+        model.observe_outcome(obs, action, Outcome(reward), "native")
+    assert model.decide(obs, caps.keys, [], "").action == first
+    history = [dict(before=obs.digest, key=first.key)] * 2
+    assert model.decide(obs, caps.keys, history, "").action != first
+    game.close()
