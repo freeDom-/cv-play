@@ -499,3 +499,8 @@ CPU research path; no guaranteed playing-strength or wall-time advantage.
 with exact key scope, final frozen source checkpoints, all-source replay
 before target access, paired native random controls and no target updates.
 Reserved registered adapters are not genuinely unseen commercial games.
+
+#103 adds [durable active training orchestration](active-run.md):
+checksummed per-game boundaries, cooperative lease/cancellation, explicit
+training recovery, resource admission and separate non-retried holdout.
+Mid-game optimizer state is not persisted by this experiment path.
