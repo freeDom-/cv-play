@@ -53,6 +53,11 @@ def _main(argv=None):
     resource.add_argument("--worker-mib",type=int,default=256)
     resource.add_argument("--memory-budget-mib",type=int)
     resource.add_argument("--gpu-mib",type=int,default=256)
+    storage=sub.add_parser("workspace-storage",help="Offline workspace usage, backup, verification and restore")
+    storage.add_argument("operation",choices=("usage","backup","verify","restore","retention"))
+    storage.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
+    storage.add_argument("--backup",type=Path)
+    storage.add_argument("--keep",type=int,default=3)
     app=sub.add_parser("serve",help="Start local-only application service")
     app.add_argument("--port",type=int,default=8765)
     app.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
@@ -543,6 +548,27 @@ def _main(argv=None):
         if hasattr(args,"batch_size"):
             args.batch_size=min(args.batch_size,args.workers)
         print(json.dumps(dict(resource_plan=allocation)),file=sys.stderr)
+    if args.command=="workspace-storage":
+        from .workspace_storage import usage,backup,verify,restore,retention,lease
+        try:
+            if args.operation=="usage":
+                with lease(args.workspace):
+                    report=usage(args.workspace)
+            elif args.backup is None:
+                parser.error("--backup is required for this operation")
+            elif args.operation=="backup":
+                report=backup(args.workspace,args.backup)
+            elif args.operation=="verify":
+                result=verify(args.backup)
+                report=dict(id=result["id"],verified=True,files=len(result["members"]))
+            elif args.operation=="restore":
+                report=restore(args.backup,args.workspace)
+            else:
+                report=retention(args.backup,keep=args.keep)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
     if args.command=="serve":
         from .app_service import serve
         try:

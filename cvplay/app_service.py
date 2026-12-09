@@ -150,6 +150,10 @@ class Application:
                 return self.live.windows()
         if method=="POST" and path==["live","start"]:
             return self.live.start(body)
+        if method=="GET" and path==["storage","usage"]:
+            from .workspace_storage import usage
+            with self.jobs.idle():
+                return usage(self.root)
         if method=="GET" and path==["resources"]:
             from .resources import discover
             return discover()
@@ -375,12 +379,17 @@ class Server(ThreadingHTTPServer):
 
 
 def serve(root,port=8765,*,enable_native=False):
-    app=Application(root,enable_native=enable_native)
-    with Server(app,port) as server:
-        print(f"Open {server.origin}/#token={server.token}",flush=True)
+    from .workspace_storage import lease
+    root=Path(root)
+    root.mkdir(parents=True,exist_ok=True)
+    with lease(root):
+        app=Application(root,enable_native=enable_native)
         try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+            with Server(app,port) as server:
+                print(f"Open {server.origin}/#token={server.token}",flush=True)
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    pass
         finally:
             app.close()
