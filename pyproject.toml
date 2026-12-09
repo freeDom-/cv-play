@@ -20,6 +20,9 @@ cv-play = "cvplay.cli:main"
 [tool.setuptools.packages.find]
 include = ["cvplay*"]
 
+[tool.setuptools.package-data]
+cvplay = ["webui/*.html", "webui/*.css", "webui/*.js"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
