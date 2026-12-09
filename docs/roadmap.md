@@ -391,3 +391,10 @@ an update or a partial optimizer failure. The comparator retains the existing
 complete-episode actor. Collection budgets match, but optimizer compute does
 not; report it explicitly. No checkpoint/resume format change, live PPO or
 positive learning claim.
+
+Review: record and verify the full behavior action distribution, not just
+the sampled action's probability. Report the final mean behavior-to-updated
+categorical KL on the rollout states. Reject nonfinite updated outputs and
+test tampered behavior samples and nonzero single-step policy gradients.
+KL is diagnostic, not a hard trust-region bound. Frozen evaluation retains
+the existing greedy actor action selection.

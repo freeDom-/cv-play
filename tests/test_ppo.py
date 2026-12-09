@@ -63,7 +63,17 @@ def test_ppo_updates_incomplete_native_episode_and_rejects_reuse():
         tampered=[replace(rows[0],reward_source="visual_proxy"),rows[1]]
         with pytest.raises(ValueError):
             trainer.update(sampler,tampered,step_budget=2)
+        original=sampler.samples[0]
+        sampler.samples[0]=replace(original,logp=original.logp-.5)
+        with pytest.raises(ValueError,match="behavior policy"):
+            trainer.update(sampler,rows,step_budget=2)
+        sampler.samples[0]=replace(original,probabilities=(.5,.5))
+        if original.probabilities!=(.5,.5):
+            with pytest.raises(ValueError,match="behavior policy"):
+                trainer.update(sampler,rows,step_budget=2)
+        sampler.samples[0]=original
         assert trainer.update(sampler,rows,step_budget=2)["bootstrapped"]
+        assert trainer.diagnostics()["last_behavior_kl"]>=0
         assert p.export_state()!=initial
         assert trainer.diagnostics()["optimizer_steps"]==3
         with pytest.raises(ValueError,match="stale"):
@@ -91,3 +101,12 @@ def test_ppo_reference_comparison(tmp_path):
         assert evaluate_comparison(root,trained["artifact"])["holdout_evaluated"]
     finally:
         torch.set_num_threads(previous)
+
+
+def test_single_step_native_credit_not_normalized_away():
+    reward=torch.tensor([1.])
+    advantage,target=advantages(reward,torch.tensor([0.]),torch.tensor([True]),torch.tensor(0.))
+    logp=torch.tensor([-.7],requires_grad=True)
+    clipped_objective(logp,logp.detach(),advantage).backward()
+    assert advantage.item()==1. and target.item()==1.
+    assert logp.grad.item()==pytest.approx(-1.)

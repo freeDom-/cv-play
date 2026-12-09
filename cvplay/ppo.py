@@ -71,6 +71,7 @@ class DecisionSample:
     index: int
     logp: float
     value: float
+    probabilities: tuple
 
 
 class Collector:
@@ -99,7 +100,7 @@ class Collector:
             probs = distribution(logits).squeeze(0).cpu()
             index = self.rng.choices(range(len(probs)),weights=probs.tolist(),k=1)[0]
             logp = float(probs[index].log().item())
-        self.samples.append(DecisionSample(obs.digest,index,logp,float(value.item())))
+        self.samples.append(DecisionSample(obs.digest,index,logp,float(value.item()),tuple(probs.tolist())))
         return Decision(self.policy.actions[index],"Sampled on-policy PPO action")
 
     def decide(self,obs,allowed_keys,history,goal):
@@ -116,6 +117,7 @@ class PPOTrainer:
         self.updates=0
         self.truncated=0
         self.native_terminal=0
+        self.last_behavior_kl=None
 
     def update(self,collector,rows,*,step_budget):
         if (type(collector) is not Collector or collector.policy is not self.policy
@@ -128,14 +130,18 @@ class PPOTrainer:
             raise ValueError("PPO rollout does not match explicit action budget")
         if sum(len(r.before)+len(r.after) for r in rows)>MAX_ROLLOUT_BYTES:
             raise ValueError("PPO rollout byte budget exceeded")
-        frames,indices,rewards,ends,old_logp,old_values=[],[],[],[],[],[]
+        frames,indices,rewards,ends,old_logp,old_values,old_probs=[],[],[],[],[],[],[]
         for row,sample in zip(rows,collector.samples):
             if (type(sample) is not DecisionSample or type(sample.index) is not int
                     or not 0 <= sample.index < len(self.policy.actions)
                     or sample.digest != sha256(row.before).hexdigest()
                     or self.policy.actions[sample.index].key != row.action
                     or type(sample.logp) is not float or not math.isfinite(sample.logp)
-                    or type(sample.value) is not float or not math.isfinite(sample.value)):
+                    or type(sample.value) is not float or not math.isfinite(sample.value)
+                    or type(sample.probabilities) is not tuple
+                    or len(sample.probabilities) != len(self.policy.actions)
+                    or any(type(v) is not float or not 0 < v <= 1 for v in sample.probabilities)
+                    or not math.isclose(sum(sample.probabilities),1.,abs_tol=1e-5)):
                 raise ValueError("PPO sample differs from recorded native action")
             frames.append(encode_png(row.before))
             indices.append(sample.index)
@@ -143,6 +149,7 @@ class PPOTrainer:
             ends.append(row.terminal)
             old_logp.append(sample.logp)
             old_values.append(sample.value)
+            old_probs.append(sample.probabilities)
         device=self.policy.device
         x=torch.stack(frames).to(device)
         a=torch.tensor(indices,dtype=torch.long,device=device)
@@ -150,11 +157,14 @@ class PPOTrainer:
         terminal=torch.tensor(ends,dtype=torch.bool,device=device)
         old=torch.tensor(old_logp,dtype=torch.float32,device=device)
         values=torch.tensor(old_values,dtype=torch.float32,device=device)
+        behavior=torch.tensor(old_probs,dtype=torch.float32,device=device)
         net=self.policy.network
         with torch.no_grad():
             logits,actual_values=net(x)
-            actual_logp=distribution(logits).log().gather(1,a.unsqueeze(1)).squeeze(1)
-            if (not torch.allclose(actual_logp,old,atol=1e-5,rtol=1e-5)
+            actual_probs=distribution(logits)
+            actual_logp=actual_probs.log().gather(1,a.unsqueeze(1)).squeeze(1)
+            if (not torch.allclose(actual_probs,behavior,atol=1e-5,rtol=1e-5)
+                    or not torch.allclose(actual_logp,old,atol=1e-5,rtol=1e-5)
                     or not torch.allclose(actual_values,values,atol=1e-5,rtol=1e-5)):
                 raise ValueError("PPO behavior policy differs from collection")
             if rows[-1].terminal:
@@ -188,6 +198,13 @@ class PPOTrainer:
                 nn.utils.clip_grad_norm_(net.parameters(),1.,error_if_nonfinite=True)
                 self.optimizer.step()
                 self.updates+=1
+            with torch.no_grad():
+                final_logits,final_values=net(x)
+                current_probs=distribution(final_logits)
+                kl=(behavior*(behavior.log()-current_probs.log())).sum(1).mean()
+                if not torch.isfinite(kl).item() or not torch.isfinite(final_values).all().item():
+                    raise ValueError("Nonfinite updated PPO policy")
+                self.last_behavior_kl=max(0.,float(kl.item()))
             self.rollouts+=1
             self.native_terminal+=int(rows[-1].terminal)
             self.truncated+=int(not rows[-1].terminal)
@@ -199,4 +216,5 @@ class PPOTrainer:
     def diagnostics(self):
         return dict(rollouts=self.rollouts,native_terminal=self.native_terminal,
                     truncated=self.truncated,optimizer_steps=self.updates,
-                    epochs=EPOCHS,clip=CLIP,exploration=EXPLORATION)
+                    epochs=EPOCHS,clip=CLIP,exploration=EXPLORATION,
+                    last_behavior_kl=self.last_behavior_kl)
