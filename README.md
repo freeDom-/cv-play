@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.12.0 adds temporal visual DQN, PPO with truncated trajectory learning, empirical model-based RL, resource-admitted batched DQN training and fresh development-only learning search. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.13.0 adds persistent visual memory, native-supported subgoal candidates, recoverable continual DQN, bounded continuous offline play and progressive longitudinal learning curves. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -492,3 +492,7 @@ and limitations.
 See [v0.12.0 release notes](docs/releases/v0.12.0.md) for measured evidence.
 This remains a research preview; native Windows and GPU performance,
 unseen-game learning and automatic live promotion are not qualified.
+
+### Persistent learning in v0.13.0
+
+The new workflows are described in [visual memory](docs/visual-memory.md), [guarded subgoal mining](docs/visual-subgoals.md), [continual DQN](docs/continual-dqn.md), [continuous offline play](docs/continuous-play.md), and [longitudinal evaluation](docs/longitudinal.md). See [v0.13.0 release notes](docs/releases/v0.13.0.md) for measured evidence and limitations.
