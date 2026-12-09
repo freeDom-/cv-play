@@ -145,6 +145,14 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    active=sub.add_parser("active-learning-train",help="Run matched longer-budget active DQN learning curves")
+    active.add_argument("--games",nargs="+",required=True)
+    active.add_argument("--horizons",type=int,nargs="+",default=[16,32,64])
+    active.add_argument("--episodes",type=int,default=8)
+    active.add_argument("--updates",type=int,default=8)
+    active.add_argument("--seed",type=int,default=7)
+    active_eval=sub.add_parser("active-learning-evaluate",help="Reconstruct all active learning evidence before frozen holdout")
+    active_eval.add_argument("id")
     longitudinal=sub.add_parser("longitudinal-train",help="Run a predeclared progressive offline curriculum and freeze learning curves")
     longitudinal.add_argument("--games",nargs="+",required=True)
     longitudinal.add_argument("--horizons",type=int,nargs="+",default=[8,16,24])
@@ -922,6 +930,22 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command in ("active-learning-train","active-learning-evaluate"):
+        if default_profile:
+            parser.error("Specify a separate --profile for active learning")
+        try:
+            from .active_experiment import train,evaluate
+            report=(train(args.profile,games=args.games,horizons=args.horizons,
+                          episodes=args.episodes,updates=args.updates,seed=args.seed)
+                    if args.command=="active-learning-train" else evaluate(args.profile,args.id))
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for active learning")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("longitudinal-train","longitudinal-evaluate"):
         if default_profile:
