@@ -466,3 +466,10 @@ no mixed-precision resume or independent source-seed claim.
 shared bounded run budgets, owner-thread dispatch, separate recording
 boundaries and native-terminal-only automatic resets in registered offline
 adapters. Native desktop resets and automatic policy updates remain excluded.
+
+#98 adds [progressive longitudinal curricula](longitudinal.md): shared
+verified native collection, predeclared increasing horizons, durable
+continual versus fresh-stage optimizer controls and equal evaluation
+budgets. All stages and development results reconstruct before frozen
+holdout curves. CI measures two registered reference adapters; no
+qualification, cross-game reward aggregation or automatic promotion.
