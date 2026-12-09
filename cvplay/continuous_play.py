@@ -5,12 +5,15 @@ only after a completed native terminal observation. No desktop reset, remote
 reasoning, inferred rewards, implicit learning, or promotion.
 """
 from pathlib import Path
+import json
+import math
 import time
 
 from .actions import capabilities_for
 from .hybrid import run_hybrid
 from .knowledge_library import environments
 from .reactive import freeze
+from .replay import _read
 from .storage import Recording
 from .visual_exploration import VisualExplorer
 
@@ -27,6 +30,20 @@ def validate_limits(seconds,episodes,actions):
             type(episodes) is not int or not 1<=episodes<=MAX_EPISODES or
             type(actions) is not int or not 1<=actions<=MAX_ACTIONS):
         raise ValueError("Invalid continuous offline budget")
+
+
+def _native_terminal(recording,report):
+    events=[json.loads(line) for line in _read(recording.path/"events.jsonl",4*1024*1024).splitlines()]
+    outcomes=[e for e in events if e["event"]=="action_result"]
+    requests=[e for e in events if e["event"]=="action_request"]
+    return (report["terminal"] is True and report["stop"]=="terminal"
+            and report["actions"]>0 and len(outcomes)==len(requests)==report["actions"]
+            and all(type(e.get("step")) is int and e["step"]==i and
+                    e.get("reward_source")=="native" and type(e.get("reward")) in (int,float)
+                    and math.isfinite(e["reward"]) and e.get("terminal") is (i==len(outcomes)-1)
+                    for i,e in enumerate(outcomes))
+            and all(type(e.get("step")) is int and e["step"]==i for i,e in enumerate(requests))
+            and sum(e["reward"] for e in outcomes)==report["reward"])
 
 
 def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
@@ -72,35 +89,36 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
             stop="deadline"
             break
         env=factory()
+        handed_off=False
         try:
             if type(env) is not factory or capabilities_for(env)!=caps:
                 raise ValueError("Continuous environment capability scope differs")
             if stopping():
                 stop="cancelled" if latched else "deadline"
-                env.close()
                 break
             seed=START_SEED+index
             env.reset(seed)
+            if progress is not None:
+                progress(stage="continuous-episode",episode=index+1,actions=total)
             remaining=min(EPISODE_SECONDS,deadline-time.monotonic())
             if stopping() or remaining<.1:
                 stop="cancelled" if latched else "deadline"
-                env.close()
                 break
             recording=Recording(root)
-        except BaseException:
-            env.close()
-            raise
+            policy=None if catalog else VisualExplorer(caps)
+            handed_off=True
+        finally:
+            if not handed_off:
+                env.close()
         def show(obs,count):
             if preview is not None:
                 preview(obs,total+count)
         try:
-            if progress is not None:
-                progress(stage="continuous-episode",episode=index+1,actions=total)
             report=run_hybrid(env,catalog,lambda obs:None,
                 seconds=remaining,max_actions=min(EPISODE_ACTIONS,actions-total),
                 max_requests=0,max_age_ms=500,cancelled=stopping,
                 expected_capabilities=caps,recording=recording,preview=show,
-                local_policy=None if catalog else VisualExplorer(caps))
+                local_policy=policy)
             recording.event("session_end",steps=report["actions"],**report)
         except InterruptedError:
             recording.event("session_error",error_type="InterruptedError")
@@ -114,7 +132,8 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
             recording.event("session_error",error_type=type(exc).__name__)
             raise
         total+=report["actions"]
-        reports.append(dict(seed=seed,session=recording.id,**report))
+        verified_terminal=_native_terminal(recording,report)
+        reports.append(dict(seed=seed,session=recording.id,verified_native_terminal=verified_terminal,**report))
         if progress is not None:
             progress(stage="continuous-episode-complete",episode=index+1,actions=total)
         if stopping():
@@ -124,8 +143,7 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
             stop="action budget"
             break
         # A nonterminal/stale/uncertain/no-action stop is not a reset signal.
-        if (report["terminal"] is not True or report["stop"]!="terminal"
-                or report["actions"]<1 or report["reward"] is None):
+        if not verified_terminal:
             stop="nonterminal or uncertain episode stop"
             break
     return dict(game=game,episodes=reports,actions=total,stop=stop,

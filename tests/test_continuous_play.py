@@ -73,3 +73,27 @@ def test_authorization_and_native_exclusion(tmp_path,registered):
     with pytest.raises(ValueError,match="budget"):
         continuous.run(profile,"tiny",authorize=True,episodes=9)
     assert not registered.resets
+
+
+def test_unknown_final_reward_prevents_reset(tmp_path,monkeypatch,registered):
+    from cvplay.core import Outcome
+    class Unknown(Tiny):
+        allowed_keys=("a","s")
+        action_capabilities=ActionCapabilities(allowed_keys)
+        def act(self,action):
+            self.step+=1
+            return Outcome(1.,False) if self.step==1 else Outcome(None,True)
+    monkeypatch.setattr(continuous,"environments",lambda:{"tiny":Unknown})
+    result=continuous.run(Profile(tmp_path),"tiny",authorize=True,seconds=5,episodes=4)
+    assert len(result["episodes"])==1
+    assert result["episodes"][0]["terminal"]
+    assert result["episodes"][0]["reward"]==1.
+    assert not result["episodes"][0]["verified_native_terminal"]
+    assert result["stop"]=="nonterminal or uncertain episode stop"
+
+
+def test_cancel_before_dispatch_closes_without_reset(tmp_path,registered):
+    result=continuous.run(Profile(tmp_path),"tiny",authorize=True,
+                          cancelled=lambda:True)
+    assert result["stop"]=="cancelled" and not registered.resets
+    assert result["actions"]==0 and registered.closed==0

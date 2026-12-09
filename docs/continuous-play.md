@@ -24,3 +24,10 @@ import replay or promote policies automatically.
 The dashboard uses the same local authorization checkbox, preview and stop
 button. There is no browser-supplied arbitrary input or remote model request.
 Deadlines are cooperative, not hard realtime OS limits.
+
+Review: automatic reset additionally requires every recorded action request
+and native outcome to have a contiguous step index, finite known reward,
+and matching aggregate reward, with a terminal only at the last action.
+An aggregate return alone cannot authorize a reset. Added cancellation and
+unknown-final-reward regression tests, and verified dashboard mode switching
+uses the existing UI classes and authorization reset.

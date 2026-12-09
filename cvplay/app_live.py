@@ -129,9 +129,14 @@ class LiveDashboard:
                 extra={}
                 if continuous:
                     from .continuous_play import run
+                    current={"episode":1}
+                    def continuous_progress(**values):
+                        current["episode"]=values["episode"]
+                        progress(**values)
+                    preview=Preview(lambda **values:progress(episode=current["episode"],**values))
                     return run(profile,info["game"],authorize=True,seconds=seconds,
                                episodes=body["episodes"],actions=body["actions"],
-                               skills=skills,cancelled=stop.is_set,preview=preview,progress=progress)
+                               skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress)
                 if mode=="explore":
                     from .visual_exploration import VisualExplorer
                     extra["local_policy"]=VisualExplorer(caps)
