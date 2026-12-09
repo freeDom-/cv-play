@@ -100,6 +100,9 @@ def test_paired_external_comparison(tmp_path,game):
     assert not trained["holdout_evaluated"]
     assert set(trained["training"])=={"exact-credit","coarse-credit"}
     assert all(len(arm["training"])==4 for arm in trained["training"].values())
+    exact,coarse=(trained["training"][a] for a in ("exact-credit","coarse-credit"))
+    assert exact["represented_state_actions"]==exact["observed_state_actions"]
+    assert coarse["represented_state_actions"]<=coarse["observed_state_actions"]
     result=evaluate_comparison(root,trained["artifact"],authorize=True)
     assert result["holdout_evaluated"] and not result["promotion"]
     assert not result["generalization_claim"] and not result["cross_game_reward_aggregation"]

@@ -56,6 +56,7 @@ def _policy(arm, values, seed, training=False):
 def _fit(spec, arm):
     factory, goal = EXTERNAL_GAMES[spec["game"]]
     values, rows, accepted = {}, [], 0
+    observed, represented = set(), set()
     with TemporaryDirectory(prefix="cv-play-external-train-") as directory:
         for index, seed in enumerate(spec["seeds"]["train"]):
             # One ephemeral profile per episode also bounds recording storage.
@@ -69,6 +70,10 @@ def _fit(spec, arm):
             if (len(batch)!=len(audit) or len(model.trials)!=len(batch)
                     or [(t.state,t.action,t.reward,t.terminal,t.source) for t in model.trials]!=expected):
                 raise ValueError("External credit feedback differs from recorded frames/outcomes")
+            if (not row["terminal"] and row["steps"] != spec["steps"]) or row["reward"] is None:
+                raise ValueError("Incomplete external training action budget")
+            observed.update((before, key) for before,key,*_ in audit)
+            represented.update((t.state,t.action) for t in model.trials)
             estimates = returns(model.trials) if model.trials else None
             if estimates is not None:
                 for key,value in estimates:
@@ -78,7 +83,8 @@ def _fit(spec, arm):
             rows.append(row)
     raw=[[state,action,total,count] for (state,action),(total,count) in sorted(values.items())]
     return values,dict(training=rows, accepted_episodes=accepted, policy_size=len(raw),
-                       policy_sha256=_digest(raw))
+                       policy_sha256=_digest(raw),
+                       observed_state_actions=len(observed), represented_state_actions=len(represented))
 
 
 def _summary(rows):
@@ -96,6 +102,7 @@ def _summary(rows):
 def _evaluate(spec, policies, split):
     factory,goal=EXTERNAL_GAMES[spec["game"]]
     rows={arm:[] for arm in (*ARMS,"random")}
+    before=_digest({a:[[s,k,t,n] for (s,k),(t,n) in sorted(policies[a].items())] for a in ARMS})
     with TemporaryDirectory(prefix="cv-play-external-eval-") as directory:
         for index,seed in enumerate(spec["seeds"][split]):
             order=tuple(rows)
@@ -109,6 +116,9 @@ def _evaluate(spec, policies, split):
                 rows[arm].append(row)
             if len({r[-1]["initial_frame"] for r in rows.values()})!=1:
                 raise ValueError("Paired external initial observations differ")
+    after=_digest({a:[[s,k,t,n] for (s,k),(t,n) in sorted(policies[a].items())] for a in ARMS})
+    if before!=after:
+        raise ValueError("Frozen external policy changed during evaluation")
     return dict(split=split,results=rows,summary={a:_summary(r) for a,r in rows.items()})
 
 
@@ -145,7 +155,9 @@ def evaluate_comparison(root,ident,*,authorize=False):
     if authorize is not True:
         raise ValueError("Explicit offline external-game authorization required")
     payload=ReasoningArtifacts(root).load(KIND,ident)
-    old=payload["scope"]
+    old=payload.get("scope")
+    if not isinstance(old,dict) or not {"game","episodes","steps"} <= old.keys():
+        raise ValueError("Invalid external comparison scope")
     spec=scope(old["game"],old["episodes"],old["steps"],authorize)
     if canonical(old)!=canonical(spec):
         raise ValueError("External comparison runtime or scope changed")
