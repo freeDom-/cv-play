@@ -74,6 +74,17 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                     not isinstance(demonstration["source_id"],str) or not re.fullmatch(r"[a-f0-9]{64}",demonstration["source_id"]) or
                     learn is not True or objective is not None or tool is not None or plan is not None or skills or temporal_samples):
                 raise ValueError("Invalid demonstration recording context")
+        operator_context = None
+        if mode == "operator-visual-demo":
+            from .operator_demonstrations import OperatorPolicy, context, game_scope
+            if (type(model) is not OperatorPolicy or learn or objective is not None or tool is not None
+                    or plan is not None or skills or temporal_samples or demonstration is not None):
+                raise ValueError("Operator recording requires exclusive offline operator input")
+            operator_context = model.context
+            expected = context(operator_context["game"],operator_context["split"],operator_context["seed"])
+            factory, approved = game_scope(expected["game"])
+            if operator_context != expected or type(env) is not factory or model.caps != approved:
+                raise ValueError("Operator demonstration environment differs")
         request_start = _http_requests(model)
         from .models import OpenAIModel
         telemetry_model = model if issubclass(type(model),OpenAIModel) else None
@@ -115,6 +126,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                   objective=objective.describe() if objective else None,
                   tool=tool.describe() if tool else None, action_capabilities=caps.describe(),
                   **({"demonstration":dict(demonstration)} if demonstration is not None else {}),
+                  **({"operator_demonstration":operator_context} if operator_context is not None else {}),
                   **({"plan": runner.plan.to_dict()} if runner is not None else {}))
         total, known, terminal, calls, steps, unknown = 0.0, False, False, 0, 0, 0
         tool_calls = 0
@@ -155,7 +167,7 @@ def run_episode(env: Environment, profile: Profile, model: Model | None, goal: s
                 extended = getattr(model, "decide_action", None) if caps.extended else None
                 decision = (extended(obs, caps, history[-20:], goal) if extended else
                             model.decide(obs, env.allowed_keys, history[-20:], goal))
-                source = "model"
+                source = "operator" if operator_context is not None else "model"
             else:
                 rec.event("stop", reason="no unambiguous skill")
                 break

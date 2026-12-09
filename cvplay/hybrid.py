@@ -118,6 +118,11 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     or local_policy.started or local_policy.actions or skills or max_requests or objective is not None
                     or recording is None or max_actions > MAX_ACTIONS or seconds > MAX_SECONDS):
                 raise ValueError("Invalid supervised exploration scope or budget")
+            if local_policy.hints is not None:
+                from .operator_demonstrations import game_scope
+                factory, approved = game_scope(local_policy.hints.game)
+                if type(env) is not factory or caps != approved:
+                    raise ValueError("Operator hints require the exact registered offline environment")
             local_policy.start()
         worker = Reasoner(decide)
         start = time.monotonic()

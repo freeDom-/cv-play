@@ -20,9 +20,15 @@ class VisualExplorer:
     is not necessarily progress, and no positive native reward is inferred.
     Proposals do not update trial counts until the owner records the outcome.
     """
-    def __init__(self, caps):
+    def __init__(self, caps, *, hints=None):
         if type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
             raise ValueError("Invalid visual exploration scope")
+        if hints is not None:
+            from .operator_demonstrations import CandidateHints
+            if type(hints) is not CandidateHints or hints.caps != caps:
+                raise ValueError("Invalid offline operator hints")
+        self.hints = hints
+        self.hint_actions = 0
         self.caps = caps
         self.visits = Counter()
         self.global_visits = Counter()
@@ -62,7 +68,8 @@ class VisualExplorer:
         if not untested:
             self.reason = "no untested scoped action in visual state"
             return None
-        action = min(untested, key=lambda a: self.global_visits[a.key])
+        hint = self.hints.propose(obs) if self.hints is not None else None
+        action = hint if hint in untested else min(untested, key=lambda a: self.global_visits[a.key])
         caps.authorize(action)
         return action
 
@@ -71,6 +78,8 @@ class VisualExplorer:
         if self.actions >= MAX_ACTIONS:
             raise RuntimeError("Visual exploration action budget exceeded")
         state, next_state = fingerprint(before), fingerprint(after)
+        if self.hints is not None and self.hints.propose(before) == action:
+            self.hint_actions += 1
         self.visits[state, action.key] += 1
         self.global_visits[action.key] += 1
         self.states.update((state, next_state))
@@ -89,4 +98,6 @@ class VisualExplorer:
                     unique_state_actions=len(self.visits), unique_actions=len(self.global_visits),
                     frame_changes=self.changed, coarse_state_changes=self.coarse_changed,
                     stop_reason=self.reason, native_authority=False, promotion=False,
-                    automatic_restart=False)
+                    automatic_restart=False,
+                    **({"operator_hint_matches":self.hint_actions,"operator_artifact":self.hints.ident}
+                       if self.hints is not None else {}))
