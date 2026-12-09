@@ -124,6 +124,14 @@ class TrainingJobs:
                 db.execute("UPDATE jobs SET state=?,request=NULL WHERE id=?",
                            ("paused" if request == "pause" else "cancelled", ident))
 
+    def resume_queued(self, ident):
+        """Explicitly resume a paused job without claiming an iteration."""
+        with closing(self.connect()) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            changed=db.execute("UPDATE jobs SET state='queued',request=NULL WHERE id=? AND state='paused'",(ident,)).rowcount
+            if changed!=1:
+                raise ValueError("Training job is not paused")
+
     def recover(self, ident):
         """Only after confirming that the previous worker has stopped."""
         with closing(self.connect()) as db, db:

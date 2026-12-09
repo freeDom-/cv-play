@@ -45,7 +45,7 @@ class JobQueue:
         self.active=None
         self.closed=False
 
-    def start(self,kind,fn):
+    def start(self,kind,fn,*,cancellable=True):
         with self.lock:
             if self.closed or self.active is not None:
                 raise Busy("Another application job is active")
@@ -54,7 +54,7 @@ class JobQueue:
             ident=uuid.uuid4().hex
             stop=threading.Event()
             row=dict(id=ident,kind=kind,state="running",created=time.time(),
-                     progress={},result=None,error=None,cancel_requested=False)
+                     progress={},result=None,error=None,cancel_requested=False,cancellable=cancellable)
             def progress(**values):
                 # Validate before exposing data to another thread.
                 if len(canonical(values).encode())>MAX_RESPONSE//4:
@@ -101,7 +101,7 @@ class JobQueue:
     def cancel(self,ident):
         with self.lock:
             row,stop,_=self.jobs[ident]
-            if row["state"]!="running":
+            if row["state"]!="running" or not row["cancellable"]:
                 raise Busy("Job is not running")
             row["cancel_requested"]=True
             stop.set()
@@ -120,8 +120,9 @@ class JobQueue:
             if self.active is None:
                 return
             row,stop,worker=self.jobs[self.active]
-            row["cancel_requested"]=True
-            stop.set()
+            if row["cancellable"]:
+                row["cancel_requested"]=True
+                stop.set()
         worker.join()
         
 
@@ -131,6 +132,8 @@ class Application:
         self.jobs=JobQueue()
         from .app_profiles import ManagedProfiles
         self.profiles=ManagedProfiles(self.root)
+        from .app_training import DashboardTraining
+        self.training=DashboardTraining(self.profiles,self.jobs)
 
     def api(self,method,path,body):
         if method=="GET" and path==["status"]:
@@ -152,6 +155,32 @@ class Application:
             if method=="POST" and path[2:]==["model"] and set(body)=={"model"}:
                 with self.jobs.idle():
                     return self.profiles.configure(path[1],body["model"])
+        if len(path)>=3 and path[0]=="profiles" and ID.fullmatch(path[1]) and path[2]=="training":
+            profile=path[1]
+            if len(path)==3:
+                if method=="GET":
+                    return self.training.list(profile)
+                if method=="POST":
+                    return self.training.create(profile,body)
+            if len(path) in (4,5) and ID.fullmatch(path[3]):
+                ident=path[3]
+                if method=="GET" and len(path)==4:
+                    return self.training.get(profile,ident)
+                if method=="POST" and len(path)==5 and body=={}:
+                    if path[4]=="start":
+                        return self.training.start(profile,ident)
+                    if path[4] in ("pause","cancel"):
+                        return self.training.request(profile,ident,path[4])
+        if path==["learning"]:
+            if method=="GET":
+                return self.training.list_learning()
+            if method=="POST":
+                return self.training.create_learning(body)
+        if len(path) in (2,3) and path[0]=="learning" and ID.fullmatch(path[1]):
+            if method=="GET" and len(path)==2:
+                return self.training.get_learning(path[1])
+            if method=="POST" and path[2:]==["advance"] and set(body)=={"holdout"}:
+                return self.training.advance_learning(path[1],body["holdout"])
         if method=="GET" and path==["jobs"]:
             return self.jobs.list()
         if len(path) in (2,3) and path[0]=="jobs" and ID.fullmatch(path[1]):
