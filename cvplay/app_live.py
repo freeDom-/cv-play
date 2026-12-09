@@ -32,12 +32,12 @@ class Preview:
     """A throttled, derived JPEG for human inspection only."""
     def __init__(self,progress):
         self.progress=progress
-        self.last=0.
+        self.last=float("-inf")
         self.sequence=0
 
     def __call__(self,obs,actions):
         now=time.monotonic()
-        if now-self.last<.25:
+        if now-self.last<.25 or not 0<=now-obs.captured_at<=1:
             return
         self.last=now
         with Image.open(BytesIO(obs.png)) as frame:
@@ -128,6 +128,8 @@ class LiveDashboard:
                     except InterruptedError:
                         return dict(stop="interrupted",actions=None,recording_complete=False,
                                     native_delivery_verified=False)
+                if stop.is_set():
+                    return dict(stop="cancelled before capture",actions=0)
                 env=environments()[info["game"]]()
                 try:
                     env.reset(0)

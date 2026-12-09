@@ -49,3 +49,32 @@ def test_native_session_explicit_identity_and_stop(tmp_path,monkeypatch):
         assert calls[0]["max_requests"]==0
     finally:
         app.close()
+
+
+def test_preview_discards_stale_frame():
+    import time
+    from dataclasses import replace
+    from cvplay.app_live import Preview
+    updates=[]
+    preview=Preview(lambda **row:updates.append(row))
+    obs=Observation.from_image(Image.new("RGB",(32,32),"red"))
+    preview(replace(obs,captured_at=time.monotonic()-2),0)
+    assert not updates
+    preview(obs,0)
+    assert len(updates)==1
+    assert updates[0]["sequence"]==1
+
+
+def test_native_window_identity_mismatch(tmp_path,monkeypatch):
+    import pytest
+    from cvplay import app_live
+    monkeypatch.setattr(app_live,"supported",lambda:True)
+    monkeypatch.setattr(app_live,"window_identity",lambda hwnd:(12,99))
+    app=Application(tmp_path,enable_native=True)
+    try:
+        p=app.profiles.create({"label":"Windows","game":"windows","capabilities":{"keys":["a"],"extended":[],"buttons":[]}})
+        with pytest.raises(ValueError,match="identity"):
+            app.live.start({"profile":p["id"],"mode":"preview","seconds":5,"window":{"hwnd":"5","tid":12,"pid":34},"authorize":True,"catalog":[]})
+        assert not app.jobs.list()
+    finally:
+        app.close()

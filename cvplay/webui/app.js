@@ -185,6 +185,7 @@ function liveProfileChanged(){
     $("live-capabilities").textContent=profile?JSON.stringify(profile.capabilities):"Create a game profile first.";
     $("live-start").disabled=!profile||!!liveJob||(native&&!liveEnabled);
     $("live-catalog").value="";$("live-authorize").checked=false;
+    $("live-profile").disabled=!!liveJob;$("live-mode").disabled=!!liveJob;
 }
 function liveModeChanged(){
     $("catalog-options").hidden=$("live-mode").value!=="play";
@@ -235,6 +236,7 @@ async function pollLive(){
         if(generation!==liveGeneration||id!==liveJob)return;
         const progress=row.progress||{};
         $("live-start").disabled=row.state==="running";$("live-stop").disabled=row.state!=="running"||row.cancel_requested;
+        $("live-profile").disabled=row.state==="running";$("live-mode").disabled=row.state==="running";
         $("live-state").textContent=row.cancel_requested&&row.state==="running"?"Stop requested":progress.stage==="focus-countdown"&&row.state==="running"?"Focus the authorized window now (5 seconds)":row.state+" · "+(progress.actions??0)+" actions";
         if(progress.preview_jpeg&&progress.sequence!==liveSequence){
             const bytes=Uint8Array.from(atob(progress.preview_jpeg),c=>c.charCodeAt(0));
@@ -247,6 +249,12 @@ async function pollLive(){
         $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error},null,2);
         $("live-state").textContent=row.state+" · session ended";
         clearPreview();
-    }catch(error){notice(error.message);clearPreview();}
+    }catch(error){
+        if(generation!==liveGeneration||id!==liveJob)return;
+        notice("Session status unavailable. Native session may still be active; use F12 in the game.");
+        clearPreview();$("live-state").textContent="Connection lost · session state unknown";
+        $("live-start").disabled=true;$("live-stop").disabled=false;
+        liveTimer=setTimeout(pollLive,1000);return;
+    }
     liveJob=null;$("live-stop").disabled=true;liveProfileChanged();
 }
