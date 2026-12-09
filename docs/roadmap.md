@@ -248,3 +248,26 @@ sequence transitions, reject nonfinite bootstrap predictions, and check exact
 one-step equivalence against the legacy trainer. Multi-step off-policy returns
 can be biased by exploratory intermediate actions; importance weights correct
 relative replay sampling frequency, not that off-policy bias.
+
+### Relational credit and candidate-only transfer (#79)
+
+Opt-in `relational-v1` learns discounted native returns over an object color
+inventory, bounded area bands and pairwise relative geometry. A bounded
+positive-feedback progress context provides a simple two-level policy; it is
+not semantic subgoal discovery. Unique click/drag anchors are represented
+relative to visible objects, not source coordinates. Each episode has separate
+policy state; frozen evaluation never learns or accepts source priors.
+`relational-transfer-v1` selects a distinct registered source of identical
+capabilities by fixed order, trains on source training seeds, then uses
+positive source values only to suggest untested target actions. Target values
+are learned solely from target native complete trajectories. Source training
+cost and target trial counts are reported separately, and source initial
+frames count toward overlap checks. Unsupported scopes are reported explicitly.
+Coarse context aliases, changed control mappings and lack of useful source
+matches can cause negative or zero transfer; compare to the scratch relational
+arm and report failures. No claims of semantic identity or general transfer.
+
+Review: retain the episode's bounded progress across the engine's sliding
+history window; block source proposals after target-native negative feedback
+even when an episode is truncated; frozen relational policies abstain unless
+a positive target-native estimate exists. Report blocked source actions.
