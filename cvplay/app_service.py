@@ -1,6 +1,7 @@
 """Local-only HTTP application boundary; no remote input or arbitrary execution."""
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files as resource_files
 from pathlib import Path
 import hmac
 import json
@@ -128,12 +129,29 @@ class Application:
     def __init__(self,root):
         self.root=Path(root).resolve()
         self.jobs=JobQueue()
+        from .app_profiles import ManagedProfiles
+        self.profiles=ManagedProfiles(self.root)
 
     def api(self,method,path,body):
         if method=="GET" and path==["status"]:
             with self.jobs.lock:
                 return dict(api_version=1,version=__version__,local_only=True,
                             active_job=self.jobs.active,job_limit=MAX_JOBS)
+        if method=="GET" and path==["games"]:
+            from .app_profiles import games
+            return games()
+        if path==["profiles"]:
+            if method=="GET":
+                return self.profiles.list()
+            if method=="POST":
+                with self.jobs.idle():
+                    return self.profiles.create(body)
+        if len(path) in (2,3) and path[0]=="profiles" and ID.fullmatch(path[1]):
+            if method=="GET" and len(path)==2:
+                return self.profiles.get(path[1])
+            if method=="POST" and path[2:]==["model"] and set(body)=={"model"}:
+                with self.jobs.idle():
+                    return self.profiles.configure(path[1],body["model"])
         if method=="GET" and path==["jobs"]:
             return self.jobs.list()
         if len(path) in (2,3) and path[0]=="jobs" and ID.fullmatch(path[1]):
@@ -173,7 +191,9 @@ class Application:
         self.jobs.close()
 
 
-INDEX="""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cv-play</title></head><body><main><h1>cv-play application service</h1><p>Local API v1. The graphical workspace is under development.</p><p>Use the session token from the local terminal to authorize API requests.</p></main></body></html>"""
+ASSETS={"/":("index.html","text/html; charset=utf-8"),
+        "/assets/app.css":("app.css","text/css; charset=utf-8"),
+        "/assets/app.js":("app.js","text/javascript; charset=utf-8")}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -216,8 +236,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(403,{"error":"Invalid origin"});return
             if method=="GET" and (self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Length") not in (None,"0")):
                 self.reply(400,{"error":"GET body not supported"});return
-            if method=="GET" and self.path=="/":
-                self.reply(200,INDEX,"text/html; charset=utf-8");return
+            if method=="GET" and self.path in ASSETS:
+                name,mime=ASSETS[self.path]
+                self.reply(200,resource_files("cvplay").joinpath("webui",name).read_bytes(),mime);return
             if not self.path.startswith("/api/v1/") or len(self.path)>256 or not re.fullmatch(r"/api/v1/[a-z0-9/-]+",self.path):
                 self.reply(404,{"error":"Unknown route"});return
             auth=self.headers.get_all("Authorization",[])

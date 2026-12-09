@@ -1,0 +1,157 @@
+"""Managed workspace profiles with immutable game and action scope."""
+from contextlib import closing
+from pathlib import Path
+import json
+import re
+import sqlite3
+import time
+import uuid
+
+from .actions import ActionCapabilities,capabilities_for
+from .knowledge_library import environments
+from .models import OpenAIModel
+from .storage import Profile,canonical
+
+IDENT=re.compile(r"[a-f0-9]{32}")
+MAX_PROFILES=100
+GOALS={"stages":"Complete three stages","gates":"Open four gates",
+       "targets":"Complete three extended-action targets","markers":"Complete marker objectives",
+       "anchors":"Locate and click the target","moving":"Complete relocated visual objectives",
+       "tictactoe":"Achieve positive native outcomes","platformer":"Reach the flag",
+       "workshop":"Complete the visible objective","windows":"Play the authorized offline game"}
+
+
+def games():
+    rows=[dict(id=name,goal=GOALS[name],capabilities=capabilities_for(factory).describe(),native=False)
+          for name,factory in sorted(environments().items())]
+    rows.append(dict(id="windows",goal=GOALS["windows"],capabilities=None,native=True))
+    return rows
+
+
+def parse_caps(raw):
+    if (type(raw) is not dict or set(raw)!={"keys","extended","buttons"} or
+            any(type(v) is not list or len(v)>32 or any(type(x) is not str for x in v)
+                for v in raw.values())):
+        raise ValueError("Invalid action scope")
+    caps=ActionCapabilities(tuple(raw["keys"]),tuple(raw["extended"]),tuple(raw["buttons"]))
+    if not caps.keys and not caps.extended:
+        raise ValueError("Action scope must not be empty")
+    return caps
+
+
+def model_config(raw):
+    if raw is None:
+        return None
+    if (type(raw) is not dict or set(raw)!={"endpoint","model"} or
+            any(type(v) is not str or len(v)>512 for v in raw.values())):
+        raise ValueError("Expected endpoint and model, without credentials")
+    # Validate syntax only. No outbound connection or environment secret lookup.
+    OpenAIModel(raw["endpoint"],raw["model"],max_calls=1)
+    return dict(raw,key_env="CV_PLAY_API_KEY",timeout=30,deadline=35,retries=0,structured_json=False)
+
+
+class ManagedProfiles:
+    def __init__(self,root):
+        self.root=Path(root)
+        self.directory=self.root/"profiles"
+        self.path=self.root/"profiles.sqlite3"
+        self.root.mkdir(parents=True,exist_ok=True)
+        self.directory.mkdir(exist_ok=True)
+        self._check()
+        with closing(self.connect()) as db,db:
+            db.execute("""CREATE TABLE IF NOT EXISTS profiles
+                (id TEXT PRIMARY KEY, label TEXT NOT NULL, game TEXT NOT NULL,
+                 scope TEXT NOT NULL, created REAL NOT NULL)""")
+
+    def _check(self):
+        if (self.root.is_symlink() or self.directory.is_symlink() or self.path.is_symlink() or
+                not self.directory.is_dir() or self.directory.resolve().parent!=self.root.resolve()):
+            raise ValueError("Invalid workspace path")
+
+    def connect(self):
+        self._check()
+        return sqlite3.connect(self.path,timeout=10)
+
+    def _path(self,ident):
+        if type(ident) is not str or IDENT.fullmatch(ident) is None:
+            raise ValueError("Invalid profile ID")
+        self._check()
+        path=self.directory/ident
+        if path.is_symlink() or not path.is_dir() or path.resolve().parent!=self.directory.resolve():
+            raise KeyError("Unknown managed profile")
+        for filename in ("knowledge.sqlite3","knowledge.sqlite3-wal","knowledge.sqlite3-shm","sessions",
+                         "training.sqlite3","training.sqlite3-wal","training.sqlite3-shm"):
+            if (path/filename).is_symlink():
+                raise ValueError("Managed profile contains a symlink")
+        if not (path/"knowledge.sqlite3").is_file():
+            raise ValueError("Missing profile database")
+        return path
+
+    def create(self,raw):
+        if type(raw) is not dict or set(raw)!={"label","game","capabilities"}:
+            raise ValueError("Invalid profile specification")
+        name,game,scope=raw["label"],raw["game"],raw["capabilities"]
+        if (type(name) is not str or not 1<=len(name.strip())<=100 or any(ord(c)<32 for c in name) or
+                type(game) is not str or game not in GOALS):
+            raise ValueError("Invalid game or label")
+        if game=="windows":
+            caps=parse_caps(scope)
+        else:
+            if scope is not None:
+                raise ValueError("Offline game scope is fixed")
+            caps=capabilities_for(environments()[game])
+        ident=uuid.uuid4().hex
+        with closing(self.connect()) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]>=MAX_PROFILES:
+                raise ValueError("Profile limit reached")
+            path=self.directory/ident
+            path.mkdir(exist_ok=False)
+            profile=Profile(path)
+            profile.bind_environment(game)
+            db.execute("INSERT INTO profiles VALUES (?,?,?,?,?)",
+                       (ident,name.strip(),game,canonical(caps.describe()),time.time()))
+        return self.get(ident)
+
+    def get(self,ident):
+        if type(ident) is not str or IDENT.fullmatch(ident) is None:
+            raise KeyError("Unknown profile")
+        with closing(self.connect()) as db:
+            row=db.execute("SELECT label,game,scope,created FROM profiles WHERE id=?",(ident,)).fetchone()
+        if row is None:
+            raise KeyError("Unknown profile")
+        name,game,raw,created=row
+        scope=json.loads(raw)
+        caps=parse_caps({key:scope[key] for key in ("keys","extended","buttons")})
+        if caps.describe()!=scope or game not in GOALS or (game!="windows" and caps!=capabilities_for(environments()[game])):
+            raise ValueError("Stored profile scope differs")
+        path=self._path(ident)
+        with closing(sqlite3.connect((path/"knowledge.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            if db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()!=(game,):
+                raise ValueError("Profile environment differs")
+            config=db.execute("SELECT value FROM metadata WHERE key='model_config'").fetchone()
+        # Only non-secret display fields are returned. Existing configuration
+        # may have been produced by CLI; never expose arbitrary credential fields.
+        model=None
+        if config:
+            raw=json.loads(config[0])
+            if raw is not None:
+                model={key:raw[key] for key in ("endpoint","model")}
+        return dict(id=ident,label=name,game=game,capabilities=scope,created=created,model=model)
+
+    def list(self):
+        with closing(self.connect()) as db:
+            ids=[row[0] for row in db.execute("SELECT id FROM profiles ORDER BY created DESC LIMIT ?",(MAX_PROFILES,))]
+        return [self.get(ident) for ident in ids]
+
+    def open(self,ident):
+        info=self.get(ident)
+        profile=Profile(self._path(ident))
+        profile.check_environment(info["game"])
+        return info,profile
+
+    def configure(self,ident,raw):
+        config=model_config(raw)
+        info,profile=self.open(ident)
+        profile.set_setting("model_config",config)
+        return self.get(ident)

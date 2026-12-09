@@ -394,3 +394,7 @@ cv-play --profile .cv-play/hybrid-game hybrid-live --hwnd 123456 --keys a,s,d --
 ```
 
 Optional `--authorize-model --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL` permits selected screenshot uploads to the explicitly configured endpoint. Requests are bounded, stale and changed frames abstain. F12 and a separate cooperative heartbeat monitor stop input on supported paths. `--objective objective.json` records visual proxy diagnostics, never native reward. Run `capture-demo`, `watchdog-demo` and the existing integration validation first. Recordings contain game screenshots; do not capture sensitive content. Native interactive operation, endpoint latency, controller hardware, human demonstrations and learning arbitrary desktop games remain unverified. A hard crash can leave inputs held; the watchdog does not inject release events.
+
+## Local graphical workspace (experimental)
+
+Run `cv-play serve --workspace .cv-play-app --port 8765` and open the exact tokenized loopback URL printed in your terminal. The token grants access to this local service; do not share it. A new service process creates a new token. Stop with Ctrl+C; active work is asked to stop cooperatively. Managed profiles are isolated under the workspace and compatible with the existing CLI profile format. Do not edit the workspace concurrently with the service or expose the loopback port using a proxy/tunnel. The game library and model metadata form do not send network requests. No external CDN or frontend build is required.
