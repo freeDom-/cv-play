@@ -488,3 +488,9 @@ qualification, cross-game reward aggregation or automatic promotion.
 #100 adds [active native experience collection](active-collection.md) with
 two opt-in DQN comparison candidates. No reward shaping, default suite
 changes or live action authority.
+
+#101 adds [compute-matched active learning curves](active-learning.md):
+predeclared longer collection horizons, persistent native replay and
+optimizer state, identical minibatch sizes and update counts, all-stage
+frozen evaluation against uniform, initial and random controls.
+CPU research path; no guaranteed playing-strength or wall-time advantage.
