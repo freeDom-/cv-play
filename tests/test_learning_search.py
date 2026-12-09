@@ -68,3 +68,32 @@ def test_neural_grid_actual_training(tmp_path):
         assert result["holdout_evaluated"] and not result["promotion"]
     finally:
         torch.set_num_threads(previous)
+
+
+def test_incomplete_candidates_do_not_gain_ranking_advantage(tmp_path,monkeypatch):
+    real=search._evaluate
+    def incomplete(name,frozen,spec,repetition,split,**kwargs):
+        report=real(name,frozen,spec,repetition,split,**kwargs)
+        if split=="development":
+            row=report["results"]["candidate"][0]
+            row.update(terminal=False,steps=0,reward=None)
+        return report
+    monkeypatch.setattr(search,"_evaluate",incomplete)
+    root=tmp_path/"search"
+    trained=search.train(root,games=("racing",),episodes=4,steps=2)
+    assert trained["games"]["racing"]["selected"] is None
+    evaluated=search.evaluate(root,trained["artifact"])
+    assert not evaluated["holdout_evaluated"]
+    assert evaluated["games"]["racing"]["selection_reason"]=="no-complete-supported-candidate"
+
+
+def test_paired_training_frame_mismatch_fails(tmp_path,monkeypatch):
+    real=search._fit
+    def altered(name,algorithm,spec,repetition,**kwargs):
+        frozen,row=real(name,algorithm,spec,repetition,**kwargs)
+        if algorithm=="td-control-v1":
+            row["training"][0]["initial_frame"]="0"*64
+        return frozen,row
+    monkeypatch.setattr(search,"_fit",altered)
+    with pytest.raises(ValueError,match="paired training"):
+        search.train(tmp_path/"search",games=("racing",),episodes=4,steps=2)

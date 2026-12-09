@@ -28,3 +28,11 @@ Shared initial frames, public seed selection and limited budgets prevent
 strong generalization claims. This is bounded grid search, not adaptive
 Bayesian optimization, recurrent learning or actual desktop qualification.
 The 2 MiB artifact limit and per-candidate replay byte limits fail closed.
+
+Review: verify paired training initial frames as well as paired evaluation
+baselines. Incomplete native collection/evaluation evidence disqualifies a
+configuration from selection instead of rewarding abstention. Report the
+actual absence of holdout if no complete supported candidate exists. Include
+reconstruction cost separately from the original search and heldout actions,
+and report both development and holdout initial-frame overlap. Pin CPU
+platform/machine and retain all rejected or negative candidate results.

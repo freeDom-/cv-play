@@ -6,6 +6,7 @@ aggregation, GPU or native desktop claims, automatic promotion or arbitrary
 provider/environment loading.
 """
 from pathlib import Path
+import platform
 import sys
 
 from PIL import __version__ as pillow_version
@@ -55,7 +56,8 @@ def scope(games,episodes,steps,repetitions,neural,external,authorize_external):
             or type(steps) is not int or not 1<=steps<=(64 if external else 40)
             or type(repetitions) is not int or not 1<=repetitions<=2):
         raise ValueError("Invalid bounded learning search scope")
-    runtime=dict(python=list(sys.version_info[:3]),pillow=pillow_version,device="cpu")
+    runtime=dict(python=list(sys.version_info[:3]),pillow=pillow_version,device="cpu",
+                 platform=sys.platform,machine=platform.machine())
     if neural:
         try:
             import torch
@@ -85,6 +87,13 @@ def _cost(run,algorithm):
                                 if algorithm in {a for a,_ in NEURAL} else 0)
 
 
+def _complete_native(rows,steps):
+    return bool(rows) and all(row["reward"] is not None and not row["unknown_rewards"]
+                              and not row["http_requests"]
+                              and (row["terminal"] or row["steps"]==steps)
+                              for row in rows)
+
+
 def _external_rank(runs):
     summaries=[r["development"]["summary"]["candidate"] for r in runs]
     return (sum(s["mean_reward"] if s["mean_reward"] is not None else -1e12 for s in summaries),
@@ -95,6 +104,7 @@ def build_game(name,spec):
     available=registry(spec["external"])
     candidates,policies={},{}
     paired={}
+    paired_training={}
     for config in spec["configurations"]:
         ident,algorithm=config["id"],config["algorithm"]
         reports,frozen_runs=[],[]
@@ -104,17 +114,24 @@ def build_game(name,spec):
             if frozen is None:
                 reports.append(row)
                 continue
+            train_identity=[(r["seed"],r["initial_frame"]) for r in row["training"]]
+            if repetition in paired_training and paired_training[repetition]!=train_identity:
+                raise ValueError("Learning search paired training initial observations differ")
+            paired_training[repetition]=train_identity
             development=_evaluate(name,frozen,spec,repetition,"development",registry=available)
             baselines={arm:development["results"][arm] for arm in ("empty","random")}
             if repetition in paired and paired[repetition]!=baselines:
                 raise ValueError("Learning search paired development baselines differ")
             paired[repetition]=baselines
-            row=dict(row,development=development)
+            complete=(_complete_native(row["training"],spec["steps"]) and
+                      _complete_native(development["results"]["candidate"],spec["steps"]) and
+                      _complete_native(development["results"]["random"],spec["steps"]))
+            row=dict(row,development=development,complete_native=complete)
             row["cost"]=_cost(row,algorithm)
             reports.append(row)
             frozen_runs.append(frozen)
         candidates[ident]=reports
-        if len(frozen_runs)==spec["repetitions"]:
+        if len(frozen_runs)==spec["repetitions"] and all(r["complete_native"] for r in reports):
             policies[ident]=frozen_runs
     all_runs=[run for runs in candidates.values() for run in runs if run["status"]=="trained"]
     training={frame for run in all_runs for frame in _training_frames(run)}
@@ -123,7 +140,7 @@ def build_game(name,spec):
         frames=_frames(run["development"])
         overlap=len(training & frames)
         run.update(train_development_overlap=overlap,
-                   development_pass=not spec["external"] and overlap==0 and _pass(run["development"]))
+                   development_pass=run["complete_native"] and not spec["external"] and overlap==0 and _pass(run["development"]))
         seen.update(frames)
     rank=_external_rank if spec["external"] else _rank
     selected=max(policies,key=lambda ident:rank(candidates[ident])) if policies else None
@@ -175,16 +192,23 @@ def evaluate(root,ident,*,authorize_external=False):
             holdout=_evaluate(game,frozen,spec,repetition,"holdout",registry=available)
             overlap=len(seen[game]&_frames(holdout))
             dev=record["candidates"][selected][repetition]
+            complete=(_complete_native(holdout["results"]["candidate"],spec["steps"]) and
+                      _complete_native(holdout["results"]["random"],spec["steps"]))
             reports.append(dict(holdout=holdout,holdout_initial_frame_overlap=overlap,
-                                development_pass=dev["development_pass"],
-                                qualified=(None if spec["external"] else
+                                train_development_overlap=dev["train_development_overlap"],
+                                complete_native=complete,development_pass=dev["development_pass"],
+                                qualified=(None if spec["external"] else complete and
                                            dev["development_pass"] and overlap==0 and _pass(holdout))))
+        holdout_actions=sum(row["steps"] for r in reports for rows in r["holdout"]["results"].values() for row in rows)
         output[game]=dict(selected=configs.get(selected),cost=record["cost"],repetitions=reports,
+                          reconstruction_cost=record["cost"],holdout_actions=holdout_actions,
+                          selection_reason=None if selected is not None else "no-complete-supported-candidate",
                           qualified=(None if spec["external"] else
                                      bool(reports) and all(r["qualified"] for r in reports)))
     return dict(artifact=ident,scope=spec,games=output,total_games=len(output),
                 qualified_games=None if spec["external"] else sum(r["qualified"] for r in output.values()),
-                holdout_evaluated=True,promotion=False,cross_game_reward_aggregation=False,
+                holdout_evaluated=all(len(r["repetitions"])==spec["repetitions"] for r in output.values()),
+                promotion=False,cross_game_reward_aggregation=False,
                 generalization_claim=False)
 
 
@@ -194,9 +218,11 @@ def summary(report):
                 steps=report["scope"]["steps"],repetitions=report["scope"]["repetitions"],
                 total_games=report["total_games"],qualified_games=report["qualified_games"],
                 holdout_evaluated=report["holdout_evaluated"],promotion=report["promotion"],
-                games={game:dict(selected=row["selected"],cost=row["cost"],qualified=row["qualified"],
+                games={game:dict(selected=row["selected"],cost=row["cost"],reconstruction_cost=row["reconstruction_cost"],
+                    holdout_actions=row["holdout_actions"],qualified=row["qualified"],
                     holdout=[dict(candidate=r["holdout"]["summary"]["candidate"],
                                   random=r["holdout"]["summary"]["random"],
                                   overlap=r["holdout_initial_frame_overlap"],
-                                  development_pass=r["development_pass"]) for r in row["repetitions"]])
+                                  train_development_overlap=r["train_development_overlap"],
+                                  complete_native=r["complete_native"],development_pass=r["development_pass"]) for r in row["repetitions"]])
                     for game,row in report["games"].items()})
