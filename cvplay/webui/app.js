@@ -24,6 +24,7 @@ function showPage(name){
     document.querySelectorAll("nav button").forEach(el=>{el.classList.toggle("selected",el.dataset.page===name);});
     if(name==="training")guard(refreshTraining)();
     if(name==="live")guard(refreshLive)();
+    if(name==="knowledge")guard(refreshKnowledge)();
 }
 document.querySelectorAll("nav button").forEach(el=>el.addEventListener("click",()=>showPage(el.dataset.page)));
 function split(id){return $(id).value.split(",").map(x=>x.trim()).filter(Boolean);}
@@ -36,6 +37,9 @@ $("game").addEventListener("change",gameChanged);
 async function loadProfiles(){
     const rows=await api("profiles");
     managedProfiles=rows;
+    const knowledgeSelect=$("knowledge-profile"),knowledgePrevious=knowledgeSelect.value;knowledgeSelect.replaceChildren();
+    for(const row of rows){const option=document.createElement("option");option.value=row.id;option.textContent=row.label+" · "+row.game;knowledgeSelect.append(option);}
+    if([...knowledgeSelect.options].some(o=>o.value===knowledgePrevious))knowledgeSelect.value=knowledgePrevious;
     const container=$("profiles");container.replaceChildren();
     const liveSelect=$("live-profile"),livePrevious=liveSelect.value;liveSelect.replaceChildren();
     for(const row of rows){const option=document.createElement("option");option.value=row.id;option.textContent=row.label+" · "+row.game;liveSelect.append(option);}
@@ -258,3 +262,107 @@ async function pollLive(){
     }
     liveJob=null;$("live-stop").disabled=true;liveProfileChanged();
 }
+
+let knowledgeGeneration=0,knowledgeProfile=null,validatedCatalog=null,replaySession=null,replayPage=0,replayGeneration=0,replayImageGeneration=0,replayUrl=null;
+function resetReplay(){
+    ++replayGeneration;++replayImageGeneration;replaySession=null;replayPage=0;
+    clearReplayImage();$("timeline").replaceChildren();$("event-detail").textContent="";
+    $("replay-status").textContent="Choose a recording.";$("replay-prev").disabled=true;$("replay-next").disabled=true;
+}
+function clearReplayImage(){
+    if(replayUrl)URL.revokeObjectURL(replayUrl);
+    replayUrl=null;$("replay-frame").removeAttribute("src");$("replay-frame").hidden=true;$("replay-placeholder").hidden=false;
+    $("replay-frame-info").textContent="";
+}
+function invalidateCatalog(){
+    validatedCatalog=null;$("catalog-use").disabled=true;$("catalog-validation").textContent="";
+}
+function evidenceRow(title,detail){
+    const row=document.createElement("div");row.className="evidence-row";
+    const strong=document.createElement("strong");strong.textContent=title;
+    const small=document.createElement("small");small.textContent=detail;row.append(strong,small);return row;
+}
+async function refreshKnowledge(){
+    const generation=++knowledgeGeneration;
+    const id=$("knowledge-profile").value;
+    if(id!==knowledgeProfile){
+        knowledgeProfile=id;resetReplay();invalidateCatalog();$("catalog-editor").value="";$("version-detail").textContent="";
+    }
+    const versions=$("versions"),candidates=$("candidates"),evidence=$("evidence"),sessions=$("session-list");
+    for(const container of [versions,candidates,evidence,sessions])container.replaceChildren();
+    if(!id){$("knowledge-summary").textContent="Create a profile first.";$("catalog-form").querySelector("button").disabled=true;return;}
+    $("catalog-form").querySelector("button").disabled=false;
+    const [report,recordings]=await Promise.all([api("profiles/"+id+"/knowledge"),api("profiles/"+id+"/sessions")]);
+    if(generation!==knowledgeGeneration)return;
+    $("knowledge-summary").textContent="Champion: "+(report.champion===null?"None":"Version "+report.champion)+" · "+report.candidates.length+" recent qualified candidates · "+report.evidence.length+" recent evidence rows";
+    if(!report.versions.length)versions.textContent="No policy versions.";
+    for(const row of report.versions)versions.append(jobButton("Version "+row.id,"Score "+row.score+" / "+row.baseline,async()=>{
+        const result=await api("profiles/"+id+"/versions/"+row.id);
+        if(generation!==knowledgeGeneration)return;
+        $("version-detail").textContent=JSON.stringify(result,null,2);
+    }));
+    if(!report.candidates.length)candidates.textContent="No native-qualified candidates.";
+    for(const row of report.candidates)candidates.append(jobButton("Skill · "+row.positive_native_count+" native positive outcomes","Inspect",async()=>{
+        $("catalog-editor").value=JSON.stringify([row.skill],null,2);invalidateCatalog();
+    }));
+    if(!report.evidence.length)evidence.textContent="No evidence yet.";
+    for(const row of report.evidence)evidence.append(evidenceRow(row.key+" · "+(row.reward===null?"Unknown reward":String(row.reward))+" · "+row.reward_source,row.hypothesis+" · session "+row.session+" · step "+row.step));
+    $("sessions-note").textContent=recordings.truncated?"Showing a bounded recent subset of recordings.":"Recorded sessions";
+    if(!recordings.sessions.length)sessions.textContent="No recordings yet.";
+    for(const row of recordings.sessions)sessions.append(jobButton(row.id.slice(0,12),new Date(row.modified*1000).toLocaleString(),async()=>{
+        resetReplay();replaySession=row.id;await loadTimeline(0);
+    }));
+}
+$("refresh-knowledge").addEventListener("click",guard(async()=>{await loadProfiles();await refreshKnowledge();}));
+$("knowledge-profile").addEventListener("change",guard(refreshKnowledge));
+$("catalog-editor").addEventListener("input",invalidateCatalog);
+$("catalog-form").addEventListener("submit",guard(async()=>{
+    const id=knowledgeProfile,text=$("catalog-editor").value;
+    const result=await api("profiles/"+id+"/catalog/validate",{skills:JSON.parse(text)});
+    if(id!==knowledgeProfile||text!==$("catalog-editor").value)return;
+    validatedCatalog={profile:id,skills:result.skills};$("catalog-validation").textContent=JSON.stringify(result,null,2);
+    $("catalog-use").disabled=false;
+}));
+$("catalog-use").addEventListener("click",guard(async()=>{
+    const catalog=validatedCatalog;
+    if(!catalog||liveJob)throw Error("Stop the active session before preparing a new catalog.");
+    await refreshLive();
+    if(liveJob||catalog!==validatedCatalog)return;
+    $("live-profile").value=catalog.profile;liveProfileChanged();
+    $("live-mode").value="play";liveModeChanged();
+    $("live-catalog").value=JSON.stringify(catalog.skills,null,2);
+    // Show the setup without reloading it; authorization is deliberately reset.
+    document.querySelectorAll(".page").forEach(el=>{el.hidden=el.id!=="live";});
+    document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("selected",el.dataset.page==="live"));
+    notice("Validated catalog copied. Review and authorize the live session separately.");
+}));
+async function loadTimeline(page){
+    const generation=++replayGeneration,id=knowledgeProfile,session=replaySession;
+    if(!id||!session)return;
+    const report=await api("profiles/"+id+"/sessions/"+session+"/page/"+page);
+    if(generation!==replayGeneration||session!==replaySession)return;
+    replayPage=page;$("replay-status").textContent=(report.complete_recording?"Complete recording":"Incomplete or ongoing recording")+" · page "+(page+1)+" of "+Math.ceil(report.total/report.page_size)+" · native evidence not independently verified";
+    $("replay-prev").disabled=page===0;$("replay-next").disabled=(page+1)*report.page_size>=report.total;
+    const timeline=$("timeline");timeline.replaceChildren();
+    for(const event of report.events){
+        const row=document.createElement("div");row.className="timeline-row";
+        const label=document.createElement("span");label.textContent=event.elapsed.toFixed(2)+"s · "+event.event+(event.reward!==undefined?" · "+(event.reward===null?"unknown reward":event.reward)+" ("+event.reward_source+")":"");
+        row.append(label);
+        const detail=document.createElement("button");detail.className="secondary";detail.textContent="Details";detail.addEventListener("click",()=>{$("event-detail").textContent=JSON.stringify(event,null,2);});row.append(detail);
+        for(const [index,digest] of event.frames.entries()){
+            const button=document.createElement("button");button.className="secondary";button.textContent="Frame "+(index+1);button.addEventListener("click",guard(()=>showReplayFrame(id,session,digest)));row.append(button);
+        }
+        timeline.append(row);
+    }
+}
+async function showReplayFrame(id,session,digest){
+    const generation=++replayImageGeneration;
+    const result=await api("profiles/"+id+"/sessions/"+session+"/frames/"+digest);
+    if(generation!==replayImageGeneration||id!==knowledgeProfile||session!==replaySession)return;
+    const bytes=Uint8Array.from(atob(result.preview_jpeg),c=>c.charCodeAt(0));
+    clearReplayImage();replayUrl=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));
+    $("replay-frame").src=replayUrl;$("replay-frame").hidden=false;$("replay-placeholder").hidden=true;
+    $("replay-frame-info").textContent=result.dimensions.join(" × ")+" · PNG checksum verified; displayed as JPEG";
+}
+$("replay-prev").addEventListener("click",guard(()=>loadTimeline(replayPage-1)));
+$("replay-next").addEventListener("click",guard(()=>loadTimeline(replayPage+1)));

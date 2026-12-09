@@ -12,6 +12,7 @@ from .hybrid import run_hybrid
 from .knowledge_library import environments
 from .native_hybrid import run_native_hybrid,supported
 from .reactive import freeze
+from .storage import Recording
 from .windows import list_windows,window_identity
 
 FOCUS_DELAY=5
@@ -136,7 +137,21 @@ class LiveDashboard:
                 except BaseException:
                     env.close()
                     raise
-                return run_hybrid(env,skills,lambda obs:None,seconds=seconds,max_requests=0,
-                                  max_actions=32,max_age_ms=500,cancelled=stop.is_set,
-                                  expected_capabilities=caps,preview=preview)
+                try:
+                    recording=Recording(profile.root)
+                except BaseException:
+                    env.close()
+                    raise
+                try:
+                    report=run_hybrid(env,skills,lambda obs:None,seconds=seconds,max_requests=0,
+                                      max_actions=32,max_age_ms=500,cancelled=stop.is_set,
+                                      expected_capabilities=caps,preview=preview,recording=recording)
+                    recording.event("session_end",steps=report["actions"],**report)
+                    return dict(report,session=recording.id)
+                except BaseException as exc:
+                    try:
+                        recording.event("session_error",error_type=type(exc).__name__)
+                    except Exception:
+                        pass
+                    raise
             return self.jobs.start("native-"+mode if native else "offline-"+mode,task)

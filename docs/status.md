@@ -286,3 +286,13 @@ Run up to three independent bounded reference attempts, recording native trainin
 ## PR #61 — Adaptive curriculum and candidate strategy selection
 
 On the same independent target game, compare adaptive and relative explorers and optionally a candidate-only source library augmented relative explorer. Two bounded training rounds advance from a one-action objective to the full task using native returns, with fallback on repeated failures. Imported skills must earn target-native positive evidence; separate phase catalogs use only preceding positive native feedback to avoid ambiguity between objectives; all candidate catalogs are frozen and compared with paired empty/random controls on development. The separate holdout command rechecks selection and evaluates only the selected strategy. `cv-play --profile .cv-play/strategy strategy-train [--library PATH]`, then `strategy-evaluate ARTIFACT`. Equal episode and maximum action budgets, not equal realized action counts; no neural/declarative cross-game score comparison, automatic promotion or native desktop training.
+
+## Application service and UI increments #63–67
+
+- #63: Loopback-only versioned HTTP API with a per-process token, strict Host/Origin checks, bounded requests/concurrency and cooperative single-worker jobs. Fixed intermittent Windows heartbeat sharing contention with bounded retries.
+- #64: Managed UUID game profiles with immutable capabilities and non-secret model metadata; packaged responsive HTML/CSS/JS with no CDN.
+- #65: Durable reference training jobs with pause/cancel at iteration boundaries and explicit resume; independent bounded CPU learning phases and separate holdout authorization.
+- #66: Offline and opt-in native preview/playback of frozen declarative catalogs, window identity checks, human-only JPEG preview and cooperative stop. No remote model requests from the dashboard or arbitrary browser input injection.
+- #67: Read-only policy history, native-qualified candidate/evidence browser, data-only operator catalog validation and paged recording review. Referenced PNGs are checked by digest and dimensions, then displayed as derived JPEGs. Recording completeness is structural, not proof of native reward authenticity. Browser smoke test on Linux plus HTTP regression tests.
+
+The service is a local research workspace, not a multi-user or remote-control server. Do not expose it through a proxy/tunnel. Native interactive Windows, actual controllers, provider quality and autonomous native learning still require separate validation. Jobs are not automatically recovered after a crash. Large histories are bounded, and aggregate storage retention/quotas remain future work.

@@ -1,0 +1,100 @@
+from html.parser import HTMLParser
+from importlib.resources import files
+import os
+import re
+import pytest
+from test_app_service import running
+
+
+class Page(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids=[]
+        self.pages=[]
+        self.nav=[]
+        self.assets=[]
+    def handle_starttag(self,tag,attrs):
+        attrs=dict(attrs)
+        if "id" in attrs:
+            self.ids.append(attrs["id"])
+            if "page" in attrs.get("class","").split():
+                self.pages.append(attrs["id"])
+        if "data-page" in attrs:
+            self.nav.append(attrs["data-page"])
+        if tag in ("script","link"):
+            self.assets.append(attrs.get("src") or attrs.get("href"))
+
+
+def test_packaged_ui_structure():
+    root=files("cvplay").joinpath("webui")
+    parser=Page()
+    parser.feed(root.joinpath("index.html").read_text(encoding="utf-8"))
+    script=root.joinpath("app.js").read_text(encoding="utf-8")
+    assert len(parser.ids)==len(set(parser.ids))
+    assert set(parser.pages)==set(parser.nav)=={"library","training","live","knowledge","diagnostics"}
+    assert set(re.findall(r'\$\("([a-z0-9-]+)"\)',script))<=set(parser.ids)
+    assert set(parser.assets)=={"/assets/app.css","/assets/app.js"}
+    assert "innerHTML" not in script
+    assert "eval(" not in script
+
+
+@pytest.mark.skipif(os.environ.get("CVPLAY_BROWSER_TEST")!="1",reason="Explicit browser integration required")
+def test_browser_workspace(tmp_path):
+    from playwright.sync_api import sync_playwright,expect
+    with running(tmp_path) as server, sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":1200,"height":800})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(server.origin+"/#token="+server.token)
+            expect(page.locator("#connection")).to_have_text("Local session",timeout=10000)
+            expect(page.locator("#game option")).not_to_have_count(0)
+            assert "#" not in page.url
+            page.locator("#label").fill("Browser test")
+            page.locator("#game").select_option("stages")
+            page.locator("#create-profile button").click()
+            expect(page.locator("#profile-title")).to_have_text("Browser test")
+            page.locator('nav [data-page="training"]').click()
+            expect(page.locator("#training-jobs")).to_have_text("No jobs yet.")
+            page.locator("#training-form button").click()
+            expect(page.locator("#training-state")).to_contain_text("queued")
+            page.locator('nav [data-page="live"]').click()
+            expect(page.locator("#live-capabilities")).to_contain_text("keys")
+            page.locator("#live-seconds").fill("10")
+            page.locator("#live-authorize").check()
+            page.locator("#live-start").click()
+            expect(page.locator("#live-frame")).to_be_visible(timeout=10000)
+            expect(page.locator("#live-stop")).to_be_enabled()
+            page.locator("#live-stop").click(trial=True,timeout=3000)
+            page.locator("#live-stop").click(timeout=3000)
+            expect(page.locator("#live-state")).to_have_text("cancelled · session ended",timeout=10000)
+            expect(page.locator("#live-report")).to_contain_text('"state": "cancelled"')
+            page.locator('nav [data-page="knowledge"]').click()
+            expect(page.locator("#knowledge-summary")).to_contain_text("Champion: None")
+            expect(page.locator("#session-list button")).to_have_count(1)
+            page.locator("#session-list button").first.click()
+            expect(page.locator("#replay-status")).to_contain_text("Complete recording")
+            page.locator("#timeline button").filter(has_text="Frame 1").first.click()
+            expect(page.locator("#replay-frame")).to_be_visible()
+            expect(page.locator("#replay-frame-info")).to_contain_text("checksum verified")
+            page.locator("#catalog-editor").fill('[{"x":0.5,"y":0.5,"rgb":[220,40,40],"tolerance":0,"key":"s"}]')
+            page.locator("#catalog-form button[type=submit], #catalog-form button:not([type])").first.click()
+            expect(page.locator("#catalog-validation")).to_contain_text("operator-candidate")
+            page.locator("#catalog-use").click()
+            expect(page.locator("#live-mode")).to_have_value("play")
+            expect(page.locator("#live-authorize")).not_to_be_checked()
+            page.set_viewport_size({"width":390,"height":844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            page.locator("#live-mode").select_option("preview")
+            page.locator("#live-seconds").fill("10")
+            page.locator("#live-authorize").check()
+            page.locator("#live-start").click()
+            expect(page.locator("#live-frame")).to_be_visible(timeout=10000)
+            page.locator("#live-stop").click(trial=True,timeout=3000)
+            page.locator("#live-stop").click(timeout=3000)
+            expect(page.locator("#live-state")).to_have_text("cancelled · session ended",timeout=10000)
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            assert not errors,errors
+        finally:
+            browser.close()
