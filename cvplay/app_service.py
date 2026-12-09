@@ -136,6 +136,8 @@ class Application:
         self.training=DashboardTraining(self.profiles,self.jobs)
         from .app_live import LiveDashboard
         self.live=LiveDashboard(self.profiles,self.jobs,enable_native)
+        from .app_knowledge import KnowledgeDashboard
+        self.knowledge=KnowledgeDashboard(self.profiles)
 
     def api(self,method,path,body):
         if method=="GET" and path==["status"]:
@@ -188,6 +190,22 @@ class Application:
                 return self.training.get_learning(path[1])
             if method=="POST" and path[2:]==["advance"] and set(body)=={"holdout"}:
                 return self.training.advance_learning(path[1],body["holdout"])
+        if len(path)>=3 and path[0]=="profiles" and ID.fullmatch(path[1]):
+            profile=path[1]
+            if method=="GET":
+                if path[2:]==["knowledge"]:
+                    return self.knowledge.overview(profile)
+                if len(path)==4 and path[2]=="versions" and re.fullmatch(r"[1-9][0-9]{0,9}",path[3]):
+                    return self.knowledge.version(profile,int(path[3]))
+                if path[2:]==["sessions"]:
+                    return self.knowledge.sessions(profile)
+                if len(path)==6 and path[2]=="sessions" and ID.fullmatch(path[3]):
+                    if path[4]=="page" and re.fullmatch(r"[0-9]{1,2}",path[5]):
+                        return self.knowledge.timeline(profile,path[3],int(path[5]))
+                    if path[4]=="frames" and re.fullmatch(r"[a-f0-9]{64}",path[5]):
+                        return self.knowledge.frame(profile,path[3],path[5])
+            if method=="POST" and path[2:]==["catalog","validate"]:
+                return self.knowledge.validate_catalog(profile,body)
         if method=="GET" and path==["jobs"]:
             return self.jobs.list()
         if len(path) in (2,3) and path[0]=="jobs" and ID.fullmatch(path[1]):
