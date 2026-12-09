@@ -72,3 +72,21 @@ def test_catalog_validation_does_not_promote_proxy_evidence(tmp_path):
         result=call(server,"POST","profiles/"+p["id"]+"/catalog/validate",{"skills":[skill.to_dict()]})
         assert not result["promotion"] and not result["native_evidence"]
         assert call(server,"GET","profiles/"+p["id"]+"/knowledge")["candidates"]==[]
+
+
+def test_offline_preview_records_without_learning(tmp_path):
+    from test_app_training import wait
+    with running(tmp_path) as server:
+        p=call(server,"POST","profiles",{"label":"Demo","game":"stages","capabilities":None})
+        job=call(server,"POST","live/start",{"profile":p["id"],"mode":"preview","seconds":1,
+            "window":None,"authorize":True,"catalog":[]})
+        result=wait(server,job["id"])
+        assert result["state"]=="complete",result
+        session=result["result"]["session"]
+        base="profiles/"+p["id"]+"/sessions/"+session
+        report=call(server,"GET",base+"/page/0")
+        assert report["complete_recording"]
+        assert not any(e["event"]=="action_request" for e in report["events"])
+        digest=next(e["frames"][0] for e in report["events"] if e["event"]=="initial_observation")
+        assert call(server,"GET",base+"/frames/"+digest)["checksum_verified"]
+        assert call(server,"GET","profiles/"+p["id"]+"/knowledge")["evidence"]==[]
