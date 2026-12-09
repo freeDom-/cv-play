@@ -27,7 +27,9 @@ def _linux_memory():
     if raw:
         for line in raw.splitlines():
             if line.startswith("MemAvailable:"):
-                available=int(line.split()[1])*1024
+                parts=line.split()
+                if len(parts)>=3 and parts[1].isdecimal() and parts[2]=="kB":
+                    available=int(parts[1])*1024
     limit=_read("/sys/fs/cgroup/memory.max")
     used=_read("/sys/fs/cgroup/memory.current")
     if limit and used and limit.isdecimal() and used.isdecimal():
@@ -74,7 +76,7 @@ def discover(*,cuda=False):
             if torch.cuda.is_available():
                 free,total=torch.cuda.mem_get_info()
                 gpu=dict(index=torch.cuda.current_device(),free_mib=free//MIB,total_mib=total//MIB)
-        except (ImportError,RuntimeError,OSError):
+        except (ImportError,RuntimeError,OSError,AssertionError):
             pass
     return dict(cpu_slots=max(1,cpu),available_mib=None if available is None else available//MIB,
                 cuda_probed=cuda,cuda=gpu)
