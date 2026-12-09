@@ -45,6 +45,14 @@ def _main(argv=None):
     parser = argparse.ArgumentParser(prog="cv-play")
     parser.add_argument("--profile", type=Path, default=Path(".cv-play/demo"))
     sub = parser.add_subparsers(dest="command", required=True)
+    from .resources import worker_arg
+    resource=sub.add_parser("resource-plan",help="Inspect conservative CPU/GPU resource admission")
+    resource.add_argument("--workers",type=worker_arg,default="auto")
+    resource.add_argument("--episodes",type=int,default=8)
+    resource.add_argument("--device",choices=("cpu","cuda"),default="cpu")
+    resource.add_argument("--worker-mib",type=int,default=256)
+    resource.add_argument("--memory-budget-mib",type=int)
+    resource.add_argument("--gpu-mib",type=int,default=256)
     app=sub.add_parser("serve",help="Start local-only application service")
     app.add_argument("--port",type=int,default=8765)
     app.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
@@ -65,7 +73,7 @@ def _main(argv=None):
     iterative.add_argument("--rounds",type=int,default=2)
     iterative.add_argument("--episodes",type=int,default=8)
     iterative.add_argument("--updates",type=int,default=16)
-    iterative.add_argument("--workers",type=int,default=2)
+    iterative.add_argument("--workers",type=worker_arg,default=2)
     iterative.add_argument("--seed",type=int,default=0)
     learning = sub.add_parser("learning-create", help="Create a dedicated offline learning run")
     learning.add_argument("--algorithm", choices=("relative","dqn","actor-critic"), required=True)
@@ -101,7 +109,7 @@ def _main(argv=None):
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
     tune=sub.add_parser("tuning-train",help="Bounded neural algorithm and hyperparameter search")
-    tune.add_argument("--workers",type=int,default=2)
+    tune.add_argument("--workers",type=worker_arg,default=2)
     tune.add_argument("--seed",type=int,default=0)
     tune.add_argument("--device",choices=("cpu","cuda"),default="cpu")
     tune_eval=sub.add_parser("tuning-evaluate",help="Validate development selection and frozen holdout performance")
@@ -111,13 +119,13 @@ def _main(argv=None):
         batch=sub.add_parser(command,help="Frozen shared neural inference across isolated workers")
         batch.add_argument("--source",type=Path,required=True)
         batch.add_argument("checkpoint")
-        batch.add_argument("--workers",type=int,default=2)
+        batch.add_argument("--workers",type=worker_arg,default=2)
         batch.add_argument("--episodes",type=int,default=8)
         batch.add_argument("--batch-size",type=int,default=2)
         batch.add_argument("--device",choices=("cpu","cuda"),default="cpu")
     for command in ("parallel-collect","parallel-benchmark"):
         parallel=sub.add_parser(command,help="Bounded isolated offline rollout workers")
-        parallel.add_argument("--workers",type=int,default=2)
+        parallel.add_argument("--workers",type=worker_arg,default=2)
         parallel.add_argument("--episodes",type=int,default=8)
         parallel.add_argument("--seed",type=int,default=0)
     transfer=sub.add_parser("transfer-train",help="Validate cross-game candidates against a scratch learner")
@@ -516,6 +524,25 @@ def _main(argv=None):
         model_parser.add_argument("--retries", type=int, default=None)
         model_parser.add_argument("--structured-json", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args(argv)
+    if args.command=="resource-plan" or getattr(args,"workers",None)=="auto":
+        from .resources import discover,plan
+        import sys
+        try:
+            device=getattr(args,"device","cpu")
+            snapshot=discover(cuda=device=="cuda")
+            allocation=plan(snapshot,episodes=getattr(args,"episodes",64),workers=args.workers,
+                            device=device,worker_mib=getattr(args,"worker_mib",256),
+                            memory_budget_mib=getattr(args,"memory_budget_mib",None),
+                            gpu_mib=getattr(args,"gpu_mib",256))
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        if args.command=="resource-plan":
+            print(json.dumps(dict(resources=snapshot,plan=allocation),indent=2))
+            return
+        args.workers=allocation["workers"]
+        if hasattr(args,"batch_size"):
+            args.batch_size=min(args.batch_size,args.workers)
+        print(json.dumps(dict(resource_plan=allocation)),file=sys.stderr)
     if args.command=="serve":
         from .app_service import serve
         try:
