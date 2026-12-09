@@ -86,7 +86,8 @@ def scope(games, algorithms, episodes, steps, repetitions):
 
 
 def _seeds(spec, split, repetition):
-    return spec["seeds"][split][2 * repetition:2 * repetition + 2]
+    width = spec.get("seeds_per_repetition",2)
+    return spec["seeds"][split][width * repetition:width * (repetition + 1)]
 
 
 def _run(factory, goal, profile, seed, steps, *, model=None, skills=(), learn=False,
@@ -146,8 +147,14 @@ def _run(factory, goal, profile, seed, steps, *, model=None, skills=(), learn=Fa
     return row, replay, audit
 
 
-def _fit(name, algorithm, spec, repetition):
-    factory, goal = GAMES[name]
+def _fit(name, algorithm, spec, repetition, *, registry=None, hyperparameters=None):
+    factory, goal = (GAMES if registry is None else registry)[name]
+    hp = {} if hyperparameters is None else hyperparameters
+    allowed = ({"learning_rate"} if algorithm in DQN_ALGORITHMS + ("ppo-v1",) else
+               {"alpha"} if algorithm in MODEL_BASED else set())
+    if (type(hp) is not dict or set(hp)-allowed or
+            any(type(v) not in (int,float) or not 0<v<=(1. if k=="alpha" else .01) for k,v in hp.items())):
+        raise ValueError("Invalid comparison hyperparameters")
     caps = capabilities_for(factory)
     steps, episodes = spec["steps"], spec["episodes"]
     seeds = _seeds(spec, "train", repetition)
@@ -176,7 +183,7 @@ def _fit(name, algorithm, spec, repetition):
     rng = random.Random(30_000 + repetition)
     if algorithm in MODEL_BASED:
         from .model_based_rl import Learner
-        policy = Learner(caps,planning=algorithm == MODEL_BASED[0])
+        policy = Learner(caps,planning=algorithm == MODEL_BASED[0],**hp)
     elif algorithm in CLASSICAL[:3]:
         policy = create_algorithm(algorithm)
     elif algorithm in DQN_ALGORITHMS:
@@ -184,10 +191,10 @@ def _fit(name, algorithm, spec, repetition):
         if algorithm in TEMPORAL:
             from .temporal_dqn import TemporalPolicy, TemporalTrainer, episode_transitions
             policy = TemporalPolicy(caps.keys, 30_000 + repetition, temporal=algorithm == TEMPORAL[0])
-            trainer = TemporalTrainer(policy)
+            trainer = TemporalTrainer(policy,**hp)
         else:
             policy = create_algorithm("neural-v1", keys=caps.keys, seed=30_000 + repetition, device="cpu")
-            trainer = DQNTrainer(policy)
+            trainer = DQNTrainer(policy,**hp)
         replay = []
         replay_bytes = 0
         windows = []
@@ -198,7 +205,7 @@ def _fit(name, algorithm, spec, repetition):
         policy = create_algorithm("actor-critic-v1", capabilities=caps, seed=30_000 + repetition, device="cpu")
         if algorithm == "ppo-v1":
             from .ppo import Collector, PPOTrainer
-            trainer = PPOTrainer(policy)
+            trainer = PPOTrainer(policy,**hp)
         else:
             trainer = ActorCriticTrainer(policy)
     with TemporaryDirectory(prefix="cv-play-comparison-train-") as root:
@@ -350,8 +357,8 @@ def _arguments(frozen, seed, caps):
     raise ValueError("Unknown frozen comparison policy")
 
 
-def _evaluate(name, frozen, spec, repetition, split):
-    factory, goal = GAMES[name]
+def _evaluate(name, frozen, spec, repetition, split, *, registry=None):
+    factory, goal = (GAMES if registry is None else registry)[name]
     caps = capabilities_for(factory)
     initial_digest = (_digest(frozen[1].snapshot()) if frozen[0] == "modelbased" else
                       _digest(frozen[1].export_state()) if frozen[0] in ("neural", "temporal") else None)

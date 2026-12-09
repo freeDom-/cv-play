@@ -32,11 +32,12 @@ def visual_state(png):
 
 
 class Learner:
-    def __init__(self,caps,*,planning):
+    def __init__(self,caps,*,planning,alpha=ALPHA):
         if (type(caps) is not ActionCapabilities or caps.extended
-                or not 1<=len(caps.keys)<=MAX_KEYS or type(planning) is not bool):
+                or not 1<=len(caps.keys)<=MAX_KEYS or type(planning) is not bool
+                or type(alpha) not in (int,float) or not 0<alpha<=1):
             raise ValueError("Model-based RL requires bounded key-only capabilities")
-        self.caps,self.planning=caps,planning
+        self.caps,self.planning,self.alpha=caps,planning,alpha
         self.values={}
         self.outcomes=defaultdict(Counter)
         self.episode_support=Counter()
@@ -94,7 +95,7 @@ class Learner:
             pair=state,key
             future=0. if terminal else max(self.values.get((after,k),0.) for k in self.caps.keys)
             old=self.values.get(pair,0.)
-            self.values[pair]=old+ALPHA*(reward+GAMMA*future-old)
+            self.values[pair]=old+self.alpha*(reward+GAMMA*future-old)
             self.outcomes[pair][after,reward,terminal]+=1
         self.episode_support.update({(state,key) for state,key,*_ in samples})
         self.observations+=len(samples)
@@ -112,7 +113,8 @@ class Learner:
                          [[a,r,t,n] for (a,r,t),n in sorted(counts.items())]])
         return dict(version=1,planning=self.planning,capabilities=self.caps.describe(),
                     observations=self.observations,updates=self.updates,rows=rows,
-                    plans=[[s,k,v] for (s,k),v in sorted(self.plans.items())])
+                    plans=[[s,k,v] for (s,k),v in sorted(self.plans.items())],
+                    **({"alpha":self.alpha} if self.alpha!=ALPHA else {}))
 
     def diagnostics(self):
         return dict(observed_transitions=self.observations,state_actions=len(self.values),
