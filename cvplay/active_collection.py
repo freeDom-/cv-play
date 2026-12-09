@@ -34,6 +34,8 @@ class CollectionLedger:
         self.global_counts=Counter()
         self.exact=set()
         self.frames=set()
+        self.sessions=set()
+        self.aliases={}
         self.steps=0
         self.episodes=0
         self.exploratory=0
@@ -52,7 +54,7 @@ class CollectionLedger:
                 or type(step_budget) is not int or not 1<=step_budget<=MAX_STEPS):
             raise ValueError("Invalid or stale collection episode")
         _sequence(rows)
-        if (rows[0].step!=0 or len(rows)!=len(collector.trace)
+        if (rows[0].session in self.sessions or rows[0].step!=0 or len(rows)!=len(collector.trace)
                 or len(rows)>step_budget or not rows[-1].terminal and len(rows)!=step_budget
                 or self.steps+len(rows)>MAX_TRANSITIONS):
             raise ValueError("Incomplete or oversized native collection trajectory")
@@ -71,11 +73,13 @@ class CollectionLedger:
             self.counts[pair]+=1
             self.global_counts[key]+=1
             self.exact.add((before,key))
+            self.aliases.setdefault(pair,set()).add(before)
             self.frames.update((before,after))
             self.exploratory+=int(explore)
             self.positive+=int(reward>0)
             self.terminal+=int(terminal)
             self.reward+=reward
+        self.sessions.add(rows[0].session)
         self.steps+=len(rows)
         self.episodes+=1
         self.positive_terminal+=int(rows[-1].terminal and sum(r.reward for r in rows)>0)
@@ -90,6 +94,8 @@ class CollectionLedger:
                     distinct_exact_state_actions=len(self.exact),
                     distinct_coarse_state_actions=len(self.counts),
                     distinct_coarse_states=len({s for s,_ in self.counts}),
+                    aliased_coarse_state_actions=sum(len(v)>1 for v in self.aliases.values()),
+                    max_exact_inputs_per_coarse_action=max(map(len,self.aliases.values()),default=0),
                     repeated_coarse_actions=self.repeated,
                     positive_native_steps=self.positive,terminal_episodes=self.terminal,
                     positive_terminal_episodes=self.positive_terminal,total_native_reward=self.reward,
@@ -138,6 +144,8 @@ class Collector:
             decision=Decision(Action(key),"Under-visited visual action" if self.ledger.guided else "Uniform exploratory action")
         else:
             decision=self.policy.decide(obs,allowed_keys,history,goal)
+            if type(decision.action) is not Action:
+                raise ValueError("Collection greedy policy must return a key action")
             key=decision.action.key
         self.ledger.caps.authorize(decision.action)
         self.local[state,key]+=1

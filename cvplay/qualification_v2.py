@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from PIL import __version__ as pillow_version
 
 from .actions import capabilities_for
+from .active_collection import ALGORITHMS as ACTIVE
 from .algorithms import create_algorithm
 from .benchmarks import RandomBaseline
 from .core import Skill
@@ -29,7 +30,6 @@ from .tictactoe import TicTacToe
 KIND = "genre-qualification-v2"
 CLASSICAL = ("finite-v1", "adaptive-v1", "relative-v1", "credit-v1")
 TEMPORAL = ("temporal-dqn-v1", "temporal-control-v1")
-from .active_collection import ALGORITHMS as ACTIVE
 NEURAL = ("dqn-v1", "actor-critic-v1", "dqn-nstep-v1", "ppo-v1") + TEMPORAL + ACTIVE
 DQN_ALGORITHMS = ("dqn-v1", "dqn-nstep-v1") + TEMPORAL + ACTIVE
 RELATIONAL = ("relational-v1", "relational-transfer-v1")
@@ -266,6 +266,8 @@ def _fit(name, algorithm, spec, repetition, *, registry=None, hyperparameters=No
             elif algorithm in DQN_ALGORITHMS:
                 if algorithm in ACTIVE:
                     row["collection"]=collector.commit(model,batch,step_budget=steps)
+                    if row["collection"]["actions"]!=row["steps"]:
+                        raise ValueError("Collection count differs from recorded episode")
                 replay_bytes += sum(len(t.before) + len(t.after) for t in batch)
                 if replay_bytes > 32 * 1024 * 1024:
                     raise ValueError("Comparison replay byte budget exceeded")

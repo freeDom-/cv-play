@@ -93,3 +93,17 @@ def test_paired_active_comparison(tmp_path):
         assert evaluate_comparison(root,trained["artifact"])["holdout_evaluated"]
     finally:
         torch.set_num_threads(prev)
+
+
+def test_duplicate_session_and_stale_episode_are_rejected():
+    ledger=CollectionLedger(ActionCapabilities(Greedy.keys),guided=True)
+    actor,rows=collect(ledger)
+    stale,old_rows=collect(ledger,seed=8)
+    ledger.commit(actor,rows,step_budget=3)
+    with pytest.raises(ValueError,match="stale"):
+        ledger.commit(stale,old_rows,step_budget=3)
+    before=ledger.diagnostics()
+    new,duplicate=collect(ledger,seed=9)
+    with pytest.raises(ValueError,match="Incomplete"):
+        ledger.commit(new,duplicate,step_budget=3)
+    assert ledger.diagnostics()==before

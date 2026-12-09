@@ -22,3 +22,11 @@ episodes. Different terminal timing means actual collection actions and
 replay batch sizes can differ; matched budgets are not matched FLOPs.
 Qualification v2 selects on development only and reconstructs training
 before holdout. This is a research comparison, not a learning guarantee.
+
+Review: reject duplicate native recording session IDs and stale parallel
+collection contexts, require exact key-action output on greedy decisions,
+and expose how many coarse state/action pairs collapse multiple exact
+inputs. The ledger is in-memory across episodes of a comparison; it is
+not a durable cross-process store. Separate per-episode action RNGs avoid
+coupling exploration draws to replay sampling. Actual replay draw counts
+may differ with the number of observed transitions.
