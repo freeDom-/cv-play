@@ -647,3 +647,7 @@ zero-success exact uniform fallback. No fabricated reward or automatic promotion
 #126 adds [causal frame and action context](causal-context.md): four matched
 representations with identical architecture and native minibatches, fresh
 per-episode contexts, and representation-specific frozen controls.
+
+#127 adds [longer-budget adaptive exploration](adaptive-exploration.md),
+uniform and fixed frontier controls, a completed-native-training-only
+success-rate epsilon floor, and matched optimizer/episode budgets.
