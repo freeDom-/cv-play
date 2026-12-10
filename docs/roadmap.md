@@ -657,4 +657,4 @@ fresh seed bands for the online exploration comparison, all-run reconstruction
 before holdout, descriptive per-game repetition ranges and actual resource costs.
 The success-aware and causal-context studies retain separate comparison results.
 
-#129 prepares the [v0.18.0 release](releases/v0.18.0.md). Integrated evidence is recorded and #124–127 are merged. #128 is pending its duplicate push neural CPU job and verified merge; #129 remains draft until the final feature merge and release review.
+#124–128 are merged following dedicated review and green pull-request and push CI, with identical tested trees. The [v0.18.0 measured release notes](releases/v0.18.0.md) document positive trajectory collection and action-history findings alongside negative independent holdout results. #129 retains a separate reviewed CI and publication gate. Further research should prioritize converting successful experience into independently reproducible native terminal outcomes.
