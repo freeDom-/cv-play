@@ -63,3 +63,17 @@ def test_cost_ceiling_includes_reconstruction_and_all_frozen_controls():
     spec=lv.scope(**BODY)
     assert spec["max_total_actions"]==2*4*(2*3*8+3*2*5*4)
     assert spec["max_total_optimizer_steps"]==2*2*3*8
+
+
+def test_aggregate_keeps_game_rewards_separate():
+    spec=lv.scope(**(BODY|dict(games=["platformer","workshop"])))
+    rows=[]
+    for game,values in (("platformer",[-1,1]),("workshop",[10,20])):
+        for value in values:
+            rows.append(dict(game=game,stages=[dict(episodes=8,holdout={
+                a:dict(mean_reward=value,positive_terminals=0,episodes=4) for a in ae.ARMS})]))
+    result=lv._aggregate(spec,rows)
+    assert result["platformer"][0]["arms"]["uniform"]["mean_of_repetition_means"]==0
+    assert result["workshop"][0]["arms"]["uniform"]["mean_of_repetition_means"]==15
+    with pytest.raises(ValueError,match="scope"):
+        lv._aggregate(spec,rows[:-1])
