@@ -39,3 +39,20 @@ def test_balanced_encoder_and_reconstruction(tmp_path):
     invalid=ReasoningArtifacts(root).save(multi.KIND,stored)
     with pytest.raises(ValueError,match="evidence differs"):
         multi.rebuild(root,invalid)
+
+
+def test_reserved_target_factory_never_called(monkeypatch,tmp_path):
+    def forbidden(*args,**kwargs):
+        raise AssertionError("reserved target instantiated")
+    monkeypatch.setitem(multi.GAMES,"platformer",(forbidden,"reserved"))
+    report=multi.train(tmp_path/"bank",episodes=2,steps=4,updates=1)
+    stored,_=multi.rebuild(tmp_path/"bank",report["artifact"])
+    for probe in stored["development_probes"].values():
+        assert 1<=probe["pretrained"]["distinct_resized_rgb_inputs"]
+        assert "distinct_input_cosine" in probe["pretrained"]
+    assert stored["target_actions"]==stored["target_updates"]==0
+
+
+def test_representation_scope_rejects_nonstring():
+    with pytest.raises(ValueError):
+        multi.scope(("stages","gates"),"platformer",2,4,2,7,["plain"])
