@@ -107,7 +107,7 @@ async function init(){
 }
 init();
 
-let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,researchRun=null,researchJob=null,researchReport=null,referenceRun=null,trainingTimer=null,trainingGeneration=0;
+let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,researchRun=null,researchJob=null,researchReport=null,referenceRun=null,transferRun=null,trainingTimer=null,trainingGeneration=0;
 function jobButton(title,detail,fn){
     const button=document.createElement("button");button.type="button";button.className="job-row";
     const text=document.createElement("span");text.textContent=title;
@@ -124,6 +124,7 @@ async function refreshTraining(){
     const activeRuns=await api("active-learning");
     const researchRuns=await api("research");
     const referenceRuns=await api("reference-validation");
+    const transferRuns=await api("transfer-validation");
     if(generation!==trainingGeneration)return;
     const list=$("training-jobs");list.replaceChildren();
     if(!jobs.length)list.textContent=profile?"No jobs yet.":"Create an offline game profile first.";
@@ -292,6 +293,42 @@ async function refreshTraining(){
         }
         $("reference-result").textContent=JSON.stringify(row.report||{spec:row.spec},null,2);
     }
+    const transferList=$("transfer-runs");transferList.replaceChildren();
+    $("transfer-availability").textContent=transferRuns.available?"Optional CPU neural runtime detected.":"Install cv-play[neural] to enable transfer validation.";
+    if(!transferRuns.runs.length)transferList.textContent="No transfer runs yet.";
+    for(const row of transferRuns.runs){
+        const button=jobButton((row.games||[]).join(", ")||"Transfer",row.state,async()=>{transferRun=row.id;await refreshTraining();});
+        button.disabled=row.state==="unavailable";transferList.append(button);
+    }
+    if(!transferRuns.runs.some(row=>row.id===transferRun&&row.state!=="unavailable"))transferRun=null;
+    $("transfer-create").disabled=!transferRuns.available||!!active;
+    $("transfer-detail").hidden=!transferRun||!transferRuns.available;
+    if(transferRun&&transferRuns.available){
+        const row=await api("transfer-validation/"+transferRun);
+        if(generation!==trainingGeneration)return;
+        $("transfer-state").textContent=row.state+(row.error?" · "+row.error:"")+
+            (!active&&row.state.startsWith("running-")?" · interrupted; create a new run":"");
+        $("transfer-advance").disabled=!!active||row.state!=="created";
+        $("transfer-holdout").disabled=!!active||row.state!=="ready";
+        $("transfer-export").disabled=!row.report;
+        const results=$("transfer-results");results.replaceChildren();
+        for(const rep of row.report?.repetitions||[]){
+            const line=document.createElement("div");line.className="evidence-row";
+            const head=document.createElement("strong");head.textContent=rep.game+" · repetition "+(rep.repetition+1)+" · seed "+rep.seed;
+            const cost=document.createElement("small");cost.textContent=rep.replay_transitions+" target transitions · "+rep.source_cost.source_training_transitions+" source training transitions · "+rep.source_cost.source_optimizer_steps+" source updates";
+            line.append(head,cost);
+            for(const stage of rep.stages){
+                const variants=stage.variants||{development:{summary:stage.development}};
+                for(const [variant,report] of Object.entries(variants)){
+                    const detail=document.createElement("small");
+                    detail.textContent=stage.updates+" target updates · "+variant+": "+Object.entries(report.summary).map(([arm,m])=>arm+" "+m.mean_reward.toFixed(2)+" ("+m.positive_terminals+"/"+m.episodes+" positive terminals)").join(" · ");
+                    line.append(detail);
+                }
+            }
+            results.append(line);
+        }
+        $("transfer-result").textContent=JSON.stringify(row.report||{spec:row.spec},null,2);
+    }
     if(active)trainingTimer=setTimeout(guard(refreshTraining),750);
 }
 $("refresh-training").addEventListener("click",guard(async()=>{await loadProfiles();await refreshTraining();}));
@@ -438,6 +475,21 @@ $("reference-export").addEventListener("click",guard(async()=>{
     if(referenceRun!==selected||row.id!==selected||!row.report)return;
     const url=URL.createObjectURL(new Blob([JSON.stringify(row,null,2)],{type:"application/json"}));
     const a=document.createElement("a");a.href=url;a.download="cv-play-reference-"+row.id+".json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+}));
+$("transfer-form").addEventListener("submit",guard(async()=>{
+    const games=Array.from(document.querySelectorAll('input[name="transfer-game"]:checked'),el=>el.value);
+    const row=await api("transfer-validation",{games,episodes:Number($("transfer-episodes").value),steps:Number($("transfer-steps").value),updates:Number($("transfer-updates").value),repetitions:Number($("transfer-repetitions").value)});
+    transferRun=row.id;await refreshTraining();
+}));
+$("transfer-advance").addEventListener("click",guard(async()=>{if(transferRun){await api("transfer-validation/"+transferRun+"/advance",{holdout:false});await refreshTraining();}}));
+$("transfer-holdout").addEventListener("click",guard(async()=>{if(transferRun&&confirm("Reconstruct all source and target repetitions and authorize frozen public holdout?")){await api("transfer-validation/"+transferRun+"/advance",{holdout:true});await refreshTraining();}}));
+$("transfer-export").addEventListener("click",guard(async()=>{
+    if(!transferRun)return;
+    const selected=transferRun,row=await api("transfer-validation/"+selected);
+    if(transferRun!==selected||row.id!==selected||!row.report)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(row,null,2)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="cv-play-transfer-"+row.id+".json";a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
 }));
 $("algorithm").dispatchEvent(new Event("change"));
