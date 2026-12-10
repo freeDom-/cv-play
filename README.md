@@ -512,3 +512,7 @@ See [visual robustness](docs/visual-robustness.md), [self-supervised encoders](d
 ### Learning reliability in v0.16.0
 
 See [dueling validation](docs/dueling-validation.md), [palette learning](docs/palette-learning.md), [strategic learning](docs/strategic-learning.md), [extended reference evaluation](docs/extended-reference.md), and [reference dashboard](docs/reference-dashboard.md). See [v0.16.0 release notes](docs/releases/v0.16.0.md) for measured outcomes and limitations.
+
+### Transferable representations in v0.17.0
+
+See [foreground-relative representations](docs/relative-learning.md), [multi-source encoders](docs/multisource-encoder.md), [persistent retrieval](docs/transfer-retrieval.md), [few-shot adaptation](docs/few-shot-adaptation.md), and [transfer validation dashboard](docs/transfer-dashboard.md). See [v0.17.0 release notes](docs/releases/v0.17.0.md) for measured evidence and negative transfer outcomes.
