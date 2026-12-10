@@ -52,3 +52,10 @@ def test_all_repetition_transfer_holdout(tmp_path,monkeypatch):
 def test_scope_rejects_invalid_or_excessive_runs(changes):
     with pytest.raises(ValueError):
         tv.scope(**(BODY|changes))
+
+
+def test_optimizer_admission_includes_reconstruction():
+    spec=tv.scope(**BODY)
+    # Three source fits plus two target fits of each of four learned arms.
+    assert spec["max_total_optimizer_steps"]==22
+    assert spec["max_total_actions"]<=tv.MAX_ACTIONS
