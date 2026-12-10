@@ -34,7 +34,7 @@ def test_retrieval_is_read_only_scoped_and_abstains(tmp_path):
     assert report["candidates"] and report["candidates"][0]["match"]=="exact"
     assert report["candidates"][0]["provenance"][0]["session"]==result.session
     assert report["candidates"][0]["status"] in (
-        "insufficient-distinct-trajectories","conflicting-source-outcomes")
+        "insufficient-distinct-trajectories","conflicting-source-outcomes","ambiguous-source-successors")
     assert report["abstained"] and not report["action_authority"]
     assert not report["native_authority"] and not report["promotion"]
     assert not retrieve(png,"gates",[memory.root])["candidates"]
@@ -81,3 +81,25 @@ def test_skill_matches_are_separate_from_native_evidence(tmp_path):
     assert len(report["skills"])==1
     assert report["skills"][0]["evidence_link"]=="not-established"
     assert not retrieve(png,"gates",[memory.root],library=library)["skills"]
+
+
+def test_conflicting_native_outcomes_and_weak_alias_not_pooled(tmp_path,monkeypatch):
+    from cvplay.semantic_memory import describe
+    from cvplay.actions import capabilities_for
+    from cvplay.transfer_retrieval import LEVELS
+    _,_,png,memory=source(tmp_path)
+    obs=describe(png)
+    before=[obs[k] for k in LEVELS]
+    alias=["f"*64,before[1],before[2]]
+    scope=dict(game="stages",capabilities=capabilities_for(DemoGame).describe())
+    episodes=[dict(session="a"*32,transitions=[[before,"s",before,1.,False]]),
+              dict(session="b"*32,transitions=[[before,"s",before,-1.,False]]),
+              dict(session="c"*32,transitions=[[alias,"s",before,1.,False]])]
+    monkeypatch.setattr(VisualMemory,"snapshot",lambda self:(scope,episodes,3,200))
+    report=retrieve(png,"platformer",[memory.root])
+    candidate=report["candidates"][0]
+    assert candidate["status"]=="conflicting-source-outcomes"
+    assert candidate["match"]=="exact"
+    assert candidate["observations"]==2
+    assert candidate["all_matching_observations"]==3
+    assert report["abstained"]
