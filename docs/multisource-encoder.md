@@ -12,8 +12,8 @@ inputs are explicit choices; default raw RGB is not selected by holdout.
 Verified source training and source development recordings have disjoint
 seed ranges. Development probes compare frozen pretrained and initial
 embedding variance, augmentation and temporal cosine similarity, and
-unrelated-input similarity on bounded source-only inputs. These are
-representation diagnostics, not native playing strength. Reconstruction
+distinct resized-input similarity on bounded source-only inputs. These are
+representation diagnostics, not native playing strength. Distinct resized inputs need not represent unrelated semantic states. Reconstruction
 validates all source evidence and the numeric encoder before reuse.
 
 ```python
