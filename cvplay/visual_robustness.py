@@ -93,6 +93,10 @@ def _evaluate(spec, policies, split, variant, root):
     factory, goal = GAMES[spec["game"]]
     if variant != "identity":
         factory = variant_factory(factory, variant)
+    caps=capabilities_for(factory)
+    if (caps.describe()!=spec["capabilities"] or set(policies)!=set(ARMS)-{"random"}
+            or any(p.keys!=caps.keys for p in policies.values())):
+        raise ValueError("Frozen robustness scope differs")
     before = {a:state_digest(p) for a,p in policies.items()}
     rows = {a:[] for a in ARMS}
     for i, seed in enumerate(spec["seeds"][split]):
@@ -151,6 +155,10 @@ def _build(spec, root):
     metrics={a:dict(policy_sha256=state_digest(t.policy), optimizer_steps=t.updates,
                     sampled_transitions=t.updates*BATCH, views=t.views)
              for a,t in trainers.items()}
+    expected=spec["updates"]
+    if any(m["optimizer_steps"]!=expected or m["sampled_transitions"]!=expected*BATCH
+           or sum(m["views"].values())!=expected*BATCH for m in metrics.values()):
+        raise ValueError("Matched robustness budgets differ")
     development=_evaluate(spec,policies,"development","identity",root/"development")
     return dict(scope=spec,training=records,replay_transitions=len(dataset),replay_bytes=used,
                 initial_sha256=initial,metrics=metrics,development=development,
@@ -199,6 +207,9 @@ def evaluate(root, ident, *, authorize=False):
                 raise ValueError("Visual variation changed native random trace")
             results[variant]=dict(report,changed_initial_frames=sum(a!=b for a,b in zip(identity_frames,frames)),
                                   train_overlap=len(train_frames&set(frames)),
-                                  development_overlap=len(dev_frames&set(frames)))
+                                  development_overlap=len(dev_frames&set(frames)),
+                                  greedy_agreement={a:sum(x["native_action_trace_sha256"]==y["native_action_trace_sha256"]
+                                      for x,y in zip(results["identity"]["results"][a],report["results"][a]))
+                                      if variant!="identity" else len(rows) for a in ARMS if a!="random"})
     return dict(artifact=ident,scope=spec,metrics=stored["metrics"],results=results,
                 holdout_evaluated=True,promotion=False,qualification_claim=False)

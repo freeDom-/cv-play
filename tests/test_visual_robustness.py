@@ -48,6 +48,8 @@ def test_matched_real_experiment(tmp_path):
     for variant, report in result["results"].items():
         assert set(report["summary"])==set(robust.ARMS)
         assert all(r["episodes"]==4 for r in report["summary"].values())
+        assert all(0<=v<=4 for v in report["greedy_agreement"].values())
+    assert result["results"]["identity"]["greedy_agreement"]=={"augmented":4,"plain":4,"initial":4}
     payload=ReasoningArtifacts(root).load(robust.KIND,trained["artifact"])
     payload["metrics"]["plain"]["optimizer_steps"]=999
     invalid=ReasoningArtifacts(root).save(robust.KIND,payload)

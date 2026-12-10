@@ -15,7 +15,9 @@ weight digests and identity development results. Explicit holdout
 authorization reconstructs the complete experiment before evaluating the
 original, palette-cycle and inset renderers on fresh public seeds. Random
 action/native outcome traces must agree across renderers. Report raw
-returns, positive terminals, action counts and frame overlap separately.
+returns, positive terminals, action counts, complete greedy native action/outcome trace agreement with
+the identity renderer, and frame overlap separately. Trace agreement is
+not a calibrated measure of semantic consistency.
 No selection, promotion, cross-game claim, GPU speed or hard resource
 quota. Training on shared random replay isolates input augmentation;
 it does not compare active collectors. Same-runtime CPU reconstruction

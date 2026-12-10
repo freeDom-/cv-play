@@ -204,3 +204,22 @@ jobs:
               assert result["target_training_actions"]==0 and not result["promotion"]
               print("TRANSFER_PROBE "+json.dumps(summary(result),sort_keys=True))
           PY
+
+      - name: Matched visual robustness comparison
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from cvplay.visual_robustness import train,evaluate
+          with TemporaryDirectory() as root:
+              for game in ("stages","platformer"):
+                  profile=Path(root)/game
+                  trained=train(profile,game=game,episodes=8,steps=16,updates=32)
+                  result=evaluate(profile,trained["artifact"],authorize=True)
+                  assert result["holdout_evaluated"] and not result["promotion"]
+                  print("VISUAL_ROBUSTNESS "+json.dumps(dict(game=game,metrics=result["metrics"],
+                      replay_transitions=trained["replay_transitions"],replay_bytes=trained["replay_bytes"],
+                      results={v:{k:r[k] for k in ("summary","changed_initial_frames","train_overlap",
+                          "development_overlap","greedy_agreement")} for v,r in result["results"].items()}),sort_keys=True))
+          PY
