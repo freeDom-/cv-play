@@ -536,3 +536,7 @@ cost is reported separately; semantic recognition and generalization are unprove
 arms from plain DQN through Double/dueling/categorical/multi-step/reward-prioritized
 and noisy heads. Fixed collection does not test noisy exploration; native
 reward, clipping and compute limitations are reported.
+
+#109 adds [extended research runs](research-run.md): durable independent
+repetitions, rolling native replay, numeric frozen checkpoints, larger explicit
+CPU budgets and paired seed-level descriptive uncertainty. No CUDA claim.
