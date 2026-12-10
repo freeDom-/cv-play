@@ -39,6 +39,22 @@ jobs:
             echo "Not the v0.15.0 release merge; nothing to publish."
             exit 0
           fi
+          # Verify the reviewed feature heads and recorded merge identities;
+          # a green release workflow alone is not the milestone gate.
+          while read -r number head merge; do
+            feature="$(gh api "repos/$GH_REPO/pulls/$number")"
+            jq -e --arg head "$head" --arg merge "$merge" --arg repo "$GH_REPO" '
+              .merged == true and .head.sha == $head and .merge_commit_sha == $merge and
+              .base.ref == "main" and .base.repo.full_name == $repo and
+              .head.repo.full_name == $repo
+            ' <<< "$feature" >/dev/null
+          done <<'FEATURES'
+          106 049d9258ba26ce400b0d07f96fdc5b86dadaef7b f1a0f7ee85764de63b6e5a9ca07c639082c1852c
+          107 05968fdfc881088726edbb621d708decf6b67ba6 2ff20ba9938b67c75594f07466916d2cbd6aef0f
+          108 bbdcf7bdc9a26cfdde68e6085f23720481f16fd0 e518e5b7c1958dc69da18c04bcd9b37b750f6151
+          109 c33385ae530f063f217208731f9e212c950f231a 759b9a3f01cf3b2526b7f47700ee19dbe99fecf7
+          110 acaaac52e5226c37cd0275ec9ce89a03284b4752 2788503c2781bc5865eb57d3a390717254e947de
+          FEATURES
           run="$(gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN")"
           jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
             .head_sha == $sha and .event == "push" and .head_branch == "main" and
@@ -68,4 +84,5 @@ jobs:
             echo "Tag exists without a release; refusing to overwrite." >&2
             exit 1
           fi
+          [[ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" == "$TESTED_SHA" ]]
           gh release create v0.15.0 --target "$TESTED_SHA" --title "v0.15.0 — Robust visual learning and extended research" --notes-file "$tmp/v0.15.0.md"
