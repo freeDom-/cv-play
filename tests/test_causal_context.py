@@ -85,3 +85,15 @@ def test_matched_native_context_and_holdout(tmp_path):
     invalid=ReasoningArtifacts(root).save(ctx.KIND,stored)
     with pytest.raises(ValueError,match="evidence differs"):
         ctx.evaluate(root,invalid,authorize=True)
+
+
+def test_current_action_and_outcome_do_not_enter_current_input():
+    a=ctx.episode_items(episode("a"*32,[BLACK,RED],["a"],[1]))[0]
+    b=ctx.episode_items(episode("b"*32,[BLACK,GREEN],["s"],[-1]))[0]
+    for representation in ctx.LEARNERS:
+        x,h=ctx.inputs(a.context,KEYS,representation)
+        y,j=ctx.inputs(b.context,KEYS,representation)
+        assert torch.equal(x,y) and torch.equal(h,j)
+    assert a.after.actions!=b.after.actions
+    with pytest.raises(ValueError,match="scope"):
+        ctx.inputs(a.context.advance("up",png(RED)),KEYS,"frames-actions")
