@@ -12,7 +12,8 @@ disabled in frozen evaluation; the fixed shared collection does not
 test noisy exploration.
 
 Each arm receives the same optimizer/sample counts, not equal parameter
-counts or wall-clock compute. The comparisons are incremental, not a
+counts or wall-clock compute. Native window steps are reported separately
+from sampled windows, because multi-step targets consume longer sequences. The comparisons are incremental, not a
 factorial ablation or a full Rainbow implementation. Native replay is
 shared; prioritized arms have different sample distributions. No model
 state or rewards are inferred. Development and holdout use fresh public

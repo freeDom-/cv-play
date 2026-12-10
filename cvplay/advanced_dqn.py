@@ -5,6 +5,7 @@ a training-noise ablation here: collection is fixed, not noisy exploration.
 """
 from pathlib import Path
 import random
+import math
 from tempfile import TemporaryDirectory
 
 import torch
@@ -14,7 +15,7 @@ from torch.nn import functional as F
 from .actions import capabilities_for
 from .algorithms import create_algorithm
 from .dqn import DQNTrainer, BATCH, TARGET_INTERVAL
-from .long_horizon import episode_windows, prioritized_sample
+from .long_horizon import Window, episode_windows, prioritized_sample
 from .neural import NeuralPolicy, VisualEncoder, encode_png
 from .neural_training import GAMES, state_digest
 from .reasoning_artifacts import ReasoningArtifacts
@@ -32,7 +33,7 @@ LOW,HIGH=-32.,32.
 
 def project(probabilities,reward,discount,support):
     """Categorical Bellman projection, including exact-bin and terminal cases."""
-    if (probabilities.ndim!=2 or reward.shape!=(len(probabilities),)
+    if (len(probabilities.shape)!=2 or not len(probabilities) or reward.shape!=(len(probabilities),)
             or discount.shape!=reward.shape or support.ndim!=1
             or len(support)<2 or probabilities.shape[1]!=len(support)
             or not torch.isfinite(probabilities).all().item()
@@ -124,6 +125,8 @@ class AdvancedPolicy(NeuralPolicy):
 
 class Trainer:
     def __init__(self,policy):
+        if type(policy) is not AdvancedPolicy or policy.arm=="plain":
+            raise ValueError("Advanced trainer requires a non-plain advanced policy")
         self.policy=policy
         self.arm=policy.arm
         self.target=AdvancedPolicy(policy.keys,policy.seed,self.arm)
@@ -133,12 +136,22 @@ class Trainer:
         self.rng=torch.Generator(device="cpu").manual_seed(policy.seed+2)
         self.updates=0
         self.clipped_mass=0.
+        self.native_window_steps=0
 
     def update(self,batch):
+        if not isinstance(batch,(list,tuple)) or not 1<=len(batch)<=BATCH:
+            raise ValueError("Invalid advanced replay batch size")
         x,y,a,r,d,w=[],[],[],[],[],[]
-        for window,weight in batch:
-            if any(t.action not in self.policy.keys for t in window.transitions) or not 0<weight<=1:
+        native_steps=0
+        for item in batch:
+            if not isinstance(item,(list,tuple)) or len(item)!=2:
+                raise ValueError("Invalid advanced replay item")
+            window,weight=item
+            if (not isinstance(window,Window) or type(weight) not in (int,float)
+                    or not math.isfinite(weight) or not 0<weight<=1
+                    or any(t.action not in self.policy.keys for t in window.transitions)):
                 raise ValueError("Invalid advanced replay batch")
+            native_steps+=len(window.transitions)
             x.append(encode_png(window.first.before))
             y.append(encode_png(window.last.after))
             a.append(self.policy.keys.index(window.first.action))
@@ -150,17 +163,23 @@ class Trainer:
         a=torch.tensor(a,dtype=torch.long)
         r,d,w=(torch.tensor(v,dtype=torch.float32) for v in (r,d,w))
         online,target=self.policy.network,self.target.network
-        indices=torch.arange(len(a))
+        indices=torch.arange(len(a),device="cpu")
         online.eval()
+        clipped=0.
         with torch.no_grad():
             # Double DQN uses online selection and frozen target evaluation.
-            chosen=online(y).argmax(1)
+            next_values=online(y)
+            if not torch.isfinite(next_values).all().item():
+                raise ValueError("Nonfinite online action selection")
+            chosen=next_values.argmax(1)
             if self.arm in ("double","dueling"):
-                expected=r+d*target(y)[indices,chosen]
+                next_target=target(y)[indices,chosen]
+                if not torch.isfinite(next_target).all().item():
+                    raise ValueError("Nonfinite target values")
+                expected=r+d*next_target
             else:
                 probs=target.raw(y)[indices,chosen].softmax(-1)
                 expected,clipped=project(probs,r,d,target.support)
-                self.clipped_mass+=clipped
         online.train()
         if self.arm=="noisy":
             online.resample(self.rng)
@@ -177,6 +196,8 @@ class Trainer:
             nn.utils.clip_grad_norm_(online.parameters(),1.,error_if_nonfinite=True)
             self.optimizer.step()
             self.updates+=1
+            self.clipped_mass+=clipped
+            self.native_window_steps+=native_steps
             if self.updates%TARGET_INTERVAL==0:
                 target.load_state_dict(online.state_dict())
         finally:
@@ -226,9 +247,12 @@ def _build(spec,root):
         p.network.requires_grad_(False).eval()
     metrics={a:dict(optimizer_steps=t.updates,sampled_transitions=t.updates*BATCH,
                     policy_sha256=state_digest(policies[a]),
-                    clipped_probability_mass=getattr(t,"clipped_mass",0.))
+                    clipped_probability_mass=getattr(t,"clipped_mass",0.),
+                    native_window_steps=getattr(t,"native_window_steps",t.updates*BATCH))
              for a,t in trainers.items()}
-    if any(m["optimizer_steps"]!=spec["updates"] for m in metrics.values()):
+    if (any(m["optimizer_steps"]!=spec["updates"] for m in metrics.values())
+            or metrics["prioritized"]["native_window_steps"]!=metrics["noisy"]["native_window_steps"]
+            or any(metrics[a]["native_window_steps"]!=spec["updates"]*BATCH for a in LEARNED[:4])):
         raise ValueError("Advanced ablation optimizer counts differ")
     development=_evaluate(spec,policies,"development","identity",root/"development",arms=ARMS)
     return dict(scope=spec,training=records,replay_transitions=len(rows),replay_bytes=used,

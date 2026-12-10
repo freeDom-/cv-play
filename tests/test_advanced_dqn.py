@@ -55,3 +55,19 @@ def test_matched_ablations(tmp_path):
     bad=ReasoningArtifacts(root).save(adv.KIND,stored)
     with pytest.raises(ValueError,match="reconstruction"):
         adv.evaluate(root,bad,authorize=True)
+
+
+def test_invalid_advanced_batch_fails_before_updates():
+    p=adv.AdvancedPolicy(("a","b"),7,"double")
+    trainer=adv.Trainer(p)
+    before=p.export_state()
+    for batch in ([],[(None,1.)],[(None,float("nan"))],[None]):
+        with pytest.raises(ValueError):
+            trainer.update(batch)
+    assert trainer.updates==0 and p.export_state()==before
+
+
+def test_projection_rejects_non_normalized_rows():
+    with pytest.raises(ValueError):
+        adv.project(torch.tensor([[0.,0.,.5]]),torch.tensor([0.]),
+                    torch.tensor([1.]),torch.tensor([-1.,0.,1.]))
