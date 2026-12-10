@@ -657,4 +657,4 @@ fresh seed bands for the online exploration comparison, all-run reconstruction
 before holdout, descriptive per-game repetition ranges and actual resource costs.
 The success-aware and causal-context studies retain separate comparison results.
 
-#129 prepares the [v0.18.0 release](releases/v0.18.0.md). Draft only until every feature is merged after reviewed green CI and final measured evidence is available.
+#129 prepares the [v0.18.0 release](releases/v0.18.0.md). Integrated evidence is recorded and #124–127 are merged. #128 is pending its duplicate push neural CPU job and verified merge; #129 remains draft until the final feature merge and release review.
