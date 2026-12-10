@@ -50,10 +50,10 @@ jobs:
               .head.repo.full_name == $repo
             ' <<< "$feature" >/dev/null
           done <<'FEATURES'
-          124 9358e22835da00df4f4bc9e8163f293621c542c6 PENDING
-          125 d2219aa307fe614e20b557ffc9dd9e6c784cb4d8 PENDING
-          126 d40be7d1ddf9ab25edf061bccaf0f8a0ec088719 PENDING
-          127 6e533b33ebb06d56263bae8a61ad4720158f6c32 PENDING
+          124 9358e22835da00df4f4bc9e8163f293621c542c6 a87d07d36419a380eb83c3eadcf44e41d90278d0
+          125 d2219aa307fe614e20b557ffc9dd9e6c784cb4d8 d342cdaaf88c8fe83ab8d4896a4d77a086d40526
+          126 d40be7d1ddf9ab25edf061bccaf0f8a0ec088719 2053c0939c1f24992455057b228757e795012e25
+          127 6e533b33ebb06d56263bae8a61ad4720158f6c32 65461a16077e929ae99ef32ac4240c6d487420fe
           128 fbb6dbec7cd9d82ab3d8e3821c1db4dfdddb0772 PENDING
           FEATURES
           run="$(gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN")"
