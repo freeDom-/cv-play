@@ -87,6 +87,16 @@ class CollectionLedger:
                     native_positive_steps=sum(r.reward>0 for r in rows),
                     native_terminal=rows[-1].terminal)
 
+    def exploration_choices(self,state,local,local_global):
+        keys=self.caps.keys
+        if not self.guided:
+            return keys
+        def rank(key):
+            pair=state,key
+            return (local[pair]+self.counts[pair],local_global[key]+self.global_counts[key])
+        best=min(map(rank,keys))
+        return tuple(k for k in keys if rank(k)==best)
+
     def diagnostics(self):
         raw=[[s,k,n] for (s,k),n in sorted(self.counts.items())]
         return dict(guided=self.guided,episodes=self.episodes,actions=self.steps,
@@ -132,14 +142,7 @@ class Collector:
         explore=self.rng.random()<self.epsilon
         draw=self.rng.random()
         if explore:
-            choices=keys
-            if self.ledger.guided:
-                def rank(key):
-                    pair=state,key
-                    return (self.local[pair]+self.ledger.counts[pair],
-                            self.local_global[key]+self.ledger.global_counts[key])
-                best=min(map(rank,keys))
-                choices=tuple(k for k in keys if rank(k)==best)
+            choices=self.ledger.exploration_choices(state,self.local,self.local_global)
             key=choices[int(draw*len(choices))]
             decision=Decision(Action(key),"Under-visited visual action" if self.ledger.guided else "Uniform exploratory action")
         else:

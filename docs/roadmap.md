@@ -567,3 +567,8 @@ counts, per-seed outcome differences and all-game replay before holdout.
 color augmentation and ordinary-input controls, multi-seed native outcomes
 and exact trace agreement under the heldout RGB cycle. Arbitrary recoloring
 and successful learning remain unproven.
+
+#114 adds [frontier exploration and native longer credit](strategic-learning.md),
+a four-arm factorial comparison of observed-transition-guided versus uniform
+exploration and one-step versus five-step credit on shared seed budgets.
+No intrinsic reward, live action authority or holdout winner selection.
