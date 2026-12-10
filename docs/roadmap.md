@@ -643,3 +643,7 @@ automatic promotion or new input scope.
 #125 adds [success-aware trajectory replay](success-replay.md), matched native
 three-step windows, identical optimizer budgets, explicit sampling mass and
 zero-success exact uniform fallback. No fabricated reward or automatic promotion.
+
+#126 adds [causal frame and action context](causal-context.md): four matched
+representations with identical architecture and native minibatches, fresh
+per-episode contexts, and representation-specific frozen controls.
