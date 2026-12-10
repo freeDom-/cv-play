@@ -526,3 +526,8 @@ See [visual robustness](visual-robustness.md). Native evidence and frozen
 holdout boundaries remain mandatory. No universal-game or positive
 qualification claim. Larger experiments and real CUDA performance require
 separate actual measurements.
+
+#107 adds [self-supervised visual encoders](self-supervised.md): reward-blind
+contrastive, action-conditioned temporal pixel and inverse-action objectives,
+numeric encoder snapshots and matched downstream DQN curves. Extra pretraining
+cost is reported separately; semantic recognition and generalization are unproven.
