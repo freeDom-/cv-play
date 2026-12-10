@@ -9,6 +9,7 @@ from io import BytesIO
 
 from PIL import Image
 
+from .actions import ActionCapabilities
 from .long_horizon import _sequence
 from .replay import _episode, _action, _caps, SESSION, MAX_TRANSITIONS, MAX_BYTES
 from .semantic_memory import ReadOnlySource, digest
@@ -40,10 +41,10 @@ def _group_summary(groups):
         successor_conflicts += len(successors) > 1
         if (len(rewards) > 1 or len(successors) > 1) and len(examples) < MAX_EXAMPLES:
             examples.append(dict(context_sha256=digest(key), action=key[-1],
-                observations=len(observations), distinct_episodes=len(episodes),
+                observations=len(observations), distinct_trajectories=len(episodes),
                 reward_terminal_outcomes=len(rewards), successor_outcomes=len(successors)))
     return dict(state_action_groups=len(groups), repeated_groups=repeated,
-                cross_episode_groups=cross_episode,
+                cross_trajectory_groups=cross_episode,
                 reward_terminal_conflicts=reward_conflicts,
                 successor_conflicts=successor_conflicts,examples=examples)
 
@@ -56,7 +57,7 @@ def analyze(episodes, caps):
     are counted but separately identified by content (not session UUID).
     """
     if (type(episodes) not in (tuple,list) or not 1<=len(episodes)<=MAX_SESSIONS
-            or caps.extended or not caps.keys):
+            or not isinstance(caps,ActionCapabilities) or caps.extended or not caps.keys):
         raise ValueError("Invalid native diagnostic scope")
     exact, resized, history = defaultdict(list), defaultdict(list), defaultdict(list)
     unique_raw, unique_rgb, identities, sessions = set(), set(), set(), set()
