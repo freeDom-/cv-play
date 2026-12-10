@@ -35,7 +35,7 @@ def canonical_rgb(frame):
         raise ValueError("Invalid palette encoder input")
     # Total ordering by channel brightness and lexicographic spatial values.
     # Identical keys imply identical channels, so ties cannot break invariance.
-    order=sorted(range(3),key=lambda c:(float(frame[c].sum()),tuple(frame[c].reshape(-1).tolist())))
+    order=sorted(range(3),key=lambda c:(float(frame[c].sum(dtype=torch.float64)),tuple(frame[c].reshape(-1).tolist())))
     return frame[order]
 
 
@@ -54,12 +54,13 @@ class PaletteTrainer(DQNTrainer):
         self.arm=arm
         self.rng=random.Random(seed)
         self.views=[0]*len(VIEWS)
+        self.canonical_pairs=0
 
     def _encode_pair(self,t):
         i=self.rng.randrange(len(VIEWS))
         a,b=encode_png(t.before),encode_png(t.after)
         if self.arm=="canonical":
-            self.views[0]+=1
+            self.canonical_pairs+=1
             return canonical_rgb(a),canonical_rgb(b)
         if self.arm=="plain":
             i=0
@@ -104,8 +105,9 @@ def _build_one(spec,root):
     for p in policies.values():
         p.network.requires_grad_(False).eval()
     metrics={a:dict(updates=t.updates,sampled=t.updates*BATCH,views=t.views,
+                    canonical_pairs=t.canonical_pairs,
                     policy_sha256=state_digest(t.policy)) for a,t in trainers.items()}
-    if any(m["updates"]!=spec["updates"] or sum(m["views"])!=m["sampled"] for m in metrics.values()):
+    if any(m["updates"]!=spec["updates"] or sum(m["views"])+m["canonical_pairs"]!=m["sampled"] for m in metrics.values()):
         raise ValueError("Palette optimizer budgets differ")
     return dict(training=records,replay_transitions=len(rows),replay_bytes=size,
                 initial_sha256=initial,metrics=metrics,

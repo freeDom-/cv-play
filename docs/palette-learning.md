@@ -25,3 +25,8 @@ The experiment reports every seed, renderer and observed native outcome.
 Representation mode is pinned in the experiment artifact, not a legacy
 neural checkpoint format. No native input, automatic promotion or arbitrary
 palette generalization claim.
+
+Review: channel brightness ordering accumulates in float64, with a spatial
+lexicographic tie-break. Canonicalized training pairs are counted separately
+from RGB permutation augmentations. Direct frozen-logit tests cover all six
+permutations and check unchanged weights and inputs.

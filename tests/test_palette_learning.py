@@ -38,6 +38,8 @@ def test_matched_palette_native_evaluation(tmp_path):
     for row in result["repetitions"]:
         assert row["variants"]["palette-cycle"]["action_trace_agreement"]["canonical"]==4
         assert all(m["updates"]==2 and m["sampled"]==32 for m in row["metrics"].values())
+        assert row["metrics"]["canonical"]["canonical_pairs"]==32
+        assert sum(row["metrics"]["canonical"]["views"])==0
     with pytest.raises(ValueError,match="authorization"):
         p.evaluate(root,trained["artifact"])
 
@@ -57,3 +59,16 @@ def test_reconstruction_before_holdout(tmp_path,monkeypatch):
     monkeypatch.setattr(p,"_evaluate",guard)
     with pytest.raises(ValueError,match="evidence differs"):
         p.evaluate(root,bad,authorize=True)
+
+
+def test_frozen_policy_logits_invariant_and_input_unchanged():
+    frame=torch.rand((3,24,24),generator=torch.Generator().manual_seed(9))
+    original=frame.clone()
+    model=p.PalettePolicy(("a","s"),7)
+    state=model.export_state()
+    with torch.inference_mode():
+        expected=model.logits(frame.unsqueeze(0))
+        for order in itertools.permutations(range(3)):
+            assert torch.equal(expected,model.logits(frame[list(order)].unsqueeze(0)))
+    assert torch.equal(frame,original)
+    assert model.export_state()==state
