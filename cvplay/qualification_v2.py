@@ -87,7 +87,7 @@ def scope(games, algorithms, episodes, steps, repetitions):
 
 
 def _seeds(spec, split, repetition):
-    width = spec.get("seeds_per_repetition",2)
+    width = spec.get("split_widths",{}).get(split,spec.get("seeds_per_repetition",2))
     return spec["seeds"][split][width * repetition:width * (repetition + 1)]
 
 

@@ -145,6 +145,17 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    extended=sub.add_parser("extended-reference-train",help="Run larger independent public reference evaluation")
+    extended.add_argument("--games",nargs="+",default=["board","platformer","management","racing","rpg","strategy"])
+    extended.add_argument("--episodes",type=int,default=8)
+    extended.add_argument("--steps",type=int,default=16)
+    extended.add_argument("--repetitions",type=int,default=2)
+    extended.add_argument("--evaluation-episodes",type=int,default=4)
+    extended.add_argument("--memory-mib",type=int)
+    extended_eval=sub.add_parser("extended-reference-evaluate",help="Reconstruct all candidates before authorized reference holdout")
+    extended_eval.add_argument("id")
+    extended_eval.add_argument("--authorize",action="store_true",required=True)
+    extended_eval.add_argument("--memory-mib",type=int)
     strategic=sub.add_parser("strategic-learning-train",help="Compare frontier exploration and longer native credit")
     strategic.add_argument("--game",default="gates")
     strategic.add_argument("--episodes",type=int,default=8)
@@ -988,6 +999,23 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command in ("extended-reference-train","extended-reference-evaluate"):
+        if default_profile:
+            parser.error("Specify a separate --profile for extended reference evaluation")
+        try:
+            from .extended_reference import train,evaluate
+            report=(train(args.profile,games=args.games,episodes=args.episodes,steps=args.steps,
+                          repetitions=args.repetitions,evaluation_episodes=args.evaluation_episodes,
+                          memory_mib=args.memory_mib) if args.command=="extended-reference-train"
+                    else evaluate(args.profile,args.id,authorize=args.authorize,memory_mib=args.memory_mib))
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for extended reference evaluation")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("strategic-learning-train","strategic-learning-evaluate"):
         if default_profile:

@@ -12,7 +12,7 @@ import sys
 from PIL import __version__ as pillow_version
 
 from .actions import capabilities_for
-from .qualification_v2 import GAMES, _fit, _evaluate, _frames, _training_frames, _rank, _pass
+from .qualification_v2 import GAMES, NEURAL as QUAL_NEURAL, _fit, _evaluate, _frames, _training_frames, _rank, _pass
 from .reasoning_artifacts import ReasoningArtifacts
 from .storage import canonical
 
@@ -84,7 +84,7 @@ def _cost(run,algorithm):
                 development_actions=sum(row["steps"] for rows in run["development"]["results"].values()
                                         for row in rows),
                 optimizer_steps=run.get("ppo",{}).get("optimizer_steps",run["updates"])
-                                if algorithm in {a for a,_ in NEURAL} else 0)
+                                if algorithm in QUAL_NEURAL else 0)
 
 
 def _complete_native(rows,steps):
@@ -177,6 +177,10 @@ def evaluate(root,ident,*,authorize_external=False):
                old["external"],authorize_external)
     if spec!=old:
         raise ValueError("Learning search scope or runtime differs")
+    return evaluate_stored(stored,spec,ident)
+
+
+def evaluate_stored(stored,spec,ident):
     payload,policies,seen=_build(spec)
     if canonical(payload)!=canonical(stored):
         raise ValueError("Learning search training/development evidence differs")
