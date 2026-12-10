@@ -577,3 +577,8 @@ No intrinsic reward, live action authority or holdout winner selection.
 curated candidates, separate training/evaluation split widths, 2–3 repetitions,
 larger explicit budgets, actual optimizer counts and all-game reconstruction
 before authorized holdout. No legacy default or artifact scope change.
+
+#116 exposes [extended reference evaluation](reference-dashboard.md) in the
+existing Training dashboard, with managed bounded phase claims, explicit
+holdout, compact native diagnostics and report export. Whole-phase jobs are
+noncancellable; interrupted claims are not automatically retried.

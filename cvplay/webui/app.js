@@ -107,7 +107,7 @@ async function init(){
 }
 init();
 
-let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,researchRun=null,researchJob=null,researchReport=null,trainingTimer=null,trainingGeneration=0;
+let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,researchRun=null,researchJob=null,researchReport=null,referenceRun=null,trainingTimer=null,trainingGeneration=0;
 function jobButton(title,detail,fn){
     const button=document.createElement("button");button.type="button";button.className="job-row";
     const text=document.createElement("span");text.textContent=title;
@@ -123,6 +123,7 @@ async function refreshTraining(){
     const qualifications=await api("qualification");
     const activeRuns=await api("active-learning");
     const researchRuns=await api("research");
+    const referenceRuns=await api("reference-validation");
     if(generation!==trainingGeneration)return;
     const list=$("training-jobs");list.replaceChildren();
     if(!jobs.length)list.textContent=profile?"No jobs yet.":"Create an offline game profile first.";
@@ -260,6 +261,37 @@ async function refreshTraining(){
         await compareResearch(generation);
         if(generation!==trainingGeneration)return;
     }
+    const referenceList=$("reference-runs");referenceList.replaceChildren();
+    $("reference-availability").textContent=referenceRuns.available?"Optional CPU neural runtime detected.":"Install cv-play[neural] to enable extended reference evaluation.";
+    if(!referenceRuns.runs.length)referenceList.textContent="No reference runs yet.";
+    for(const row of referenceRuns.runs){
+        const button=jobButton((row.games||[]).join(", ")||"Reference",row.state,async()=>{referenceRun=row.id;await refreshTraining();});
+        button.disabled=row.state==="unavailable";referenceList.append(button);
+    }
+    if(!referenceRuns.runs.some(row=>row.id===referenceRun&&row.state!=="unavailable"))referenceRun=null;
+    $("reference-create").disabled=!referenceRuns.available||!!active;
+    $("reference-detail").hidden=!referenceRun||!referenceRuns.available;
+    if(referenceRun&&referenceRuns.available){
+        const row=await api("reference-validation/"+referenceRun);
+        if(generation!==trainingGeneration)return;
+        $("reference-state").textContent=row.state+(row.error?" · "+row.error:"")+
+            (!active&&row.state.startsWith("running-")?" · interrupted; create a new run":"");
+        $("reference-advance").disabled=!!active||row.state!=="created";
+        $("reference-holdout").disabled=!!active||row.state!=="ready";
+        $("reference-export").disabled=!row.report;
+        const results=$("reference-results");results.replaceChildren();
+        for(const [game,report] of Object.entries(row.report?.games||{})){
+            const line=document.createElement("div");line.className="evidence-row";
+            const head=document.createElement("strong");head.textContent=game+" · "+(report.selected?.algorithm||"No complete candidate");
+            const cost=document.createElement("small");cost.textContent=(report.cost?.training_actions??0)+" training actions · "+(report.cost?.optimizer_steps??0)+" optimizer steps";
+            line.append(head,cost);
+            const observations=report.holdout||report.development;
+            if(observations?.length){const detail=document.createElement("small");detail.textContent=(report.holdout?"Holdout: ":"Development: ")+observations.map(r=>"candidate "+r.candidate.mean_reward+" / random "+r.random.mean_reward).join(" · ")+(report.holdout?" · "+(report.qualified?"qualified":"not qualified"):"");line.append(detail);}
+            if(report.holdout&&!report.holdout.length){const detail=document.createElement("small");detail.textContent="No complete selected holdout candidate";line.append(detail);}
+            results.append(line);
+        }
+        $("reference-result").textContent=JSON.stringify(row.report||{spec:row.spec},null,2);
+    }
     if(active)trainingTimer=setTimeout(guard(refreshTraining),750);
 }
 $("refresh-training").addEventListener("click",guard(async()=>{await loadProfiles();await refreshTraining();}));
@@ -393,6 +425,21 @@ async function compareResearch(generation=trainingGeneration){
     }
 }
 $("research-compare").addEventListener("change",guard(async()=>compareResearch()));
+$("reference-form").addEventListener("submit",guard(async()=>{
+    const games=Array.from(document.querySelectorAll('input[name="reference-game"]:checked'),el=>el.value);
+    const row=await api("reference-validation",{games,episodes:Number($("reference-episodes").value),steps:Number($("reference-steps").value),repetitions:Number($("reference-repetitions").value),evaluation_episodes:Number($("reference-evaluation").value)});
+    referenceRun=row.id;await refreshTraining();
+}));
+$("reference-advance").addEventListener("click",guard(async()=>{if(referenceRun){await api("reference-validation/"+referenceRun+"/advance",{holdout:false});await refreshTraining();}}));
+$("reference-holdout").addEventListener("click",guard(async()=>{if(referenceRun&&confirm("Reconstruct all candidates and authorize frozen public holdout?")){await api("reference-validation/"+referenceRun+"/advance",{holdout:true});await refreshTraining();}}));
+$("reference-export").addEventListener("click",guard(async()=>{
+    if(!referenceRun)return;
+    const selected=referenceRun,row=await api("reference-validation/"+selected);
+    if(referenceRun!==selected||row.id!==selected||!row.report)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(row,null,2)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="cv-play-reference-"+row.id+".json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+}));
 $("algorithm").dispatchEvent(new Event("change"));
 
 let liveJob=null,liveWindows=[],liveTimer=null,liveSequence=0,liveUrl=null,liveEnabled=false,liveGeneration=0;
