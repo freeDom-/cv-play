@@ -83,3 +83,29 @@ def test_read_only_verified_training_and_cli(tmp_path,capsys):
     frame.write_bytes(b"corrupt")
     with pytest.raises(ValueError,match="checksum"):
         inspect(profile.root,[trained.session])
+
+
+def test_identical_pixels_different_png_encoding_grouped_at_rgb_resolution():
+    from PIL.PngImagePlugin import PngInfo
+    a=png((0,0,0))
+    data=BytesIO()
+    meta=PngInfo()
+    meta.add_text("comment","different encoding")
+    Image.new("RGB",(32,32),(0,0,0)).save(data,format="PNG",pnginfo=meta)
+    b=data.getvalue()
+    assert a!=b
+    rows=[[Transition("a"*32,0,a,a,"a",0,"native",True)],
+          [Transition("b"*32,0,b,b,"a",0,"native",True)]]
+    report=analyze(rows,CAPS)
+    assert report["rgb24_alias_groups"]==1
+    assert report["rgb24"]["successor_conflicts"]==0
+    assert report["exact"]["state_action_groups"]==2
+    assert report["rgb24"]["state_action_groups"]==1
+
+
+def test_diagnostic_capacity(tmp_path,monkeypatch):
+    from cvplay import experience_diagnostics as diag
+    a=episode("a"*32,[(0,0,0),(255,0,0)],["a"],[1])
+    monkeypatch.setattr(diag,"MAX_TRANSITIONS",0)
+    with pytest.raises(ValueError,match="budget"):
+        analyze([a],CAPS)
