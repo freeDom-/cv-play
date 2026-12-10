@@ -372,38 +372,63 @@ class Handler(BaseHTTPRequestHandler):
             # A disconnect or expired read must not produce a second response.
             self.close_connection=True
 
+    def reject(self,status,data):
+        """Close a denied request without resetting a well-framed peer.
+
+        Reply immediately, then discard only a single bounded, unambiguous
+        body under the existing socket timeout and absolute read deadline.
+        Never decode, authorize or dispatch denied input. Ambiguous framing,
+        Expect handshakes and oversized bodies are not drained.
+        """
+        self.close_connection=True
+        self.reply(status,data)
+        lengths=self.headers.get_all("Content-Length",[])
+        if (self.headers.get_all("Transfer-Encoding",[]) or
+                self.headers.get_all("Expect",[]) or len(lengths)!=1 or
+                not re.fullmatch(r"[0-9]{1,6}",lengths[0])):
+            return
+        size=int(lengths[0])
+        if not 0<size<=MAX_BODY:
+            return
+        try:
+            self.rfile.read(size)
+            self._complete_read()
+        except (OSError,ValueError):
+            # The response was already attempted; never send a second one.
+            pass
+
     def dispatch(self,method):
         try:
             if self.headers.get_all("Host")!=[self.server.host_header]:
-                self.reply(403,{"error":"Invalid host"});return
+                self.reject(403,{"error":"Invalid host"});return
             origins=self.headers.get_all("Origin",[])
             if origins and origins!=[self.server.origin]:
-                self.reply(403,{"error":"Invalid origin"});return
+                self.reject(403,{"error":"Invalid origin"});return
             if self.headers.get_all("Expect",[]):
-                self.reply(417,{"error":"Request expectation unsupported"});return
+                self.reject(417,{"error":"Request expectation unsupported"});return
             if method=="GET" and (self.headers.get_all("Transfer-Encoding",[]) or self.headers.get_all("Content-Length",[]) not in ([],["0"])):
-                self.reply(400,{"error":"GET body not supported"});return
+                self.reject(400,{"error":"GET body not supported"});return
             if method=="GET" and self.path in ASSETS:
                 self._complete_read()
                 name,mime=ASSETS[self.path]
                 self.reply(200,resource_files("cvplay").joinpath("webui",name).read_bytes(),mime);return
             if not self.path.startswith("/api/v1/") or len(self.path)>256 or not re.fullmatch(r"/api/v1/[a-z0-9/-]+",self.path):
-                self.reply(404,{"error":"Unknown route"});return
+                self.reject(404,{"error":"Unknown route"});return
             auth=self.headers.get_all("Authorization",[])
             if len(auth)!=1 or not hmac.compare_digest(auth[0].encode(),("Bearer "+self.server.token).encode()):
-                self.reply(401,{"error":"Authorization required"});return
+                self.reject(401,{"error":"Authorization required"});return
             body={}
             if method=="POST":
                 if origins!=[self.server.origin] or self.headers.get("Transfer-Encoding") is not None:
-                    self.reply(403,{"error":"Same-origin JSON required"});return
+                    self.reject(403,{"error":"Same-origin JSON required"});return
                 lengths=self.headers.get_all("Content-Length",[])
                 if len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,6}",lengths[0]):
-                    self.reply(400,{"error":"Invalid request size"});return
+                    self.reject(400,{"error":"Invalid request size"});return
                 size=int(lengths[0])
                 if size>MAX_BODY:
-                    self.reply(413,{"error":"Request too large"});return
+                    self.reject(413,{"error":"Request too large"});return
                 if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/json":
-                    self.reply(415,{"error":"JSON required"});return
+                    self.reject(415,{"error":"JSON required"});return
                 raw=self.rfile.read(size)
                 if len(raw)!=size:
                     raise ValueError("Incomplete body")

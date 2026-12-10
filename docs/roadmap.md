@@ -562,3 +562,8 @@ comparisons, explicit recovery/holdout, compact report export and local boundary
 #112 adds [multi-seed dueling validation](dueling-validation.md), with
 three matched learners, untrained/random controls, explicit parameter
 counts, per-seed outcome differences and all-game replay before holdout.
+
+#113 adds [global palette-invariant neural inputs](palette-learning.md), paired
+color augmentation and ordinary-input controls, multi-seed native outcomes
+and exact trace agreement under the heldout RGB cycle. Arbitrary recoloring
+and successful learning remain unproven.
