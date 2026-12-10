@@ -36,7 +36,7 @@ class FrontierLedger(CollectionLedger):
     def __init__(self,caps):
         super().__init__(caps,guided=True)
         self.edges={}
-        self.routed=0
+        self.episode_support=Counter()
 
     def commit(self,collector,rows,*,step_budget):
         _sequence(rows)
@@ -44,6 +44,7 @@ class FrontierLedger(CollectionLedger):
         result=super().commit(collector,rows,step_budget=step_budget)
         for state,key,after,terminal in outcomes:
             self.edges.setdefault((state,key),Counter())[(after,terminal)]+=1
+        self.episode_support.update(set(outcomes))
         return result
 
     def successor(self,state,key):
@@ -52,7 +53,8 @@ class FrontierLedger(CollectionLedger):
             return None
         total=sum(counts.values())
         (after,terminal),count=min(counts.items(),key=lambda x:(-x[1],x[0]))
-        if terminal or count<MIN_SUPPORT or 4*count<3*total or after==state:
+        if (terminal or count<MIN_SUPPORT or 4*count<3*total or after==state
+                or self.episode_support[state,key,after,terminal]<MIN_SUPPORT):
             return None
         return after
 
@@ -80,18 +82,18 @@ class FrontierLedger(CollectionLedger):
             else:
                 after=self.successor(state,key)
                 distance=DEPTH+2 if after is None else 1+self.distance(after,local,state)
-            return (distance,visits,local_global[key]+self.global_counts[key])
+            return (distance,local[state,key],visits,local_global[key]+self.global_counts[key])
         best=min(map(rank,self.caps.keys))
         return tuple(k for k in self.caps.keys if rank(k)==best)
 
     def diagnostics(self):
         result=super().diagnostics()
-        edges=[[s,k,[[a,t,n] for (a,t),n in sorted(c.items())]]
+        edges=[[s,k,[[a,t,n,self.episode_support[s,k,a,t]] for (a,t),n in sorted(c.items())]]
                for (s,k),c in sorted(self.edges.items())]
         return dict(result,observed_edges=len(edges),supported_edges=sum(
             self.successor(s,k) is not None for s,k in self.edges),
             graph_sha256=digest(edges),frontier_depth=DEPTH,max_search_nodes=MAX_NODES,
-            minimum_support=MIN_SUPPORT)
+            minimum_support=MIN_SUPPORT,minimum_contributing_episodes=MIN_SUPPORT)
 
 
 def scope(game,episodes,steps,updates,seed):
@@ -136,7 +138,8 @@ class Arm:
             batch=[(self.windows[int(self.sample_rng.random()*len(self.windows))],1.) for _ in range(BATCH)]
             self.native_window_steps+=sum(len(w.transitions) for w,_ in batch)
             update_windows(self.trainer,batch)
-        return dict(row,epsilon=epsilon,collection=metrics)
+        return dict(row,epsilon=epsilon,collection=metrics,trajectory_sha256=digest([
+            {k:v for k,v in w.first.describe().items() if k!="session"} for w in windows]))
 
     def metrics(self):
         return dict(optimizer_steps=self.trainer.updates,sampled_windows=self.trainer.updates*BATCH,
@@ -165,7 +168,8 @@ def _build(spec,root):
             raise ValueError("Strategic paired training initial observations differ")
     metrics={a:arm.metrics() for a,arm in arms.items()}
     expected=spec["episodes"]*spec["updates_per_episode"]
-    if (any(m["optimizer_steps"]!=expected for m in metrics.values())
+    if (any(m["optimizer_steps"]!=expected or m["sampled_windows"]!=expected*BATCH
+                 or m["native_window_steps"]<expected*BATCH for m in metrics.values())
             or len({m["sample_rng_sha256"] for m in metrics.values()})!=1
             or len({m["action_rng_sha256"] for m in metrics.values()})!=1):
         raise ValueError("Strategic optimizer or RNG budgets differ")
