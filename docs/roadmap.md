@@ -572,3 +572,8 @@ and successful learning remain unproven.
 a four-arm factorial comparison of observed-transition-guided versus uniform
 exploration and one-step versus five-step credit on shared seed budgets.
 No intrinsic reward, live action authority or holdout winner selection.
+
+#115 adds [extended public reference evaluation](extended-reference.md), with
+curated candidates, separate training/evaluation split widths, 2–3 repetitions,
+larger explicit budgets, actual optimizer counts and all-game reconstruction
+before authorized holdout. No legacy default or artifact scope change.
