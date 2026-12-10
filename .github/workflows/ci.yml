@@ -108,7 +108,9 @@ jobs:
 
   neural-cpu:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Full native reconstruction and experiment suite can exceed 15 minutes
+    # on slower hosted runners. Keep the entire suite and a bounded deadline.
+    timeout-minutes: 40
     env:
       OMP_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'
