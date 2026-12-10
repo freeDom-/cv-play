@@ -144,6 +144,8 @@ class Application:
         self.research=DashboardResearch(self.root,self.jobs)
         from .app_reference import DashboardReference
         self.reference=DashboardReference(self.root,self.jobs)
+        from .app_transfer import DashboardTransfer
+        self.transfer=DashboardTransfer(self.root,self.jobs)
         from .app_live import LiveDashboard
         self.live=LiveDashboard(self.profiles,self.jobs,enable_native)
         from .app_knowledge import KnowledgeDashboard
@@ -219,6 +221,16 @@ class Application:
                 return self.reference.get(path[1])
             if method=="POST" and path[2:]==["advance"]:
                 return self.reference.advance(path[1],body)
+        if path==["transfer-validation"]:
+            if method=="GET":
+                return self.transfer.list()
+            if method=="POST":
+                return self.transfer.create(body)
+        if len(path) in (2,3) and path[0]=="transfer-validation" and ID.fullmatch(path[1]):
+            if method=="GET" and len(path)==2:
+                return self.transfer.get(path[1])
+            if method=="POST" and path[2:]==["advance"]:
+                return self.transfer.advance(path[1],body)
         if path==["research"]:
             if method=="GET":
                 return self.research.list()
