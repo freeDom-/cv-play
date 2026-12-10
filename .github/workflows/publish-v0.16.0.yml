@@ -51,10 +51,10 @@ jobs:
             ' <<< "$feature" >/dev/null
           done <<'FEATURES'
           112 4bb5b579c0f2a7575aa3e6091fff60cf257b0fa4 218f87bbd36eca26c5d4b0180c8c047a59ae06a3
-          113 5feafda565056a5a893103c47d424e91e4cfb85e PENDING_MERGE
-          114 729b174a15d405ff279a482bc9d37c05215ad2a7 PENDING_MERGE
-          115 b88f2a208073cbf86cf28050381a0487edee3aac PENDING_MERGE
-          116 895017ce8987df65ee5d92b48597ea87cd23e687 PENDING_MERGE
+          113 9771d2158b3f30759a94c1f0e2618e392e8fc6c9 PENDING_MERGE
+          114 a091c886483fd73cd2429e1af9d54045ab5c4c0b PENDING_MERGE
+          115 9444c3aa1c52f61aca153a1437cda2a54850afd6 PENDING_MERGE
+          116 85971919c7eeb02b0057d5353ce4edefe36233df PENDING_MERGE
           FEATURES
           run="$(gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN")"
           jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
