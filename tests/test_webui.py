@@ -67,6 +67,10 @@ def test_browser_workspace(tmp_path):
             expect(page.locator("#active-form")).to_be_visible()
             expect(page.locator("#research-availability")).not_to_have_text("Checking optional neural runtime.")
             expect(page.locator("#research-form")).to_be_visible()
+            expect(page.locator("#learning-validation-form")).to_be_visible()
+            expect(page.locator("#learning-validation-runs")).to_have_text("No learning validation runs yet.")
+            if "Install" in page.locator("#learning-validation-availability").inner_text():
+                expect(page.locator("#learning-validation-create")).to_be_disabled()
             expect(page.locator("#transfer-form")).to_be_visible()
             expect(page.locator("#transfer-runs")).to_have_text("No transfer runs yet.")
             if "Install" in page.locator("#transfer-availability").inner_text():

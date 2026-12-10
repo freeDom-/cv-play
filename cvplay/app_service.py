@@ -146,6 +146,8 @@ class Application:
         self.reference=DashboardReference(self.root,self.jobs)
         from .app_transfer import DashboardTransfer
         self.transfer=DashboardTransfer(self.root,self.jobs)
+        from .app_learning_validation import DashboardLearningValidation
+        self.learning_validation=DashboardLearningValidation(self.root,self.jobs)
         from .app_live import LiveDashboard
         self.live=LiveDashboard(self.profiles,self.jobs,enable_native)
         from .app_knowledge import KnowledgeDashboard
@@ -221,6 +223,16 @@ class Application:
                 return self.reference.get(path[1])
             if method=="POST" and path[2:]==["advance"]:
                 return self.reference.advance(path[1],body)
+        if path==["learning-validation"]:
+            if method=="GET":
+                return self.learning_validation.list()
+            if method=="POST":
+                return self.learning_validation.create(body)
+        if len(path) in (2,3) and path[0]=="learning-validation" and ID.fullmatch(path[1]):
+            if method=="GET" and len(path)==2:
+                return self.learning_validation.get(path[1])
+            if method=="POST" and path[2:]==["advance"]:
+                return self.learning_validation.advance(path[1],body)
         if path==["transfer-validation"]:
             if method=="GET":
                 return self.transfer.list()
