@@ -656,3 +656,5 @@ success-rate epsilon floor, and matched optimizer/episode budgets.
 fresh seed bands for the online exploration comparison, all-run reconstruction
 before holdout, descriptive per-game repetition ranges and actual resource costs.
 The success-aware and causal-context studies retain separate comparison results.
+
+#129 prepares the [v0.18.0 release](releases/v0.18.0.md). Draft only until every feature is merged after reviewed green CI and final measured evidence is available.
