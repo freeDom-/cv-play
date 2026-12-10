@@ -373,3 +373,7 @@ PRs #112–116 were reviewed, passed seven CI jobs and merged with identical tes
 ## v0.17.0 — Transferable representations and learning
 
 All feature PRs #118–122 were reviewed, passed seven CI jobs and merged with identical tested file trees. Final #122 neural CPU CI: 195 passed, three actual CUDA tests skipped. Foreground-relative and canonical inputs preserve palette-cycle traces but have zero positive terminals; plain solves 4/8 original Stages episodes and none under transformed views. Multi-source reward-blind pretraining improves source embedding separation, not demonstrated playing strength. Few-shot Platformer frozen transfer underperforms scratch at 16 updates; fine-tuning ties scratch. Independent two-target transfer evaluation has zero positive terminals for every arm and no final-stage mean reward advantage. Managed local transfer validation is implemented; no promotion or native/CUDA qualification. See [measured release notes](releases/v0.17.0.md). Release #123 retains separate CI and publication gates.
+
+## v0.18.0 release candidate — provisional
+
+Feature PRs #124–128 implemented and reviewed; final integrated CI, merge identities and measured results remain pending. See [draft release notes](releases/v0.18.0.md). The release gate remains closed until evidence and preceding release publication are verified.
