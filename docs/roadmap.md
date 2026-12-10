@@ -620,3 +620,5 @@ no automatic selection or qualification.
 separate reserved target adapters, disjoint repetition seeds, reconstruction of
 all source/target evidence before any holdout, native paired visual-variant
 metrics and managed report export. No automatic promotion.
+
+#123 prepares the [v0.17.0 release](releases/v0.17.0.md). Draft only until every feature is merged after reviewed green CI and final measured evidence is available.
