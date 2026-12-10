@@ -1,0 +1,71 @@
+name: Publish v0.15.0
+on:
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+    branches: [main]
+permissions: {}
+concurrency:
+  group: publish-v0-15-0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+      TESTED_RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Publish only the validated release PR merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ && "$TESTED_RUN" =~ ^[0-9]+$ ]]
+          # This is deliberately a one-version publisher, not a generic
+          # privileged release hook. Never execute files from a tested run.
+          pr="$(gh api "repos/$GH_REPO/pulls/111")"
+          if ! jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
+            .merged == true and .merge_commit_sha == $sha and
+            .base.ref == "main" and .base.repo.full_name == $repo and
+            .head.ref == "release/v0.15.0" and .head.repo.full_name == $repo
+          ' <<< "$pr" >/dev/null; then
+            echo "Not the v0.15.0 release merge; nothing to publish."
+            exit 0
+          fi
+          run="$(gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN")"
+          jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
+            .head_sha == $sha and .event == "push" and .head_branch == "main" and
+            .head_repository.full_name == $repo and .conclusion == "success" and
+            .path == ".github/workflows/ci.yml"
+          ' <<< "$run" >/dev/null
+          attempt="$(jq -er '.run_attempt' <<< "$run")"
+          [[ "$attempt" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN/attempts/$attempt/jobs?per_page=100" |
+            jq -e '.total_count == 7 and (.jobs | length == 7 and all(.[]; .conclusion == "success"))' >/dev/null
+          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          [[ "$current" == "$TESTED_SHA" ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for file in pyproject.toml cvplay/__init__.py docs/releases/v0.15.0.md; do
+            gh api "repos/$GH_REPO/contents/$file?ref=$TESTED_SHA" --jq .content |
+              base64 --decode > "$tmp/${file##*/}"
+          done
+          grep -Fxq 'version = "0.15.0"' "$tmp/pyproject.toml"
+          grep -Fxq '__version__ = "0.15.0"' "$tmp/__init__.py"
+          test -s "$tmp/v0.15.0.md"
+          if gh release view v0.15.0 >/dev/null 2>&1; then
+            echo "Release already exists; not modifying it."
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/v0.15.0" >/dev/null 2>&1; then
+            echo "Tag exists without a release; refusing to overwrite." >&2
+            exit 1
+          fi
+          gh release create v0.15.0 --target "$TESTED_SHA" --title "v0.15.0 — Robust visual learning and extended research" --notes-file "$tmp/v0.15.0.md"

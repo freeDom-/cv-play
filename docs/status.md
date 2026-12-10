@@ -359,3 +359,8 @@ PRs #94–98 passed all seven CI jobs and merged. The reviewed #98 neural CPU ex
 ## v0.14.0 — Learning effectiveness and independent validation
 
 PRs #100–104 passed all seven CI jobs and merged. The final reviewed #104 neural CPU job reported 130 passed and three skipped CUDA tests. In the matched longer-budget experiment both DQN arms solve Stages 4/4 at the final checkpoint, guided reaching that result earlier; Stages initial frames overlap across splits. Both reach 2/4 positive holdout terminals on Platformer. In the separate shorter transfer probe, guided solves the original and inset Stages conditions but fails the palette cycle; no positive terminal occurs on reserved Platformer. Existing six-genre qualification remains 0/6. See [measured release notes](releases/v0.14.0.md). Per-game recovery, resource admission and dashboard controls are bounded CPU research tools, not native desktop or hard-quota validation.
+
+
+## v0.15.0 — Robust visual learning and extended research
+
+PRs #106–110 passed all seven CI jobs, were reviewed and merged with identical tested trees. Reviewed #110 neural CPU CI: 156 passed, three actual CUDA tests skipped. Augmented and dueling DQN each achieve 4/4 Stages positive terminals in separate small single-seed comparisons; augmentation fails the palette cycle, and neither approach solves Platformer in these experiments. Self-supervised pretraining shows no downstream advantage. Two-seed Double versus plain DQN smoke test shows identical paired returns but strong seed dependence. Six-genre learning search remains 0/6. See [measured release notes](releases/v0.15.0.md). Extended CPU research, dashboard and CLI are implemented; maximum budgets, actual CUDA and native gameplay remain unverified.
