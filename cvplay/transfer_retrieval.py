@@ -22,7 +22,8 @@ def retrieve(png, target_game, stores, *, library=None, limit=16):
     """Retrieve candidates and source-local evidence, without target updates.
 
     Explicit paths are trusted local operator inputs, not model arguments.
-    Identical trajectories are deduplicated within each source game.
+    Identical trajectories are deduplicated within each source game; the
+    first listed snapshot provides provenance for duplicates.
     """
     if (type(stores) not in (tuple, list) or not 1 <= len(stores) <= MAX_STORES
             or type(limit) is not int or not 1 <= limit <= MAX_RESULTS):
@@ -71,16 +72,18 @@ def retrieve(png, target_game, stores, *, library=None, limit=16):
         outcomes = Counter((r[6], r[7]) for r in strongest)
         trajectories = len({r[1] for r in strongest})
         ambiguous = len(outcomes) != 1
+        successors = len({r[5] for r in strongest})
         # Never suggest a transferred action even if source evidence agrees.
         # This status describes evidence strength, not target applicability.
         status = ("conflicting-source-outcomes" if ambiguous else
+                  "ambiguous-source-successors" if successors > 1 else
                   "insufficient-distinct-trajectories" if trajectories < 2 else
                   "approximate-match-only" if level else "consistent-source-evidence")
         candidates.append(dict(source_game=game, action=key, match=LEVELS[level],
             observations=len(strongest), all_matching_observations=len(rows),
             distinct_trajectories=trajectories,
             distinct_exact_inputs=len({r[4] for r in strongest}),
-            distinct_successors=len({r[5] for r in strongest}),
+            distinct_successors=successors,
             outcome_counts=[dict(reward=r, terminal=t, count=n)
                             for (r,t),n in sorted(outcomes.items())[:16]],
             omitted_outcomes=max(0,len(outcomes)-16), status=status,
