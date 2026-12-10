@@ -145,6 +145,15 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    strategic=sub.add_parser("strategic-learning-train",help="Compare frontier exploration and longer native credit")
+    strategic.add_argument("--game",default="gates")
+    strategic.add_argument("--episodes",type=int,default=8)
+    strategic.add_argument("--steps",type=int,default=24)
+    strategic.add_argument("--updates",type=int,default=2)
+    strategic.add_argument("--seed",type=int,default=7)
+    strategic_eval=sub.add_parser("strategic-learning-evaluate",help="Reconstruct before authorized strategic holdout")
+    strategic_eval.add_argument("id")
+    strategic_eval.add_argument("--authorize",action="store_true",required=True)
     palette=sub.add_parser("palette-learning-train",help="Train global channel canonicalization and color augmentation controls")
     palette.add_argument("--game",default="stages")
     palette.add_argument("--episodes",type=int,default=8)
@@ -979,6 +988,22 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command in ("strategic-learning-train","strategic-learning-evaluate"):
+        if default_profile:
+            parser.error("Specify a separate --profile for strategic learning")
+        try:
+            from .strategic_learning import train,evaluate
+            report=(train(args.profile,game=args.game,episodes=args.episodes,steps=args.steps,
+                          updates=args.updates,seed=args.seed) if args.command=="strategic-learning-train"
+                    else evaluate(args.profile,args.id,authorize=args.authorize))
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for strategic learning")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("palette-learning-train","palette-learning-evaluate"):
         if default_profile:
