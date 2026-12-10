@@ -584,3 +584,20 @@ holdout, compact native diagnostics and report export. Whole-phase jobs are
 noncancellable; interrupted claims are not automatically retried.
 
 #112–116 are merged with reviewed seven-job CI. [v0.16.0 measured release notes](releases/v0.16.0.md) document both positive and negative outcomes. Priority remains effective representation and learning, independent multi-seed validation, and native/CUDA testing; visual invariance alone does not qualify a policy. #117 retains its separate reviewed CI and publication gate.
+
+## Transferable representations and learning (#118–123, v0.17.0 target)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #118 | Foreground/object-relative visual features | Matched native replay, spatial maps, alias diagnostics, visual variants |
+| #119 | Multi-source transferable visual encoders | Reward-blind pretraining, numeric encoder checkpoints, balanced source accounting |
+| #120 | Persistent skill and experience retrieval | Evidence-backed bounded retrieval, exact action compatibility, no automatic input |
+| #121 | Few-shot adaptation | Frozen versus fine-tuned versus scratch, matched target experience and holdout |
+| #122 | Independent transfer evaluation and dashboard | Reserved adapters, visual variation, multi-seed diagnostics and managed export |
+| #123 | Release | Review, seven green CI jobs, measured evidence, exact publication |
+
+#118 adds [foreground-relative visual features](relative-learning.md).
+They are contrast-derived spatial hypotheses, not semantic object detection.
+Native evidence, development/holdout separation and explicit authorization
+remain mandatory. Negative transfer and collisions are measured rather
+than hidden. No universal-game or GPU qualification claim.
