@@ -142,6 +142,8 @@ class Application:
         self.active_learning=DashboardActive(self.root,self.jobs)
         from .app_research import DashboardResearch
         self.research=DashboardResearch(self.root,self.jobs)
+        from .app_reference import DashboardReference
+        self.reference=DashboardReference(self.root,self.jobs)
         from .app_live import LiveDashboard
         self.live=LiveDashboard(self.profiles,self.jobs,enable_native)
         from .app_knowledge import KnowledgeDashboard
@@ -207,6 +209,16 @@ class Application:
                 return self.active_learning.advance(path[1],body)
             if method=="POST" and path[2:]==["recover"] and body=={}:
                 return self.active_learning.recover(path[1])
+        if path==["reference-validation"]:
+            if method=="GET":
+                return self.reference.list()
+            if method=="POST":
+                return self.reference.create(body)
+        if len(path) in (2,3) and path[0]=="reference-validation" and ID.fullmatch(path[1]):
+            if method=="GET" and len(path)==2:
+                return self.reference.get(path[1])
+            if method=="POST" and path[2:]==["advance"]:
+                return self.reference.advance(path[1],body)
         if path==["research"]:
             if method=="GET":
                 return self.research.list()
