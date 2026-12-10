@@ -531,3 +531,8 @@ separate actual measurements.
 contrastive, action-conditioned temporal pixel and inverse-action objectives,
 numeric encoder snapshots and matched downstream DQN curves. Extra pretraining
 cost is reported separately; semantic recognition and generalization are unproven.
+
+#108 adds [advanced DQN ablations](advanced-dqn.md): seven matched native-replay
+arms from plain DQN through Double/dueling/categorical/multi-step/reward-prioritized
+and noisy heads. Fixed collection does not test noisy exploration; native
+reward, clipping and compute limitations are reported.
