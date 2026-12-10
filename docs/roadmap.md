@@ -601,3 +601,7 @@ They are contrast-derived spatial hypotheses, not semantic object detection.
 Native evidence, development/holdout separation and explicit authorization
 remain mandatory. Negative transfer and collisions are measured rather
 than hidden. No universal-game or GPU qualification claim.
+
+#119 adds [balanced multi-source visual encoders](multisource-encoder.md),
+game-local reward-blind auxiliary heads, source-only development probes and
+numeric reconstruction before reuse. Reserved target experience remains zero.
