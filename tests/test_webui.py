@@ -65,6 +65,11 @@ def test_browser_workspace(tmp_path):
             expect(page.locator("#qualification-holdout")).to_be_disabled()
             expect(page.locator("#active-availability")).not_to_have_text("Checking optional neural runtime.")
             expect(page.locator("#active-form")).to_be_visible()
+            expect(page.locator("#research-availability")).not_to_have_text("Checking optional neural runtime.")
+            expect(page.locator("#research-form")).to_be_visible()
+            expect(page.locator("#research-runs")).to_have_text("No research runs yet.")
+            if "Install" in page.locator("#research-availability").inner_text():
+                expect(page.locator("#research-create")).to_be_disabled()
             expect(page.locator("#active-runs")).to_have_text("No active learning runs yet.")
             if "Install" in page.locator("#active-availability").inner_text():
                 expect(page.locator("#active-create")).to_be_disabled()
@@ -146,6 +151,51 @@ def test_active_curve_dashboard_rendering(tmp_path):
             expect(page.locator("#active-holdout")).to_be_enabled()
             expect(page.locator("#active-advance")).to_be_disabled()
             expect(page.locator("#active-cancel")).to_be_disabled()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            assert not errors,errors
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("CVPLAY_BROWSER_TEST")!="1",reason="Explicit browser integration required")
+def test_research_dashboard_chart_comparison_and_export(tmp_path):
+    import json
+    from playwright.sync_api import sync_playwright,expect
+    ident,other="b"*32,"c"*32
+    summary={a:dict(mean_reward=1 if a=="candidate" else 0,positive_terminals=1,episodes=4)
+             for a in ("candidate","plain","initial","random")}
+    spec=dict(game="stages",algorithm="double",checkpoints=[2],steps=4,updates=1,
+              repetitions=1,evaluation_episodes=4,seed=7,runtime={"cpu":True})
+    stage=dict(episode=2,optimizer_steps=2,collected_actions=8,replay_transitions=8,
+               development=summary,holdout=summary)
+    report=dict(id=ident,state="complete",completed=1,total=1,spec=spec,
+                repetitions=[dict(seed=7,stages=[stage])],
+                aggregate=[dict(episode=2,mean_delta=1)],holdout_evaluated=True)
+    alternate=report|{"id":other,"spec":spec|{"algorithm":"dueling"},
+                      "aggregate":[dict(episode=2,mean_delta=0.5)]}
+    with running(tmp_path) as server,sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844},accept_downloads=True)
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.route("**/api/v1/research",lambda route:route.fulfill(json=dict(available=True,runs=[
+                dict(id=ident,state="complete",game="stages",algorithm="double",completed=1,total=1),
+                dict(id=other,state="complete",game="stages",algorithm="dueling",completed=1,total=1)])))
+            page.route("**/api/v1/research/"+ident,lambda route:route.fulfill(json=report))
+            page.route("**/api/v1/research/"+other,lambda route:route.fulfill(json=alternate))
+            page.goto(server.origin+"/#token="+server.token)
+            expect(page.locator("#connection")).to_have_text("Local session",timeout=10000)
+            page.locator('nav [data-page="training"]').click()
+            page.locator("#research-runs button").filter(has_text="double").click()
+            expect(page.locator("#research-chart svg")).to_be_visible()
+            expect(page.locator("#research-curves")).to_contain_text("candidate: 1 return")
+            expect(page.locator("#research-holdout")).to_be_disabled()
+            page.locator("#research-compare").select_option(other)
+            expect(page.locator("#research-comparison")).to_contain_text("dueling vs plain Δ 0.5")
+            with page.expect_download() as downloaded:
+                page.locator("#research-export").click()
+            assert json.loads(downloaded.value.path().read_text(encoding="utf-8"))["id"]==ident
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
             assert not errors,errors
         finally:
