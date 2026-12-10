@@ -51,8 +51,8 @@ jobs:
             ' <<< "$feature" >/dev/null
           done <<'FEATURES'
           118 7711494e93769c23a9fd129d86eb8e1d0928de30 08fd747f6398c540226343d5be764f3812d68c80
-          119 bc7fa2db592b50ddd87edd230f5af4f00389c0ef PENDING
-          120 dbcc1274ec81da3ce3bda5c26ee1350d3329ea2e PENDING
+          119 bc7fa2db592b50ddd87edd230f5af4f00389c0ef 400067883b1951970a4100b7071b33a3a5b151f0
+          120 dbcc1274ec81da3ce3bda5c26ee1350d3329ea2e afbb0f125d95197d9f99914dc9e3dad92e9524fa
           121 aed7c5d92878b508f98a25f21ec66dfebc658eb4 PENDING
           122 5f4b81f10e2e82d5abad2a609440387b8457827d PENDING
           FEATURES
