@@ -23,13 +23,17 @@ LEARNERS = ("scratch", "frozen-transfer", "finetuned-transfer", "frozen-random")
 ARMS = LEARNERS + ("initial", "initial-transfer", "random")
 
 
-def scope(source, ident, episodes, steps, updates, seed):
+def scope(source, ident, episodes, steps, updates, seed, repetition=0):
+    if type(repetition) is not int or not 0<=repetition<=2:
+        raise ValueError("Invalid adaptation repetition")
+    offset=repetition*128
     prior = source["scope"]
     target = prior["reserved_target"]
     spec = base_scope(target, episodes, steps, updates, seed)
-    spec.update(training_seeds=list(range(210000, 210000+episodes)),
-                seeds={"development":list(range(100210000,100210004)),
-                       "holdout":list(range(200210000,200210004))},
+    spec.update(training_seeds=list(range(210000+offset, 210000+offset+episodes)),
+                seeds={"development":list(range(100210000+offset,100210004+offset)),
+                       "holdout":list(range(200210000+offset,200210004+offset))},
+                repetition=repetition,
                 training_views=["identity"], arms=list(ARMS),
                 source_artifact=ident, source_games=prior["sources"],
                 encoder_sha256=source["checkpoint"]["sha256"],
@@ -68,6 +72,7 @@ def _build(spec, source, root):
     rng = random.Random(spec["seed"])
     transcript = sha256()
     stages, frozen = [], []
+    controls=None
     for step in range(1,spec["updates"]+1):
         indices=[rng.randrange(len(rows)) for _ in range(BATCH)]
         transcript.update(canonical(indices).encode()+b"\n")
@@ -95,6 +100,10 @@ def _build(spec, source, root):
                 encoder_sha256=enc, policy_sha256=state_digest(t.policy))
         development=_evaluate(spec,snapshots,"development","identity",
                               root/f"development-{step}",arms=ARMS)
+        current={a:development["results"][a] for a in ("initial","initial-transfer","random")}
+        if controls is not None and current!=controls:
+            raise ValueError("Frozen development controls differ")
+        controls=current
         stages.append(dict(updates=step,sampling_sha256=transcript.hexdigest(),
                            metrics=metrics,development=development))
         frozen.append(snapshots)
@@ -111,11 +120,11 @@ def _build(spec, source, root):
                 holdout_evaluated=False,promotion=False),frozen
 
 
-def train(root,source_root,source_artifact,*,episodes=4,steps=16,updates=16,seed=7):
+def train(root,source_root,source_artifact,*,episodes=4,steps=16,updates=16,seed=7,repetition=0):
     _separate(source_root,root)
     # Source evidence is reconstructed before any target collection.
     source,_=rebuild(source_root,source_artifact)
-    spec=scope(source,source_artifact,episodes,steps,updates,seed)
+    spec=scope(source,source_artifact,episodes,steps,updates,seed,repetition)
     root=Path(root)
     root.mkdir(parents=True,exist_ok=False)
     with TemporaryDirectory(prefix="cv-play-adaptation-") as directory:
@@ -129,10 +138,12 @@ def evaluate(root,ident,source_root,*,authorize=False):
         raise ValueError("Explicit adaptation holdout authorization required")
     _separate(source_root,root)
     stored=ReasoningArtifacts(root).load(KIND,ident)
-    old=stored["scope"]
+    old=stored.get("scope")
+    if type(old) is not dict or not {"source_artifact","episodes","steps","updates","seed","repetition"}<=old.keys():
+        raise ValueError("Invalid adaptation artifact scope")
     source,_=rebuild(source_root,old["source_artifact"])
     spec=scope(source,old["source_artifact"],old["episodes"],old["steps"],
-               old["updates"],old["seed"])
+               old["updates"],old["seed"],old["repetition"])
     if canonical(spec)!=canonical(old):
         raise ValueError("Adaptation source or target scope differs")
     with TemporaryDirectory(prefix="cv-play-adaptation-eval-") as directory:
@@ -141,10 +152,15 @@ def evaluate(root,ident,source_root,*,authorize=False):
         if canonical(actual)!=canonical(stored):
             raise ValueError("Adaptation training/development evidence differs")
         stages=[]
+        controls=None
         train_frames={r["initial_frame"] for r in stored["training"]}
         for stage,policies in zip(stored["stages"],frozen):
             holdout=_evaluate(spec,policies,"holdout","identity",
                               scratch/f"holdout-{stage['updates']}",arms=ARMS)
+            current={a:holdout["results"][a] for a in ("initial","initial-transfer","random")}
+            if controls is not None and current!=controls:
+                raise ValueError("Frozen holdout controls differ")
+            controls=current
             frames={r["initial_frame"] for r in holdout["results"]["random"]}
             dev_frames={r["initial_frame"] for r in stage["development"]["results"]["random"]}
             paired={a:[x["reward"]-y["reward"] for x,y in
