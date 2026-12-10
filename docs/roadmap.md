@@ -610,3 +610,8 @@ numeric reconstruction before reuse. Reserved target experience remains zero.
 cross-game memory snapshots, exact capability compatibility, trajectory deduplication,
 source-local outcome uncertainty and separate exported skill hypotheses. No target
 action selection or automatic execution.
+
+#121 adds [few-shot adaptation](few-shot-adaptation.md), with four matched target
+learners, new target-local heads, frozen numeric encoder controls, optimizer
+curves and native paired holdout deltas. Source evidence reconstructs first;
+no automatic selection or qualification.
