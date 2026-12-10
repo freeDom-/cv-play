@@ -70,9 +70,36 @@ def _training_summary(result):
 
 
 class DashboardReference:
+    directory_name="reference-validation"
+    db_name="reference.sqlite3"
+    job_name="reference"
+    run_key="reference_run"
+    fields=FIELDS
+    require_complete_holdout=False
+
+    @staticmethod
+    def _available():
+        return available()
+
+    @staticmethod
+    def _scope(body):
+        return _scope(body)
+
+    @staticmethod
+    def _implementation():
+        return _implementation()
+
+    @staticmethod
+    def _training_summary(result):
+        return _training_summary(result)
+
+    @staticmethod
+    def _max_runs():
+        return MAX_RUNS
+
     def __init__(self,root,jobs):
         self.workspace=root
-        self.root=root/"reference-validation"
+        self.root=root/self.directory_name
         self.jobs=jobs
         if self.root.is_symlink():
             raise ValueError("Invalid reference directory")
@@ -91,9 +118,9 @@ class DashboardReference:
             raise KeyError("Unknown reference run")
         return path
 
-    @staticmethod
-    def _connect(path,write=False):
-        dbpath=path/"reference.sqlite3"
+    @classmethod
+    def _connect(cls,path,write=False):
+        dbpath=path/cls.db_name
         if dbpath.is_symlink() or not dbpath.is_file():
             raise ValueError("Invalid reference run database")
         db=sqlite3.connect(dbpath.resolve().as_uri()+("?mode=rw" if write else "?mode=ro"),uri=True,timeout=10)
@@ -109,7 +136,7 @@ class DashboardReference:
             raise ValueError("Missing reference run")
         raw,check,state,artifact,error,report,report_check,has_report=row
         spec=_decode(raw,check,MAX_META)
-        if type(spec) is not dict or not FIELDS<=spec.keys() or spec!=_scope({k:spec[k] for k in FIELDS}):
+        if type(spec) is not dict or not self.fields<=spec.keys() or spec!=self._scope({k:spec[k] for k in self.fields}):
             raise ValueError("Reference scope or runtime differs")
         needs_artifact=state in ("ready","running-holdout","failed-holdout","complete")
         if (state not in STATES or needs_artifact!=bool(artifact) or
@@ -121,17 +148,18 @@ class DashboardReference:
             out["report"]=_decode(report,report_check,MAX_REPORT) if has_report else None
             if has_report and (type(out["report"]) is not dict or out["report"].get("promotion") is not False
                     or type(out["report"].get("holdout_evaluated")) is not bool
-                    or state!="complete" and out["report"]["holdout_evaluated"]):
+                    or state!="complete" and out["report"]["holdout_evaluated"]
+                    or self.require_complete_holdout and state=="complete" and not out["report"]["holdout_evaluated"]):
                 raise ValueError("Reference report phase differs")
         return out
 
     def list(self):
         self._check()
-        if not available():
+        if not self._available():
             return dict(available=False,runs=[])
         rows=[]
-        for path in islice(self.root.iterdir(),MAX_RUNS+1):
-            if len(rows)>=MAX_RUNS:
+        for path in islice(self.root.iterdir(),self._max_runs()+1):
+            if len(rows)>=self._max_runs():
                 break
             if not IDENT.fullmatch(path.name):
                 continue
@@ -145,14 +173,14 @@ class DashboardReference:
     def create(self,body):
         with self.jobs.idle(),lease(self.root):
             self._check()
-            spec=_scope(body)
-            if sum(1 for _ in islice(self.root.iterdir(),MAX_RUNS+1) if _.name!=LOCK)>=MAX_RUNS:
+            spec=self._scope(body)
+            if sum(1 for _ in islice(self.root.iterdir(),self._max_runs()+1) if _.name!=LOCK)>=self._max_runs():
                 raise ValueError("Reference run limit reached")
             ident=uuid.uuid4().hex
             path=self.root/ident
             path.mkdir()
             raw,check=_encode(spec,MAX_META)
-            with closing(sqlite3.connect(path/"reference.sqlite3")) as db,db:
+            with closing(sqlite3.connect(path/self.db_name)) as db,db:
                 db.execute("CREATE TABLE run (id INTEGER PRIMARY KEY CHECK(id=1),spec TEXT NOT NULL,checksum TEXT NOT NULL,state TEXT NOT NULL,artifact TEXT,error TEXT,report TEXT,report_checksum TEXT)")
                 db.execute("INSERT INTO run VALUES (1,?,?,'created',NULL,NULL,NULL,NULL)",(raw,check))
             return self.get(ident)
@@ -179,20 +207,21 @@ class DashboardReference:
                         if db.execute("UPDATE run SET state=? WHERE id=1 AND state=?",(claim,expected)).rowcount!=1:
                             raise RuntimeError("Reference phase claim lost")
                     try:
-                        progress(reference_run=ident,phase="holdout" if holdout else "training")
-                        impl=_implementation()
+                        progress(**{self.run_key:ident},phase="holdout" if holdout else "training")
+                        impl=self._implementation()
                         if holdout:
                             result=impl.evaluate(path/"artifact",row["artifact"],authorize=True)
                             artifact=row["artifact"]
                             summary=impl.summary(result)
                         else:
-                            result=impl.train(path/"artifact",**{k:spec[k] for k in FIELDS})
+                            result=impl.train(path/"artifact",**{k:spec[k] for k in self.fields})
                             artifact=result["artifact"]
-                            summary=_training_summary(result)
+                            summary=self._training_summary(result)
                         if (result["scope"]!=spec or result["promotion"] is not False
                                 or result["artifact"]!=artifact
                                 or type(result["holdout_evaluated"]) is not bool
                                 or not holdout and result["holdout_evaluated"]
+                                or self.require_complete_holdout and holdout and not result["holdout_evaluated"]
                                 or type(artifact) is not str or not DIGEST.fullmatch(artifact)):
                             raise ValueError("Reference experiment scope differs")
                         raw,check=_encode(summary,MAX_REPORT)
@@ -207,5 +236,5 @@ class DashboardReference:
                             db.execute("UPDATE run SET state=?,error=? WHERE id=1 AND state=?",
                                        ("failed-holdout" if holdout else "failed-training",type(exc).__name__[:64],claim))
                         raise
-                    return dict(reference_run=ident,state=state,promotion=False)
-            return self.jobs.start("reference-holdout" if holdout else "reference-training",task,cancellable=False)
+                    return dict(**{self.run_key:ident},state=state,promotion=False)
+            return self.jobs.start(self.job_name+("-holdout" if holdout else "-training"),task,cancellable=False)

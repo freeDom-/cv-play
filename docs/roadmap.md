@@ -615,3 +615,8 @@ action selection or automatic execution.
 learners, new target-local heads, frozen numeric encoder controls, optimizer
 curves and native paired holdout deltas. Source evidence reconstructs first;
 no automatic selection or qualification.
+
+#122 adds [independent transfer validation and dashboard](transfer-dashboard.md):
+separate reserved target adapters, disjoint repetition seeds, reconstruction of
+all source/target evidence before any holdout, native paired visual-variant
+metrics and managed report export. No automatic promotion.

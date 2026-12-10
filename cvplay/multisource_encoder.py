@@ -31,8 +31,11 @@ VIEWS=("identity","dim","bright","shift")
 PER_SOURCE=BATCH//2
 
 
-def scope(sources,target,episodes,steps,updates,seed,kind):
+def scope(sources,target,episodes,steps,updates,seed,kind,repetition=0):
     validate_seed(seed)
+    if type(repetition) is not int or not 0<=repetition<=2:
+        raise ValueError("Invalid source repetition")
+    offset=repetition*512
     if (type(sources) not in (list,tuple) or len(sources)!=2
             or any(type(g) is not str or g not in GAMES_ALLOWED for g in sources)
             or len(set(sources))!=2 or type(target) is not str
@@ -46,11 +49,12 @@ def scope(sources,target,episodes,steps,updates,seed,kind):
     specs={}
     for i,game in enumerate(sorted(sources)):
         spec=base_scope(game,episodes,steps,updates,seed)
-        spec.update(training_seeds=list(range(190000+i*128,190000+i*128+episodes)),
-                    development_collection_seeds=list(range(100190000+i*128,100190002+i*128)))
+        spec.update(training_seeds=list(range(190000+offset+i*128,190000+offset+i*128+episodes)),
+                    development_collection_seeds=list(range(100190000+offset+i*128,100190002+offset+i*128)))
         specs[game]=spec
     return dict(schema_version=1,sources=sorted(sources),reserved_target=target,
                 source_specs=specs,episodes=episodes,steps=steps,updates=updates,seed=seed,
+                repetition=repetition,
                 encoder=ENCODER,input_representation=kind,objective="balanced-game-local-temporal-inverse-v1",
                 views=list(VIEWS),batch=BATCH,source_samples_per_update=PER_SOURCE,
                 reward_used=False,target_actions=0,target_updates=0,selection="none")
@@ -196,8 +200,8 @@ def _build(spec,root):
 
 
 def train(root,*,sources=("stages","gates"),target="platformer",episodes=4,steps=16,
-          updates=16,seed=7,kind="plain"):
-    spec=scope(sources,target,episodes,steps,updates,seed,kind)
+          updates=16,seed=7,kind="plain",repetition=0):
+    spec=scope(sources,target,episodes,steps,updates,seed,kind,repetition)
     root=Path(root)
     root.mkdir(parents=True,exist_ok=False)
     with TemporaryDirectory(prefix="cv-play-multisource-") as directory:
@@ -212,7 +216,10 @@ def rebuild(root,ident):
     fields=("sources","reserved_target","episodes","steps","updates","seed","input_representation")
     if type(old) is not dict or not set(fields)<=old.keys():
         raise ValueError("Invalid multi-source artifact scope")
-    spec=scope(*(old[k] for k in fields))
+    spec=scope(*(old[k] for k in fields),repetition=old.get("repetition",0))
+    # Existing source-only artifacts without repetition used the zero band.
+    if "repetition" not in old:
+        spec.pop("repetition")
     if spec!=old:
         raise ValueError("Multi-source encoder scope or runtime differs")
     with TemporaryDirectory(prefix="cv-play-multisource-rebuild-") as directory:
