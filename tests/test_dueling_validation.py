@@ -32,6 +32,9 @@ def test_matched_multi_seed_and_reconstruction(tmp_path,monkeypatch):
         assert len(game["repetitions"])==2
         assert all(r["optimizer_steps"]==2 for r in game["repetitions"])
         assert len(game["paired"]["double"]["deltas"])==2
+        assert len(game["paired"]["double"]["positive_terminal_deltas"])==2
+        assert all(len(set(r["initial_encoder_sha256"].values()))==1 for r in game["repetitions"])
+        assert all(r["sampled_transitions"]==2*16 for r in game["repetitions"])
     with pytest.raises(ValueError,match="authorization"):
         d.evaluate(root,trained["artifact"])
 

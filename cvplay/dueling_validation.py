@@ -62,6 +62,11 @@ def _build_one(spec,root):
               for a in ARMS if a!="random"}
     if len({state_digest(policies[a]) for a in ("plain","double","initial")})!=1:
         raise ValueError("Matched initial weights differ")
+    initial_digests={a:state_digest(p) for a,p in policies.items()}
+    encoders={a:digest({k:v for k,v in p.export_state().items() if k.startswith("encoder.")})
+              for a,p in policies.items()}
+    if len(set(encoders.values()))!=1:
+        raise ValueError("Matched encoder initialization differs")
     trainers={a:DQNTrainer(policies[a]) if a=="plain" else Trainer(policies[a]) for a in LEARNED}
     rng=random.Random(spec["seed"])
     samples=[]
@@ -79,7 +84,8 @@ def _build_one(spec,root):
         raise ValueError("Matched native window budget differs")
     return dict(training=records,replay_transitions=len(rows),replay_bytes=size,
                 optimizer_steps=spec["updates"],sampled_transitions=spec["updates"]*BATCH,
-                sampling_sha256=digest(samples),
+                sampling_sha256=digest(samples),initial_sha256=initial_digests,
+                initial_encoder_sha256=encoders,
                 parameters={a:sum(p.numel() for p in m.network.parameters()) for a,m in policies.items()},
                 policy_sha256={a:state_digest(p) for a,p in policies.items()},
                 development=_evaluate(spec,policies,"development","identity",root/"development",arms=ARMS)),policies
@@ -113,7 +119,10 @@ def paired(reports):
                r["holdout"]["summary"][control]["mean_reward"] for r in reports]
         mean=sum(diffs)/len(diffs)
         se=math.sqrt(sum((x-mean)**2 for x in diffs)/(len(diffs)-1)/len(diffs))
+        successes=[r["holdout"]["summary"]["dueling"]["positive_terminals"]-
+                   r["holdout"]["summary"][control]["positive_terminals"] for r in reports]
         output[control]=dict(deltas=diffs,mean=mean,standard_error=se,
+                             positive_terminal_deltas=successes,
                              positive=sum(x>0 for x in diffs),ties=sum(x==0 for x in diffs),
                              negative=sum(x<0 for x in diffs))
     return output
@@ -147,7 +156,9 @@ def evaluate(root,ident,*,authorize=False):
                 reports.append(dict(seed=rep["seed"],holdout=holdout,development=record["development"],
                     train_overlap=len(frames&training),development_overlap=len(frames&development),
                     replay_transitions=record["replay_transitions"],optimizer_steps=record["optimizer_steps"],
-                    sampled_transitions=record["sampled_transitions"],parameters=record["parameters"]))
+                    sampled_transitions=record["sampled_transitions"],parameters=record["parameters"],
+                    initial_encoder_sha256=record["initial_encoder_sha256"],
+                    initial_sha256=record["initial_sha256"],policy_sha256=record["policy_sha256"]))
             output[game]=dict(repetitions=reports,paired=paired(reports))
     return dict(artifact=ident,scope=spec,games=output,holdout_evaluated=True,promotion=False,
                 qualification_claim=False,cross_game_reward_aggregation=False)

@@ -20,3 +20,8 @@ Standard errors describe variation across repetitions, not independent
 episodes or statistically established generalization. No holdout selection,
 automatic promotion or new action/reward authority. The experiment is CPU
 only, bounded by the existing reference replay/artifact limits.
+
+Review: verify identical initial encoder parameters across all neural arms,
+record initial and final policy digests, and retain paired positive-terminal
+count differences alongside reward differences. Different dueling head
+initialization remains part of the treatment.
