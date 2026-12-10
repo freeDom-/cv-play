@@ -60,3 +60,16 @@ def test_rebuild_failure_precedes_target_access(tmp_path,monkeypatch):
     assert not root.exists()
     with pytest.raises(ValueError,match="separate"):
         adapt.train(source/"nested",source,bank["artifact"])
+
+
+def test_adaptation_repetition_seed_bands(tmp_path):
+    source=tmp_path/"bank"
+    bank=multi.train(source,episodes=2,steps=4,updates=1)
+    scopes=[adapt.scope(bank,bank["artifact"],2,4,1,7,i) for i in range(3)]
+    for i,a in enumerate(scopes):
+        for b in scopes[i+1:]:
+            assert not set(a["training_seeds"]) & set(b["training_seeds"])
+            for split in ("development","holdout"):
+                assert not set(a["seeds"][split]) & set(b["seeds"][split])
+    with pytest.raises(ValueError,match="repetition"):
+        adapt.scope(bank,bank["artifact"],2,4,1,7,True)
