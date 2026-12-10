@@ -196,9 +196,9 @@ class Trainer:
             terminal.append(item.native.terminal)
         x,h=(torch.stack(t) for t in zip(*before))
         y,j=(torch.stack(t) for t in zip(*after))
-        a=torch.tensor(actions,dtype=torch.long)
-        r=torch.tensor(rewards,dtype=torch.float32)
-        done=torch.tensor(terminal,dtype=torch.bool)
+        a=torch.tensor(actions,dtype=torch.long,device="cpu")
+        r=torch.tensor(rewards,dtype=torch.float32,device="cpu")
+        done=torch.tensor(terminal,dtype=torch.bool,device="cpu")
         self.policy.network.train()
         try:
             with torch.no_grad():
@@ -233,7 +233,11 @@ def scope(game,episodes,steps,updates,seed):
 def _evaluate(spec,policies,split,root):
     if split not in ("development","holdout") or set(policies)!=set(ARMS)-{"random"}:
         raise ValueError("Invalid causal evaluation scope")
+    from .actions import capabilities_for
     factory,goal=GAMES[spec["game"]]
+    caps=capabilities_for(factory)
+    if caps.describe()!=spec["capabilities"] or any(p.keys!=caps.keys for p in policies.values()):
+        raise ValueError("Causal evaluation capabilities differ")
     before={a:state_digest(p) for a,p in policies.items()}
     rows={a:[] for a in ARMS}
     for i,seed in enumerate(spec["seeds"][split]):
