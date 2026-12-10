@@ -145,6 +145,15 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    dueling=sub.add_parser("dueling-validation-train",help="Train matched multi-seed plain, Double and dueling DQN")
+    dueling.add_argument("--games",nargs="+",default=["stages","platformer"])
+    dueling.add_argument("--episodes",type=int,default=8)
+    dueling.add_argument("--steps",type=int,default=16)
+    dueling.add_argument("--updates",type=int,default=32)
+    dueling.add_argument("--seeds",type=int,nargs="+",default=[7,8,9])
+    dueling_eval=sub.add_parser("dueling-validation-evaluate",help="Reconstruct all repetitions before authorized holdout")
+    dueling_eval.add_argument("id")
+    dueling_eval.add_argument("--authorize",action="store_true",required=True)
     research_create=sub.add_parser("research-create",help="Create extended durable CPU research run")
     research_create.add_argument("--game",required=True)
     research_create.add_argument("--algorithm",required=True)
@@ -961,6 +970,22 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command in ("dueling-validation-train","dueling-validation-evaluate"):
+        if default_profile:
+            parser.error("Specify a separate --profile for dueling validation")
+        try:
+            from .dueling_validation import train,evaluate
+            report=(train(args.profile,games=args.games,episodes=args.episodes,steps=args.steps,
+                          updates=args.updates,seeds=args.seeds) if args.command=="dueling-validation-train"
+                    else evaluate(args.profile,args.id,authorize=args.authorize))
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for dueling validation")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("research-"):
         if default_profile:

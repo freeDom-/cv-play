@@ -547,3 +547,18 @@ comparisons, explicit recovery/holdout, compact report export and local boundary
 
 
 #106–110 are merged with reviewed seven-job CI. [v0.15.0 release notes](releases/v0.15.0.md) report both positive and negative measured outcomes. The next cycle should prioritize multi-seed verification of dueling/augmentation, improved palette robustness and strategic learning, not automatic promotion or a universal-game qualification claim. Release #111 retains a separate CI and publication gate.
+
+## Learning reliability and strategic generalization (#112–117, v0.16.0 target)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #112 | Multi-seed dueling validation | Shared native replay, plain and Double controls, seed-level frozen results |
+| #113 | Palette-robust visual representation | Explicit color-permutation controls, matched replay, untouched native evidence |
+| #114 | Strategic exploration and credit | Longer native horizons, coverage and matched baseline, no fabricated reward |
+| #115 | Extended independent cross-game evaluation | Fresh public splits, separate per-game metrics and compute budgets |
+| #116 | Research workflow integration | Existing dashboard styles, bounded status and export, compatibility checks |
+| #117 | Release | Review, seven green jobs, measured evidence, exact publication |
+
+#112 adds [multi-seed dueling validation](dueling-validation.md), with
+three matched learners, untrained/random controls, explicit parameter
+counts, per-seed outcome differences and all-game replay before holdout.
