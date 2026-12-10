@@ -540,3 +540,7 @@ reward, clipping and compute limitations are reported.
 #109 adds [extended research runs](research-run.md): durable independent
 repetitions, rolling native replay, numeric frozen checkpoints, larger explicit
 CPU budgets and paired seed-level descriptive uncertainty. No CUDA claim.
+
+#110 exposes the [research dashboard and CLI](research-dashboard.md): managed
+CPU research configurations, single/all repetition jobs, bounded status and
+comparisons, explicit recovery/holdout, compact report export and local boundary tests.

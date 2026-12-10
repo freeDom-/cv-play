@@ -107,7 +107,7 @@ async function init(){
 }
 init();
 
-let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,trainingTimer=null,trainingGeneration=0;
+let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,researchRun=null,researchJob=null,researchReport=null,trainingTimer=null,trainingGeneration=0;
 function jobButton(title,detail,fn){
     const button=document.createElement("button");button.type="button";button.className="job-row";
     const text=document.createElement("span");text.textContent=title;
@@ -122,6 +122,7 @@ async function refreshTraining(){
     const runs=await api("learning");
     const qualifications=await api("qualification");
     const activeRuns=await api("active-learning");
+    const researchRuns=await api("research");
     if(generation!==trainingGeneration)return;
     const list=$("training-jobs");list.replaceChildren();
     if(!jobs.length)list.textContent=profile?"No jobs yet.":"Create an offline game profile first.";
@@ -144,6 +145,16 @@ async function refreshTraining(){
         activeList.append(button);
     }
     if(!activeRuns.runs.some(row=>row.id===activeRun&&row.state!=="unavailable"))activeRun=null;
+    const researchList=$("research-runs");researchList.replaceChildren();
+    $("research-availability").textContent=researchRuns.available?"Optional CPU neural runtime detected.":"Install cv-play[neural] to enable research experiments.";
+    if(!researchRuns.runs.length)researchList.textContent="No research runs yet.";
+    for(const row of researchRuns.runs){
+        const button=jobButton((row.game||"Research")+" · "+(row.algorithm||"")+" · "+(row.completed??"?")+"/"+(row.total??"?"),row.state,async()=>{
+            researchJob=null;researchRun=row.id;researchReport=null;$("research-compare").value="";await refreshTraining();
+        });
+        button.disabled=row.state==="unavailable";researchList.append(button);
+    }
+    if(!researchRuns.runs.some(row=>row.id===researchRun&&row.state!=="unavailable"))researchRun=null;
     const active=(await api("status")).active_job;
     if(generation!==trainingGeneration)return;
     $("active-create").disabled=!activeRuns.available||!!active;
@@ -209,7 +220,46 @@ async function refreshTraining(){
         }
         $("active-result").textContent=JSON.stringify(row,null,2);
     }
-    if(active)trainingTimer=setTimeout(guard(refreshTraining),750);
+    $("research-create").disabled=!researchRuns.available||!!active;
+    $("research-detail").hidden=!researchRun||!researchRuns.available;
+    researchJob=null;researchReport=null;$("research-cancel").disabled=true;
+    if(researchRun&&researchRuns.available){
+        const row=await api("research/"+researchRun);
+        const job=active?await api("jobs/"+active):null;
+        if(generation!==trainingGeneration)return;
+        researchReport=row;
+        const p=job?.progress?.research_run===researchRun?job.progress:null;
+        if(job?.kind==="research-training"&&p&&job.state==="running")researchJob=job.id;
+        $("research-state").textContent=row.state+" · "+row.completed+" / "+row.total+
+            (p?.episode?" · repetition "+p.repetition+" · episode "+p.episode+"/"+p.total_episodes:"");
+        $("research-progress").max=row.total;$("research-progress").value=row.completed;
+        for(const id of ["research-advance","research-all"])$(id).disabled=!!active||row.state!=="created";
+        $("research-recover").disabled=!!active||!["running-training","failed-training"].includes(row.state);
+        $("research-holdout").disabled=!!active||row.state!=="ready";
+        $("research-cancel").disabled=!researchJob||!!job?.cancel_requested;
+        const curves=$("research-curves");curves.replaceChildren();
+        for(const r of row.repetitions){
+            for(const stage of r.stages){
+                const summary=stage.holdout||stage.development;
+                const line=document.createElement("div");line.className="evidence-row";
+                const head=document.createElement("strong");head.textContent="Seed "+r.seed+" · "+stage.episode+" episodes · "+(stage.holdout?"holdout":"development");
+                const detail=document.createElement("small");detail.textContent=["candidate","plain","initial","random"].map(a=>a+": "+summary[a].mean_reward+" return, "+summary[a].positive_terminals+"/"+summary[a].episodes+" positive terminals").join(" · ");
+                const cost=document.createElement("small");cost.textContent=stage.optimizer_steps+" updates per arm · "+stage.collected_actions+" collected actions · "+stage.replay_transitions+" retained transitions";
+                line.append(head,detail,cost);curves.append(line);
+            }
+        }
+        $("research-result").textContent=JSON.stringify(row.aggregate||{spec:row.spec},null,2);
+        const comparison=$("research-compare"),previous=comparison.value;
+        comparison.replaceChildren(new Option("None",""));
+        for(const other of researchRuns.runs.filter(r=>r.id!==researchRun&&r.state==="complete")){
+            comparison.append(new Option(other.game+" · "+other.algorithm+" · "+other.id.slice(0,8),other.id));
+        }
+        if([...comparison.options].some(o=>o.value===previous))comparison.value=previous;
+        comparison.disabled=row.state!=="complete";
+        await compareResearch(generation);
+        if(generation!==trainingGeneration)return;
+    }
+    if(active&&!$("training").hidden)trainingTimer=setTimeout(guard(refreshTraining),750);
 }
 $("refresh-training").addEventListener("click",guard(async()=>{await loadProfiles();await refreshTraining();}));
 $("training-profile").addEventListener("change",guard(async()=>{trainingJob=null;await refreshTraining();}));
@@ -253,6 +303,53 @@ $("active-advance").addEventListener("click",guard(async()=>{if(activeRun){await
 $("active-holdout").addEventListener("click",guard(async()=>{if(activeRun&&confirm("Reproduce every completed game and evaluate all frozen stages on public holdout?")){await api("active-learning/"+activeRun+"/advance",{holdout:true});await refreshTraining();}}));
 $("active-recover").addEventListener("click",guard(async()=>{if(activeRun&&confirm("Discard the incomplete game claim and recover the last completed boundary?")){await api("active-learning/"+activeRun+"/recover",{});await refreshTraining();}}));
 $("active-cancel").addEventListener("click",guard(async()=>{if(activeJob){await api("jobs/"+activeJob+"/cancel",{});await refreshTraining();}}));
+function researchBody(holdout,all){
+    const value=$("research-memory").value;
+    return {holdout,all,memory_mib:value===""?null:Number(value)};
+}
+$("research-form").addEventListener("submit",guard(async()=>{
+    const raw=$("research-checkpoints").value.trim();
+    if(!/^\d+(\s*,\s*\d+){0,3}$/.test(raw))throw Error("Enter one to four comma-separated checkpoints.");
+    const row=await api("research",{game:$("research-game").value,algorithm:$("research-algorithm").value,checkpoints:raw.split(",").map(Number),steps:Number($("research-steps").value),updates:Number($("research-updates").value),repetitions:Number($("research-repetitions").value),evaluation_episodes:Number($("research-evaluation").value),seed:Number($("research-seed").value)});
+    researchRun=row.id;await refreshTraining();
+}));
+for(const [id,all] of [["research-advance",false],["research-all",true]])$(id).addEventListener("click",guard(async()=>{
+    if(researchRun){await api("research/"+researchRun+"/advance",researchBody(false,all));await refreshTraining();}
+}));
+$("research-holdout").addEventListener("click",guard(async()=>{
+    if(researchRun&&confirm("Reconstruct all training and authorize frozen public holdout?")){await api("research/"+researchRun+"/advance",researchBody(true,false));await refreshTraining();}
+}));
+$("research-recover").addEventListener("click",guard(async()=>{
+    if(researchRun&&confirm("Discard the incomplete repetition claim?")){await api("research/"+researchRun+"/recover",{});await refreshTraining();}
+}));
+$("research-cancel").addEventListener("click",guard(async()=>{if(researchJob){await api("jobs/"+researchJob+"/cancel",{});await refreshTraining();}}));
+$("research-export").addEventListener("click",guard(async()=>{
+    if(!researchRun)return;
+    const row=await api("research/"+researchRun);
+    const url=URL.createObjectURL(new Blob([JSON.stringify(row,null,2)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="cv-play-research-"+row.id+".json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+}));
+async function compareResearch(generation=trainingGeneration){
+    const otherId=$("research-compare").value,selected=researchReport,container=$("research-comparison");
+    container.replaceChildren();
+    if(!otherId||selected?.state!=="complete")return;
+    const other=await api("research/"+otherId);
+    if(generation!==trainingGeneration||researchReport!==selected||$("research-compare").value!==otherId)return;
+    const fields=["game","checkpoints","steps","updates","repetitions","evaluation_episodes","seed","runtime"];
+    if(other.state!=="complete"||fields.some(k=>JSON.stringify(other.spec[k])!==JSON.stringify(selected.spec[k]))){
+        container.textContent="Runs use different scopes or budgets; direct comparison disabled.";return;
+    }
+    for(const a of selected.aggregate){
+        const b=other.aggregate.find(s=>s.episode===a.episode);
+        if(!b)continue;
+        const line=document.createElement("div");line.className="evidence-row";
+        line.textContent=a.episode+" episodes · "+selected.spec.algorithm+" vs plain Δ "+a.mean_delta+
+            " · "+other.spec.algorithm+" vs plain Δ "+b.mean_delta;
+        container.append(line);
+    }
+}
+$("research-compare").addEventListener("change",guard(async()=>compareResearch()));
 $("algorithm").dispatchEvent(new Event("change"));
 
 let liveJob=null,liveWindows=[],liveTimer=null,liveSequence=0,liveUrl=null,liveEnabled=false,liveGeneration=0;

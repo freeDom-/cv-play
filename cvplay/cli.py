@@ -145,6 +145,21 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    research_create=sub.add_parser("research-create",help="Create extended durable CPU research run")
+    research_create.add_argument("--game",required=True)
+    research_create.add_argument("--algorithm",required=True)
+    research_create.add_argument("--checkpoints",nargs="+",type=int,required=True)
+    research_create.add_argument("--steps",type=int,default=64)
+    research_create.add_argument("--updates",type=int,default=4)
+    research_create.add_argument("--repetitions",type=int,default=5)
+    research_create.add_argument("--evaluation-episodes",type=int,default=20)
+    research_create.add_argument("--seed",type=int,default=7)
+    research_advance=sub.add_parser("research-advance",help="Train next repetition or authorize frozen holdout")
+    research_advance.add_argument("--holdout",action="store_true")
+    research_advance.add_argument("--all",action="store_true")
+    research_advance.add_argument("--memory-mib",type=int)
+    sub.add_parser("research-status",help="Export full research report as JSON")
+    sub.add_parser("research-recover",help="Recover interrupted research training")
     active_create=sub.add_parser("active-run-create",help="Create a durable per-game active training run")
     active_create.add_argument("--games",nargs="+",required=True)
     active_create.add_argument("--horizons",type=int,nargs="+",default=[16,32,64])
@@ -946,6 +961,34 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command.startswith("research-"):
+        if default_profile:
+            parser.error("Specify a separate --profile for research")
+        try:
+            from .research_run import ResearchRun
+            run=ResearchRun(args.profile)
+            if args.command=="research-create":
+                report=ResearchRun.create(args.profile,game=args.game,algorithm=args.algorithm,
+                    checkpoints=args.checkpoints,steps=args.steps,updates=args.updates,
+                    repetitions=args.repetitions,evaluation_episodes=args.evaluation_episodes,seed=args.seed).status()
+            elif args.command=="research-advance":
+                if args.holdout and args.all:
+                    parser.error("Holdout and all remaining training are separate phases")
+                report=run.advance(holdout=args.holdout,memory_mib=args.memory_mib)
+                while args.all and report["state"]=="created":
+                    report=run.advance(memory_mib=args.memory_mib)
+            elif args.command=="research-recover":
+                report=run.recover()
+            else:
+                report=run.status()
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for research")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command.startswith("active-run-"):
         if default_profile:
