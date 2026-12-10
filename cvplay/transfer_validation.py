@@ -40,15 +40,17 @@ def scope(games,episodes,steps,updates,repetitions):
                 updates=updates,repetitions=repetitions,sources=list(SOURCES),
                 model_seeds=[7+i for i in range(repetitions)],
                 variants=list(VARIANTS),input_representation="plain",
-                max_total_actions=actions,selection="none")
+                max_total_actions=actions,
+                max_total_optimizer_steps=len(games)*repetitions*11*updates,
+                selection="none")
 
 
 def _path(root,game,index):
     path=root/f"{game}-{index}"
-    if path.is_symlink() or path.resolve().parent!=root.resolve():
+    if root.is_symlink() or path.is_symlink() or path.resolve().parent!=root.resolve():
         raise ValueError("Invalid transfer repetition path")
     for child in ("source","target"):
-        if (path/child).is_symlink():
+        if (path/child).is_symlink() or (path/child).resolve().parent!=path.resolve():
             raise ValueError("Invalid transfer artifact path")
     return path
 
@@ -104,7 +106,8 @@ def _reconstruct(root,stored,scratch):
         raise ValueError("Transfer repetition count differs")
     actual,groups=[],[]
     for row,(game,i,seed) in zip(rows,expected):
-        if (type(row) is not dict or row.get("game")!=game or row.get("repetition")!=i
+        if (type(row) is not dict or row.get("game")!=game
+                or type(row.get("repetition")) is not int or row["repetition"]!=i
                 or any(type(row.get(k)) is not str or not DIGEST.fullmatch(row[k])
                        for k in ("source_artifact","target_artifact"))):
             raise ValueError("Invalid transfer repetition identity")
