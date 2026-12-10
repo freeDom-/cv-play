@@ -510,3 +510,19 @@ bounded managed runs, per-game progress, native learning diagnostics,
 cooperative stop and explicit recovery/holdout, optional dependency
 compatibility and API/browser tests. Existing release distribution and
 local boundary checks remain mandatory.
+
+## Robust visual learning (#106–111, v0.15.0 target)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #106 | Matched visual augmentation | Shared verified native replay, original controls, held-out visual variants |
+| #107 | Self-supervised visual representation | Temporal/action-conditioned learning, numeric frozen encoders, matched downstream controls |
+| #108 | Advanced DQN | Double/dueling/distributional variants and explicit replay/exploration ablations |
+| #109 | Extended multi-seed research | Bounded configurable budgets, resource admission, native learning curves and uncertainty |
+| #110 | Managed experiment UI | Existing application patterns, progress, recovery, comparison/export |
+| #111 | Release | Review and seven green jobs, measured evidence, exact publication |
+
+See [visual robustness](visual-robustness.md). Native evidence and frozen
+holdout boundaries remain mandatory. No universal-game or positive
+qualification claim. Larger experiments and real CUDA performance require
+separate actual measurements.
