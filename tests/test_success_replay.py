@@ -70,3 +70,16 @@ def test_matched_native_replay_experiment(tmp_path):
             sr.evaluate(root,tampered,authorize=True)
     finally:
         torch.set_num_threads(old)
+
+
+def test_distinct_success_trajectories_have_equal_extra_mass():
+    a=episode("a"*32,[BLACK,RED,GREEN],["a","s"],[0,1])
+    b=episode("b"*32,[GREEN,BLACK],["d"],[1])
+    c=episode("c"*32,[RED,BLACK],["d"],[-1])
+    pool=TrajectoryPool([a,b,c])
+    p=pool.distribution(aware=True)
+    uniform=pool.distribution(aware=False)
+    assert sum(p)==pytest.approx(1.)
+    assert sum(p[i]-.5*uniform[i] for i in (0,1))==pytest.approx(.25)
+    assert p[2]-.5*uniform[2]==pytest.approx(.25)
+    assert p[3]==pytest.approx(.5*uniform[3])
