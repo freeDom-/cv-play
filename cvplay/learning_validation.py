@@ -77,8 +77,9 @@ def _cost(rows,held=False):
 
 
 def _verify_cost(spec,cost):
+    expected=spec["max_total_optimizer_steps"]//(1 if cost["reconstruction_included"] else 2)
     if (cost["total_actions"]>spec["max_total_actions"]
-            or cost["optimizer_steps"]>spec["max_total_optimizer_steps"]):
+            or cost["optimizer_steps"]!=expected):
         raise ValueError("Learning validation measured budget exceeded")
 
 
@@ -138,6 +139,10 @@ def _aggregate(spec,rows):
     for game in spec["games"]:
         selected=[r for r in rows if r["game"]==game]
         stages=[]
+        if len(selected)!=spec["repetitions"] or any(
+                [s["episodes"] for s in r["stages"]]!=[s["episodes"] for s in selected[0]["stages"]]
+                for r in selected):
+            raise ValueError("Learning aggregate repetition scope differs")
         for index,base in enumerate(selected[0]["stages"]):
             arms={}
             for arm in ae.ARMS:
@@ -165,9 +170,14 @@ def evaluate(root,ident,*,authorize=False):
         for row,(actual,frozen) in zip(stored["repetitions"],groups):
             held=ae._holdout(actual,frozen,scratch/f"{row['game']}-{row['repetition']}")
             stages=[]
+            if [s["episodes"] for s in row["stages"]]!=[s["episodes"] for s in held]:
+                raise ValueError("Learning holdout checkpoint scope differs")
             for stage,h in zip(row["stages"],held):
                 per_seed={a:[{k:r[k] for k in ("seed","reward","terminal","steps")}
                              for r in rs] for a,rs in h["holdout"]["results"].items()}
+                if any([r["seed"] for r in rs]!=row["evaluation_seeds"]["holdout"]
+                       for rs in per_seed.values()):
+                    raise ValueError("Learning holdout seed order differs")
                 stages.append(dict(stage,holdout=h["holdout"]["summary"],per_seed=per_seed,
                     paired_reward_delta=h["paired_reward_delta"],train_overlap=h["train_overlap"],
                     development_overlap=h["development_overlap"]))
