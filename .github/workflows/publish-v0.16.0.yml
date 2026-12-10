@@ -50,7 +50,7 @@ jobs:
               .head.repo.full_name == $repo
             ' <<< "$feature" >/dev/null
           done <<'FEATURES'
-          112 4bb5b579c0f2a7575aa3e6091fff60cf257b0fa4 PENDING_MERGE
+          112 4bb5b579c0f2a7575aa3e6091fff60cf257b0fa4 218f87bbd36eca26c5d4b0180c8c047a59ae06a3
           113 5feafda565056a5a893103c47d424e91e4cfb85e PENDING_MERGE
           114 729b174a15d405ff279a482bc9d37c05215ad2a7 PENDING_MERGE
           115 b88f2a208073cbf86cf28050381a0487edee3aac PENDING_MERGE
