@@ -19,11 +19,12 @@ from .neural_training import GAMES,state_digest
 from .palette_learning import canonical_rgb,_trace
 from .reasoning_artifacts import ReasoningArtifacts
 from .storage import canonical
+from .replay import Transition,MAX_TRANSITIONS,MAX_BYTES
 from .transfer_probe import VARIANTS
 from .visual_robustness import scope as base_scope,_collect,_evaluate
 
 KIND="foreground-relative-v1"
-ARMS=("relative","canonical","plain","initial","random")
+ARMS=("relative","canonical","plain","initial","initial-relative","initial-canonical","random")
 REPRESENTATIONS=("relative","canonical","plain")
 
 
@@ -95,12 +96,20 @@ class RelativeTrainer(DQNTrainer):
 
 
 def _digest_tensor(tensor):
-    return sha256(tensor.contiguous().numpy().tobytes()).hexdigest()
+    # Canonical numeric encoding avoids a NumPy dependency or native byte order.
+    return sha256(canonical(tensor.reshape(-1).tolist()).encode()).hexdigest()
 
 
 def collisions(rows):
     """Training-only empirical alias diagnostics, not hidden state labels."""
+    if (type(rows) not in (list,tuple) or not 1<=len(rows)<=MAX_TRANSITIONS
+            or any(not isinstance(t,Transition) or t.reward_source!="native" or t.reward is None
+                   or type(t.reward) not in (int,float) or not -1e6<=t.reward<=1e6
+                   or type(t.terminal) is not bool for t in rows)
+            or sum(len(t.before)+len(t.after) for t in rows)>MAX_BYTES):
+        raise ValueError("Invalid native alias diagnostic input")
     cache={}
+    rgb_states={a:defaultdict(set) for a in REPRESENTATIONS}
     states={a:defaultdict(set) for a in REPRESENTATIONS}
     outcomes={a:defaultdict(set) for a in REPRESENTATIONS}
     rewards={a:defaultdict(set) for a in REPRESENTATIONS}
@@ -117,11 +126,13 @@ def collisions(rows):
         exact.add(before)
         for a in REPRESENTATIONS:
             states[a][x[a]].add(before)
+            rgb_states[a][x[a]].add(x["plain"])
             k=(x[a],t.action)
             rewards[a][k].add((t.reward,t.terminal))
             outcomes[a][k].add((t.reward,t.terminal,y[a]))
     return dict(raw_before_frames=len(exact),representations={
         a:dict(distinct_states=len(states[a]),aliased_states=sum(len(v)>1 for v in states[a].values()),
+               additional_rgb_alias_groups=sum(len(v)>1 for v in rgb_states[a].values()),
                distinct_state_actions=len(outcomes[a]),
                conflicting_reward_terminal=sum(len(v)>1 for v in rewards[a].values()),
                conflicting_successor_outcomes=sum(len(v)>1 for v in outcomes[a].values()))
@@ -153,7 +164,8 @@ def _build(spec,root):
         scratch=root/str(i)
         rows,training,size=_collect(rep,scratch/"source")
         keys=capabilities_for(GAMES[rep["game"]][0]).keys
-        policies={a:RelativePolicy(keys,rep["seed"],a if a!="initial" else "plain")
+        inputs={"initial":"plain","initial-relative":"relative","initial-canonical":"canonical"}
+        policies={a:RelativePolicy(keys,rep["seed"],inputs.get(a,a))
                   for a in ARMS if a!="random"}
         initial=state_digest(policies["initial"])
         if any(state_digest(p)!=initial for p in policies.values()):
@@ -212,7 +224,7 @@ def evaluate(root,ident,*,authorize=False):
                 if v!="identity" and _trace(report,"random")!=_trace(variants["identity"],"random"):
                     raise ValueError("Relative variation changed random native trace")
                 if v=="palette-cycle" and any(_trace(report,a)!=_trace(variants["identity"],a)
-                                              for a in ("relative","canonical")):
+                                              for a in ("relative","canonical","initial-relative","initial-canonical")):
                     raise ValueError("Permutation-invariant policy trace differs")
                 frames={r["initial_frame"] for r in report["results"]["random"]}
                 report.update(train_overlap=len(frames&{r["initial_frame"] for r in record["training"]}),

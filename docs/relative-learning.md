@@ -11,8 +11,10 @@ one centroid, and color may be an essential cue. Native PNGs, rewards,
 action keys and evidence remain unchanged.
 
 All learned arms start with identical numeric weights and receive the
-same verified random native replay and sampled minibatches. Training-only
-diagnostics count distinct encoded states, raw PNG aliases, distinct
+same verified random native replay and sampled minibatches. Separate untrained
+controls for every representation distinguish input-dependent initial behavior
+from learning. Training-only
+diagnostics count distinct encoded states, raw PNG aliases, additional aliases between distinct resized RGB tensors, distinct
 state-actions and conflicting observed reward/terminal or successor
 outcomes. Conflicts can also reflect partial observability, stochastic
 dynamics, or resizing; they are not hidden-state labels. Frozen evaluation

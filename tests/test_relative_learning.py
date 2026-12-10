@@ -60,3 +60,26 @@ def test_relative_native_matched(tmp_path):
 def test_invalid_seeds(seeds):
     with pytest.raises(ValueError):
         rel.scope("stages",2,4,2,seeds)
+
+
+def test_alias_diagnostics_distinguish_raw_and_encoded_collisions():
+    from io import BytesIO
+    from PIL import Image
+    from cvplay.replay import Transition
+    def png(color):
+        im=Image.new("RGB",(24,24),(0,0,0))
+        im.paste(color,(5,5,9,9))
+        buf=BytesIO()
+        im.save(buf,format="PNG")
+        return buf.getvalue()
+    a,b=png((255,0,0)),png((0,255,0))
+    rows=[Transition("0"*32,0,a,a,"a",1.,"native",True),
+          Transition("1"*32,0,b,b,"a",-1.,"native",True)]
+    result=rel.collisions(rows)["representations"]
+    assert result["plain"]["distinct_states"]==2
+    assert result["plain"]["additional_rgb_alias_groups"]==0
+    for name in ("canonical","relative"):
+        assert result[name]["additional_rgb_alias_groups"]==1
+        assert result[name]["conflicting_reward_terminal"]==1
+    with pytest.raises(ValueError):
+        rel.collisions([Transition("0"*32,0,a,a,"a",None,"visual_proxy",False)])
