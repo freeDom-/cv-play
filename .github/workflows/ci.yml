@@ -266,3 +266,28 @@ jobs:
                       train_overlap=report["train_holdout_overlap"],
                       dev_overlap=report["development_holdout_overlap"]),sort_keys=True))
           PY
+
+      - name: Extended research multi-seed smoke experiment
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from cvplay.research_run import ResearchRun
+          with TemporaryDirectory() as root:
+              run=ResearchRun.create(Path(root)/"research",game="stages",algorithm="double",
+                  checkpoints=[8,16],steps=16,updates=2,repetitions=2,evaluation_episodes=4,seed=7)
+              while run.overview()["state"]=="created":
+                  run.advance()
+              result=run.advance(holdout=True)
+              assert result["holdout_evaluated"] and not result["promotion"]
+              print("EXTENDED_RESEARCH "+json.dumps(dict(spec=result["spec"],seconds=result["seconds"],
+                  aggregate=result["aggregate"],training=[dict(repetition=r["repetition"],
+                    stages=[{k:v for k,v in s.items() if k!="development"} |
+                            {"development":s["development"]["summary"]} for s in r["stages"]])
+                    for r in result["training"]],
+                  holdout=[dict(repetition=r["repetition"],stages=[dict(episode=s["episode"],
+                      holdout=s["holdout"]["summary"],train_overlap=s["train_overlap"],
+                      development_overlap=s["development_overlap"]) for s in r["stages"]])
+                      for r in result["holdout"]]),sort_keys=True))
+          PY

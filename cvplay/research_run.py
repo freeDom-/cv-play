@@ -68,6 +68,8 @@ def scope(game,algorithm,checkpoints,steps,updates,repetitions,evaluation_episod
                 collection="shared-random-rolling-whole-episode",arms=list(ARMS),
                 max_training_actions=checkpoints[-1]*steps*repetitions,
                 max_evaluation_actions=steps*evaluation_episodes*repetitions*len(checkpoints)*len(ARMS)*2,
+                max_reconstruction_actions=(checkpoints[-1]+evaluation_episodes*len(checkpoints)*len(ARMS))*steps*repetitions,
+                max_persisted_payload_bytes=repetitions*(2+3*len(checkpoints))*MAX_REPORT_BYTES,
                 holdout_used_for_selection=False)
 
 
@@ -98,6 +100,10 @@ def _seeds(spec,repetition,split):
 
 def _evaluate(spec,repetition,policies,split,*,cancelled=None):
     factory,goal=GAMES[spec["game"]]
+    caps=capabilities_for(factory)
+    if (split not in ("development","holdout") or caps.describe()!=spec["capabilities"]
+            or set(policies)!=set(ARMS)-{"random"} or any(p.keys!=caps.keys for p in policies.values())):
+        raise ValueError("Invalid frozen research evaluation scope")
     before={a:state_digest(p) for a,p in policies.items()}
     rows={a:[] for a in ARMS}
     for i,seed in enumerate(_seeds(spec,repetition,split)):
@@ -135,6 +141,7 @@ def _build(spec,repetition,*,cancelled=None,progress=None):
     stages,frozen=[],[]
     train_frames=set()
     controls=None
+    horizon=3 if spec["algorithm"] in ("multistep","prioritized","noisy") else 1
     for index,episode_seed in enumerate(_seeds(spec,repetition,"train"),1):
         cancellation_point(cancelled)
         if progress is not None:
@@ -153,10 +160,10 @@ def _build(spec,repetition,*,cancelled=None,progress=None):
         if size>MAX_BYTES or len(batch)>MAX_TRANSITIONS:
             raise ValueError("One research episode exceeds replay budget")
         while replay and (replay_count+len(batch)>MAX_TRANSITIONS or replay_bytes+size>MAX_BYTES):
-            old,old_size=replay.popleft()
+            old,old_size,_=replay.popleft()
             replay_count-=len(old)
             replay_bytes-=old_size
-        replay.append((batch,size))
+        replay.append((batch,size,episode_windows(batch,horizon=horizon)))
         replay_count+=len(batch)
         replay_bytes+=size
         collected+=len(batch)
@@ -164,9 +171,10 @@ def _build(spec,repetition,*,cancelled=None,progress=None):
         train_frames.add(row["initial_frame"])
         history.update(canonical(dict(row,trajectory=[{k:v for k,v in t.describe().items() if k!="session"}
                                                      for t in batch])).encode()+b"\n")
-        rows=[t for episode,_ in replay for t in episode]
-        horizon=3 if spec["algorithm"] in ("multistep","prioritized","noisy") else 1
-        windows=tuple(w for episode,_ in replay for w in episode_windows(episode,horizon=horizon))
+        rows=[t for episode,_,_ in replay for t in episode]
+        windows=tuple(w for _,_,group in replay for w in group)
+        if len(rows)!=replay_count or len(windows)!=len(rows):
+            raise ValueError("Research replay window accounting differs")
         for _ in range(spec["updates"]):
             cancellation_point(cancelled)
             ids=[rng.randrange(len(rows)) for _ in range(BATCH)]
@@ -248,7 +256,7 @@ class ResearchRun:
         return run
 
     def _read(self,db):
-        meta=db.execute("SELECT CASE WHEN length(CAST(spec AS BLOB))<=? THEN spec END,checksum,state FROM run WHERE id=1",(MAX_META,)).fetchone()
+        meta=db.execute("SELECT CASE WHEN length(CAST(spec AS BLOB))<=? THEN spec END,checksum,CASE WHEN length(state)<=32 THEN state END FROM run WHERE id=1",(MAX_META,)).fetchone()
         if not meta or meta[2] not in STATES:
             raise ValueError("Invalid research state")
         spec=_spec(_decode(meta[0],meta[1],MAX_META))
@@ -259,9 +267,12 @@ class ResearchRun:
                 or (len(ids)==spec["repetitions"])!=(state in ("ready","running-holdout","failed-holdout","complete"))
                 or held!=(ids if state=="complete" else [])):
             raise ValueError("Research repetition boundaries differ")
-        expected=len(ids)*len(spec["checkpoints"])*3
-        if db.execute("SELECT COUNT(*) FROM weights").fetchone()[0]!=expected:
+        expected={(i,e,a) for i in ids for e in spec["checkpoints"] for a in ARMS if a!="random"}
+        if db.execute("SELECT COUNT(*) FROM weights").fetchone()[0]!=len(expected):
             raise ValueError("Research checkpoint boundaries differ")
+        actual=set(db.execute("SELECT repetition,episode,CASE WHEN length(arm)<=16 THEN arm END FROM weights"))
+        if actual!=expected:
+            raise ValueError("Research checkpoint identities differ")
         return spec,state,ids
 
     def overview(self):
@@ -270,21 +281,29 @@ class ResearchRun:
             spec,state,ids=self._read(db)
         return dict(state=state,completed=len(ids),total=spec["repetitions"],game=spec["game"],algorithm=spec["algorithm"])
 
-    def _reports(self,db,table,ids):
+    def _reports(self,db,table,ids,spec):
         if table not in ("reports","holdout"):
             raise ValueError("Invalid research report table")
         rows=db.execute(f"SELECT repetition,CASE WHEN length(CAST(report AS BLOB))<=? THEN report END,checksum FROM {table} ORDER BY repetition LIMIT 11",(MAX_REPORT_BYTES,)).fetchall()
         if [r[0] for r in rows]!=ids:
             raise ValueError("Research reports missing")
-        return [_decode(raw,check,MAX_REPORT_BYTES) for _,raw,check in rows]
+        reports=[_decode(raw,check,MAX_REPORT_BYTES) for _,raw,check in rows]
+        if any(type(r) is not dict or r.get("repetition")!=i or type(r.get("stages")) is not list
+               or len(r["stages"])!=len(spec["checkpoints"])
+               or any(type(s) is not dict or s.get("episode")!=e for s,e in zip(r["stages"],spec["checkpoints"]))
+               for i,r in zip(ids,reports)):
+            raise ValueError("Research report boundaries differ")
+        return reports
 
     def status(self):
         with closing(self.connect()) as db:
             db.execute("BEGIN")
             spec,state,ids=self._read(db)
-            reports=self._reports(db,"reports",ids)
+            reports=self._reports(db,"reports",ids,spec)
             times=[r[0] for r in db.execute("SELECT seconds FROM reports ORDER BY repetition")]
-            holdout=self._reports(db,"holdout",ids) if state=="complete" else None
+            if any(type(s) not in (int,float) or not math.isfinite(s) or s<0 for s in times):
+                raise ValueError("Invalid research duration")
+            holdout=self._reports(db,"holdout",ids,spec) if state=="complete" else None
         return dict(spec=spec,state=state,completed=len(ids),total=spec["repetitions"],
                     training=reports,seconds=times,holdout=holdout,
                     aggregate=aggregate(holdout) if holdout else None,
@@ -302,6 +321,11 @@ class ResearchRun:
                 raise ValueError("Research phase unavailable")
             spec=current["spec"]
             allocation=admission(spec,memory_mib)
+            # Admission is a conservative estimate, not a reservation/quota.
+            required=spec["max_persisted_payload_bytes"]+512*1024**2
+            if shutil.disk_usage(self.root).free<required:
+                raise ValueError("Insufficient research checkpoint disk space")
+            allocation=dict(allocation,workspace_required_bytes=required)
             if cancelled is not None and cancelled():
                 return dict(current,cancelled=True,allocation=allocation)
             claim="running-holdout" if holdout else "running-training"
@@ -355,6 +379,7 @@ class ResearchRun:
                     raw,check=_encode(report,MAX_REPORT_BYTES)
                     with closing(self.connect(True)) as db,db:
                         db.execute("BEGIN IMMEDIATE")
+                        cancellation_point(cancelled)
                         db.execute("INSERT INTO reports VALUES (?,?,?,?)",(index,raw,check,time.monotonic()-started))
                         for stage,group in zip(report["stages"],policies):
                             for arm,p in group.items():

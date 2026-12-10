@@ -27,7 +27,9 @@ optimizer recovery. Holdout reconstructs all training and development
 and checks every numeric checkpoint before accessing any holdout seed;
 this can be expensive. A failed/interrupted holdout is not retried.
 Durable timing is measured separately from deterministic evidence.
-Resource estimates are not hard quotas. This path is CPU-only; CUDA
+Resource estimates are not hard quotas. Scope reports separate training,
+development/holdout and reconstruction action bounds plus a conservative
+persisted-payload estimate; workspace admission includes a disk reserve. This path is CPU-only; CUDA
 acceleration and noisy-policy collection remain separate tasks. Descriptive
 normal-approximation intervals summarize paired seed-level differences,
 not independent individual episodes; small repetitions are not conclusive.
