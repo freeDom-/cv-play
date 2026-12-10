@@ -14,10 +14,11 @@ from torch.nn import functional as F
 from .actions import capabilities_for
 from .algorithms import create_algorithm
 from .dqn import DQNTrainer, BATCH
-from .neural import ENCODER, encode_png, export_parameters, restore_parameters
+from .neural import ENCODER, encode_png, export_parameters, restore_parameters, validate_seed
 from .neural_training import GAMES, state_digest
 from .reasoning_artifacts import ReasoningArtifacts
 from .replay import MAX_BYTES, MAX_TRANSITIONS
+from .core import MAX_FRAME_BYTES
 from .semantic_memory import digest
 from .storage import canonical
 from .visual_robustness import scope as base_scope, _collect, _evaluate, view
@@ -39,7 +40,7 @@ def scope(game, pretrain_episodes, episodes, steps, pretrain_updates, updates, s
     spec.update(pretrain_episodes=pretrain_episodes,pretrain_updates=pretrain_updates,
                 pretrain_seeds=list(range(120000,120000+pretrain_episodes)),
                 training_seeds=list(range(121000,121000+episodes)),
-                seeds=SEEDS,training_views=list(VIEWS),holdout_variants=["identity"],
+                seeds={k:list(v) for k,v in SEEDS.items()},training_views=list(VIEWS),holdout_variants=["identity"],
                 encoder=ENCODER,objective="contrastive-temporal-pixel-inverse-v1",
                 arms=list(ARMS),checkpoints=sorted({max(1,updates//2),updates}))
     return spec
@@ -59,17 +60,23 @@ def _contrastive(z, other, x):
 
 def pretrain(policy, examples, *, updates, seed):
     """Examples are (before PNG, action key, after PNG), never reward labels."""
+    validate_seed(seed)
     if (str(policy.device)!="cpu" or type(updates) is not int or not 1<=updates<=64
             or not isinstance(examples,(list,tuple)) or not 1<=len(examples)<=MAX_TRANSITIONS
-            or any(not isinstance(e,tuple) or len(e)!=3 or e[1] not in policy.keys for e in examples)
+            or any(not isinstance(e,tuple) or len(e)!=3 or e[1] not in policy.keys
+                   or any(type(png) is not bytes or not 1<=len(png)<=MAX_FRAME_BYTES
+                          for png in (e[0],e[2])) for e in examples)
             or sum(len(e[0])+len(e[2]) for e in examples)>MAX_BYTES):
         raise ValueError("Invalid self-supervised input")
+    # Validate every frame before any optimizer step, including unsampled rows.
+    inputs=[(encode_png(x),key,encode_png(y)) for x,key,y in examples]
     encoder=policy.network.encoder
     n=len(policy.keys)
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(seed)
-        predictor=nn.Sequential(nn.Linear(32+n,64),nn.ReLU(),nn.Linear(64,3*6*6))
-        inverse=nn.Linear(64,n)
+        predictor=nn.Sequential(nn.Linear(32+n,64,device="cpu",dtype=torch.float32),nn.ReLU(),
+                                nn.Linear(64,3*6*6,device="cpu",dtype=torch.float32))
+        inverse=nn.Linear(64,n,device="cpu",dtype=torch.float32)
     parameters=list(encoder.parameters())+list(predictor.parameters())+list(inverse.parameters())
     optimizer=torch.optim.Adam(parameters,lr=.003)
     rng=random.Random(seed)
@@ -77,9 +84,9 @@ def pretrain(policy, examples, *, updates, seed):
     encoder.train()
     try:
         for _ in range(updates):
-            batch=[examples[rng.randrange(len(examples))] for _ in range(BATCH)]
-            x=torch.stack([encode_png(e[0]) for e in batch])
-            y=torch.stack([encode_png(e[2]) for e in batch])
+            batch=[inputs[rng.randrange(len(inputs))] for _ in range(BATCH)]
+            x=torch.stack([e[0] for e in batch])
+            y=torch.stack([e[2] for e in batch])
             augmented=torch.stack([view(v,rng.choice(VIEWS)) for v in x])
             a=torch.tensor([policy.keys.index(e[1]) for e in batch],dtype=torch.long)
             z,zy=encoder(x),encoder(y)
@@ -116,7 +123,7 @@ def _build(spec,root):
         raise ValueError("Initial representation weights differ")
     head=export_parameters(policies["pretrained"].network.head)
     checkpoint=pretrain(policies["pretrained"],[(t.before,t.action,t.after) for t in prior],
-                        updates=spec["pretrain_updates"],seed=spec["seed"]+1)
+                        updates=spec["pretrain_updates"],seed=(spec["seed"]+1)%1000000001)
     if export_parameters(policies["pretrained"].network.head)!=head:
         raise ValueError("Pretraining changed the Q head")
     # Verify numeric encoder round-trip before initializing target networks.
@@ -126,6 +133,7 @@ def _build(spec,root):
     trainers={a:DQNTrainer(policies[a]) for a in ("pretrained","scratch")}
     rng=random.Random(spec["seed"])
     stages,frozen=[],[]
+    controls=None
     for step in range(1,spec["updates"]+1):
         batch=[dataset[rng.randrange(len(dataset))] for _ in range(BATCH)]
         for t in trainers.values():
@@ -143,6 +151,10 @@ def _build(spec,root):
         if any(m["optimizer_steps"]!=step for m in metrics.values()):
             raise ValueError("Downstream update counts differ")
         development=_evaluate(spec,snapshot,"development","identity",root/f"dev-{step}",arms=ARMS)
+        current={a:development["results"][a] for a in ("initial","random")}
+        if controls is not None and current!=controls:
+            raise ValueError("Frozen development controls differ")
+        controls=current
         stages.append(dict(step=step,metrics=metrics,development=development))
         frozen.append(snapshot)
     return dict(scope=spec,pretraining=prior_rows,training=rows,pretraining_bytes=prior_bytes,
@@ -181,8 +193,13 @@ def evaluate(root,ident,*,authorize=False):
             raise ValueError("Representation training/development reconstruction differs")
         pre_frames={r["initial_frame"] for r in stored["pretraining"]}
         train_frames={r["initial_frame"] for r in stored["training"]}
+        controls=None
         for stage,policies in zip(stored["stages"],frozen):
             holdout=_evaluate(spec,policies,"holdout","identity",scratch/f"holdout-{stage['step']}",arms=ARMS)
+            current={a:holdout["results"][a] for a in ("initial","random")}
+            if controls is not None and current!=controls:
+                raise ValueError("Frozen holdout controls differ")
+            controls=current
             frames={r["initial_frame"] for r in holdout["results"]["random"]}
             dev={r["initial_frame"] for r in stage["development"]["results"]["random"]}
             reports.append(dict(stage,holdout=holdout,pretrain_holdout_overlap=len(pre_frames&frames),

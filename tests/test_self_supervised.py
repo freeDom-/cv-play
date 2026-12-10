@@ -54,3 +54,18 @@ def test_matched_encoder_experiment(tmp_path):
 def test_bounds(pre,updates):
     with pytest.raises(ValueError):
         ssl.scope("stages",pre,2,4,updates,4,7)
+
+
+def test_scope_mutation_does_not_change_seed_protocol():
+    first=ssl.scope("stages",2,2,4,2,4,7)
+    first["seeds"]["holdout"].clear()
+    assert len(ssl.scope("stages",2,2,4,2,4,7)["seeds"]["holdout"])==4
+
+
+def test_invalid_pretraining_frame_fails_before_weight_change():
+    from cvplay.neural import NeuralPolicy
+    policy=NeuralPolicy(("a","b"),7)
+    initial=policy.export_state()
+    with pytest.raises(ValueError):
+        ssl.pretrain(policy,[(b"invalid","a",b"invalid")],updates=1,seed=8)
+    assert policy.export_state()==initial
