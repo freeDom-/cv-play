@@ -376,4 +376,4 @@ All feature PRs #118–122 were reviewed, passed seven CI jobs and merged with i
 
 ## v0.18.0 release candidate — provisional
 
-Feature PRs #124–128 implemented and reviewed; final integrated CI, merge identities and measured results remain pending. See [draft release notes](releases/v0.18.0.md). The release gate remains closed until evidence and preceding release publication are verified.
+Feature PRs #124–128 reviewed and all 35 PR CI jobs passed. #124–127 merged with identical tested trees; #128 awaits its final duplicate push neural CPU job. v0.17.0 published. Integrated #128 neural CPU: 222 passed, three skipped; standalone reports reproduce the earlier measurements. Independent adaptive exploration collected more positive training terminals but did not outperform uniform holdout rewards, with zero positive holdout terminals. See [draft release notes](releases/v0.18.0.md). Final release gate remains closed until #128 merge and release CI.
