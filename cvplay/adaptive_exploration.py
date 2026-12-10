@@ -61,7 +61,9 @@ def scope(game,episodes,steps,updates,seed,repetition=0):
         repetition=repetition,arms=list(ARMS),training_views=["identity"],
         holdout_variants=["identity"],collection="paired-native-online",
         horizon=HORIZON,lookback=LOOKBACK,updates_per_episode=updates,
-        checkpoints=sorted({4,episodes//2,episodes}),selection="none")
+        checkpoints=sorted({4,episodes//2,episodes}),
+        max_actions_per_arm=episodes*steps,max_replay_bytes_per_arm=MAX_BYTES,
+        selection="none")
     return spec
 
 
@@ -100,6 +102,8 @@ class Arm:
         self.windows.extend(windows)
         self.bytes+=extra
         success=batch[-1].terminal and sum(t.reward for t in batch)>0
+        if success!=(row["terminal"] and row["reward"]>0):
+            raise ValueError("Adaptive episode success differs from native return")
         self.successes.append(success)
         for _ in range(spec["updates_per_episode"]):
             indices=[int(self.sample_rng.random()*len(self.windows)) for _ in range(BATCH)]
