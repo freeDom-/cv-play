@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.16.0 adds multi-seed dueling validation, global palette-invariant neural inputs, strategic frontier exploration, extended public reference evaluation and managed local validation workflows. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.17.0 adds foreground-relative visual representations, balanced multi-source encoders, persistent experience retrieval, few-shot target adaptation and managed transfer validation. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -162,6 +162,10 @@ cv-play analyze SESSION_ID
 ```
 
 Use the same `--profile` as the original session. Logs may contain sensitive screen content; store them locally and do not publish them without reviewing them. Per-session recording size is capped, but there is no global retention policy yet. Existing evidence databases are migrated automatically to add reward provenance. Monitor disk usage across repeated runs.
+
+## Transfer research
+
+See [transfer validation and dashboard](docs/transfer-dashboard.md), [foreground-relative representations](docs/relative-learning.md), [multi-source encoders](docs/multisource-encoder.md), [persistent retrieval](docs/transfer-retrieval.md) and [few-shot adaptation](docs/few-shot-adaptation.md). These are bounded research comparisons, not evidence of arbitrary-game mastery.
 
 ## Architecture and status
 
@@ -508,3 +512,7 @@ See [visual robustness](docs/visual-robustness.md), [self-supervised encoders](d
 ### Learning reliability in v0.16.0
 
 See [dueling validation](docs/dueling-validation.md), [palette learning](docs/palette-learning.md), [strategic learning](docs/strategic-learning.md), [extended reference evaluation](docs/extended-reference.md), and [reference dashboard](docs/reference-dashboard.md). See [v0.16.0 release notes](docs/releases/v0.16.0.md) for measured outcomes and limitations.
+
+### Transferable representations in v0.17.0
+
+See [foreground-relative representations](docs/relative-learning.md), [multi-source encoders](docs/multisource-encoder.md), [persistent retrieval](docs/transfer-retrieval.md), [few-shot adaptation](docs/few-shot-adaptation.md), and [transfer validation dashboard](docs/transfer-dashboard.md). See [v0.17.0 release notes](docs/releases/v0.17.0.md) for measured evidence and negative transfer outcomes.

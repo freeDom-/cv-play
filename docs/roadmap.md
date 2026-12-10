@@ -620,3 +620,5 @@ no automatic selection or qualification.
 separate reserved target adapters, disjoint repetition seeds, reconstruction of
 all source/target evidence before any holdout, native paired visual-variant
 metrics and managed report export. No automatic promotion.
+
+#118–122 are merged after dedicated review and all seven CI jobs, with identical tested trees. [v0.17.0 measured release notes](releases/v0.17.0.md) record source representation diagnostics, negative transfer and zero positive target terminals. #123 retains a separate reviewed CI and publication gate. Next research should focus on useful learning rather than automatic transfer promotion; source pretraining alone has not established target sample-efficiency gains.
