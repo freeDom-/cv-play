@@ -37,7 +37,7 @@ def scope(sources,target,episodes,steps,updates,seed,kind):
             or any(type(g) is not str or g not in GAMES_ALLOWED for g in sources)
             or len(set(sources))!=2 or type(target) is not str
             or target not in GAMES_ALLOWED or target in sources
-            or kind not in ("plain","relative")
+            or type(kind) is not str or kind not in ("plain","relative")
             or type(episodes) is not int or not 2<=episodes<=16
             or type(steps) is not int or not 1<=steps<=64
             or type(updates) is not int or not 1<=updates<=64
@@ -153,12 +153,12 @@ def _probe(encoder,rows,kind):
         temporal=F.cosine_similarity(z,encoder(y),dim=1)
         similarity=norm@norm.T
         mask=~torch.eye(len(pairs),dtype=torch.bool,device="cpu")
-        return dict(distinct_raw_inputs=len(exact),probed_inputs=len(pairs),
+        return dict(distinct_resized_rgb_inputs=len(exact),probed_inputs=len(pairs),
                     zero_embeddings=int((z.norm(dim=1)==0).sum().item()),
                     mean_embedding_std=float(z.std(dim=0,unbiased=False).mean().item()),
                     augmentation_cosine=float(positive.mean().item()),
                     temporal_cosine=float(temporal.mean().item()),
-                    unrelated_cosine=float(similarity[mask].mean().item()) if mask.any().item() else None)
+                    distinct_input_cosine=float(similarity[mask].mean().item()) if mask.any().item() else None)
 
 
 def _build(spec,root):
