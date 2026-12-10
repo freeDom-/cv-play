@@ -651,3 +651,8 @@ per-episode contexts, and representation-specific frozen controls.
 #127 adds [longer-budget adaptive exploration](adaptive-exploration.md),
 uniform and fixed frontier controls, a completed-native-training-only
 success-rate epsilon floor, and matched optimizer/episode budgets.
+
+#128 adds [independent learning validation and dashboard](learning-validation-dashboard.md),
+fresh seed bands for the online exploration comparison, all-run reconstruction
+before holdout, descriptive per-game repetition ranges and actual resource costs.
+The success-aware and causal-context studies retain separate comparison results.
