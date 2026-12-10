@@ -19,7 +19,8 @@ cv-play --profile .cv-play/research research-status > research.json
 ```
 
 The optional CPU memory estimate can be set for training/holdout. The
-dashboard displays per-repetition native summaries, sample/collection
+dashboard displays a native-return checkpoint chart across completed
+repetitions, per-repetition native summaries, sample/collection
 costs, aggregate paired differences and compatible completed-run
 comparisons. Export JSON contains the configuration and compact summaries;
 the CLI status command exports detailed per-seed reports. The service

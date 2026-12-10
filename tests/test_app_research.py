@@ -63,3 +63,16 @@ def test_research_http_boundary(tmp_path,monkeypatch):
         assert request(server,"GET",route,headers={"Host":"attacker.example"})[0]==403
         assert request(server,"POST",route,{},headers={"Origin":"http://evil.example"})[0]==403
         assert request(server,"GET",route)[0]==200
+
+
+def test_research_cli_create_and_status(tmp_path,capsys):
+    pytest.importorskip("torch")
+    import json
+    from cvplay.cli import main
+    path=str(tmp_path/"cli")
+    main(["--profile",path,"research-create","--game","stages","--algorithm","double",
+          "--checkpoints","2","--steps","4","--updates","1","--repetitions","1",
+          "--evaluation-episodes","4"])
+    assert json.loads(capsys.readouterr().out)["state"]=="created"
+    main(["--profile",path,"research-status"])
+    assert json.loads(capsys.readouterr().out)["spec"]["checkpoints"]==[2]

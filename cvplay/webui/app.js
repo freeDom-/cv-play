@@ -237,6 +237,7 @@ async function refreshTraining(){
         $("research-recover").disabled=!!active||!["running-training","failed-training"].includes(row.state);
         $("research-holdout").disabled=!!active||row.state!=="ready";
         $("research-cancel").disabled=!researchJob||!!job?.cancel_requested;
+        drawResearchChart(row);
         const curves=$("research-curves");curves.replaceChildren();
         for(const r of row.repetitions){
             for(const stage of r.stages){
@@ -259,7 +260,7 @@ async function refreshTraining(){
         await compareResearch(generation);
         if(generation!==trainingGeneration)return;
     }
-    if(active&&!$("training").hidden)trainingTimer=setTimeout(guard(refreshTraining),750);
+    if(active)trainingTimer=setTimeout(guard(refreshTraining),750);
 }
 $("refresh-training").addEventListener("click",guard(async()=>{await loadProfiles();await refreshTraining();}));
 $("training-profile").addEventListener("change",guard(async()=>{trainingJob=null;await refreshTraining();}));
@@ -303,8 +304,48 @@ $("active-advance").addEventListener("click",guard(async()=>{if(activeRun){await
 $("active-holdout").addEventListener("click",guard(async()=>{if(activeRun&&confirm("Reproduce every completed game and evaluate all frozen stages on public holdout?")){await api("active-learning/"+activeRun+"/advance",{holdout:true});await refreshTraining();}}));
 $("active-recover").addEventListener("click",guard(async()=>{if(activeRun&&confirm("Discard the incomplete game claim and recover the last completed boundary?")){await api("active-learning/"+activeRun+"/recover",{});await refreshTraining();}}));
 $("active-cancel").addEventListener("click",guard(async()=>{if(activeJob){await api("jobs/"+activeJob+"/cancel",{});await refreshTraining();}}));
+function drawResearchChart(row){
+    const container=$("research-chart");container.replaceChildren();
+    if(!row.repetitions.length)return;
+    const points=row.spec.checkpoints.map((episode,i)=>{
+        const stages=row.repetitions.map(r=>r.stages[i]).filter(Boolean);
+        if(!stages.length)return null;
+        const mean=a=>stages.reduce((sum,s)=>sum+(row.holdout_evaluated?s.holdout:s.development)[a].mean_reward,0)/stages.length;
+        return {episode,candidate:mean("candidate"),plain:mean("plain")};
+    }).filter(Boolean);
+    if(!points.length||points.some(p=>!Number.isFinite(p.candidate)||!Number.isFinite(p.plain)))return;
+    const values=points.flatMap(p=>[p.candidate,p.plain]);
+    const low=Math.min(0,...values),high=Math.max(0,...values);
+    const range=high-low||1;
+    const ns="http://www.w3.org/2000/svg";
+    function el(name,attrs={},text){
+        const node=document.createElementNS(ns,name);
+        for(const [key,value] of Object.entries(attrs))node.setAttribute(key,String(value));
+        if(text!==undefined)node.textContent=text;
+        return node;
+    }
+    const svg=el("svg",{viewBox:"0 0 480 156",width:"100%",role:"img","aria-label":"Mean native return by training checkpoint"});
+    svg.append(el("title",{},"Mean native return across completed repetitions"));
+    const x=i=>points.length===1?260:48+i*400/(points.length-1);
+    const y=v=>14+(high-v)*104/range;
+    svg.append(el("line",{x1:48,x2:448,y1:y(0),y2:y(0),stroke:"currentColor","stroke-opacity":".3"}));
+    svg.append(el("text",{x:42,y:17,"text-anchor":"end","font-size":10,fill:"currentColor"},high.toPrecision(3)));
+    svg.append(el("text",{x:42,y:121,"text-anchor":"end","font-size":10,fill:"currentColor"},low.toPrecision(3)));
+    for(const [arm,dash] of [["candidate",false],["plain",true]]){
+        const color=dash?"var(--muted)":"var(--accent)";
+        const line=el("polyline",{points:points.map((p,i)=>x(i)+","+y(p[arm])).join(" "),fill:"none",stroke:color,"stroke-width":2.5});
+        if(dash)line.setAttribute("stroke-dasharray","5 4");
+        svg.append(line);
+        points.forEach((p,i)=>svg.append(el("circle",{cx:x(i),cy:y(p[arm]),r:3,fill:color})));
+    }
+    points.forEach((p,i)=>svg.append(el("text",{x:x(i),y:139,"text-anchor":"middle","font-size":11,fill:"currentColor"},String(p.episode))));
+    const caption=document.createElement("p");caption.className="muted";
+    caption.textContent=(row.holdout_evaluated?"Holdout":"Development")+" mean native return · candidate (solid), plain DQN (dashed) · episode checkpoints";
+    container.append(svg,caption);
+}
 function researchBody(holdout,all){
-    const value=$("research-memory").value;
+    const field=$("research-memory"),value=field.value;
+    if(!field.checkValidity())throw Error("Enter a memory estimate between 1024 and 65536 MiB.");
     return {holdout,all,memory_mib:value===""?null:Number(value)};
 }
 $("research-form").addEventListener("submit",guard(async()=>{
@@ -325,7 +366,9 @@ $("research-recover").addEventListener("click",guard(async()=>{
 $("research-cancel").addEventListener("click",guard(async()=>{if(researchJob){await api("jobs/"+researchJob+"/cancel",{});await refreshTraining();}}));
 $("research-export").addEventListener("click",guard(async()=>{
     if(!researchRun)return;
-    const row=await api("research/"+researchRun);
+    const selected=researchRun;
+    const row=await api("research/"+selected);
+    if(researchRun!==selected||row.id!==selected)return;
     const url=URL.createObjectURL(new Blob([JSON.stringify(row,null,2)],{type:"application/json"}));
     const a=document.createElement("a");a.href=url;a.download="cv-play-research-"+row.id+".json";a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
