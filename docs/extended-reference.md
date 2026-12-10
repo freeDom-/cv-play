@@ -21,3 +21,8 @@ rows and 120000 estimated total actions are allowed across all games.
 The existing 2 MiB artifact limit still applies, so use fewer games if needed.
 No automatic promotion, arbitrary-game or GPU claim. Public seeds are not
 secret benchmarks. Earlier learning-search artifacts remain valid.
+
+Review: separate per-split width is authoritative; no legacy width is stored
+in the new protocol. Check actual recorded action costs against the declared
+bound before reconstruction, and actual holdout actions afterward. Scratch
+space admission requires at least 512 MiB free, not a hard quota.

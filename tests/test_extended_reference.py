@@ -43,3 +43,15 @@ def test_extended_reference_native_search_and_cost(tmp_path):
     bad=store.save(ext.KIND,payload)
     with pytest.raises(ValueError,match="evidence differs"):
         ext.evaluate(root,bad,authorize=True)
+
+
+def test_invalid_cost_rejected_before_reconstruction(tmp_path,monkeypatch):
+    root=tmp_path/"reference"
+    trained=ext.train(root,games=("racing",),episodes=8,steps=12,repetitions=2)
+    store=ReasoningArtifacts(root)
+    payload=store.load(ext.KIND,trained["artifact"])
+    payload["games"]["racing"]["cost"]["training_actions"]=10**9
+    bad=store.save(ext.KIND,payload)
+    monkeypatch.setattr(ext.learning_search,"_build",lambda *_:pytest.fail("Invalid cost reconstructed"))
+    with pytest.raises(ValueError,match="budget"):
+        ext.evaluate(root,bad,authorize=True)

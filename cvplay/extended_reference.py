@@ -4,6 +4,8 @@ Uses the existing audited candidate selection/reconstruction procedure.
 The older qualification and learning-search artifact schemas are unchanged.
 """
 from pathlib import Path
+import shutil
+import tempfile
 
 from . import resources,learning_search
 from .qualification_v2 import GAMES
@@ -32,6 +34,7 @@ def scope(games,episodes,steps,repetitions,evaluation_episodes):
     widths={"train":episodes,"development":evaluation_episodes,"holdout":evaluation_episodes}
     seeds={split:[base+i*128+j for i in range(repetitions) for j in range(widths[split])]
            for split,base in (("train",180000),("development",100180000),("holdout",200180000))}
+    spec.pop("seeds_per_repetition")
     spec.update(schema_version=2,episodes=episodes,repetitions=repetitions,
                 evaluation_episodes=evaluation_episodes,split_widths=widths,seeds=seeds,
                 configurations=[dict(id=f"e{i:02d}",algorithm=a,hyperparameters=dict(hp))
@@ -45,8 +48,27 @@ def scope(games,episodes,steps,repetitions,evaluation_episodes):
 
 
 def admission(spec,memory_mib=None):
-    return resources.plan(resources.discover(cuda=False),episodes=spec["episodes"],
+    allocation=resources.plan(resources.discover(cuda=False),episodes=spec["episodes"],
                           workers=1,worker_mib=1024,memory_budget_mib=memory_mib,device="cpu")
+    free=shutil.disk_usage(tempfile.gettempdir()).free//(1024**2)
+    if free<512:
+        raise ValueError("Insufficient extended reference scratch space")
+    return dict(allocation,scratch_free_mib=free,min_scratch_mib=512,hard_disk_limit=False)
+
+
+def _validate_cost(payload,spec):
+    games=payload.get("games")
+    if type(games) is not dict or set(games)!=set(spec["games"]):
+        raise ValueError("Invalid extended reference game report")
+    total=0
+    for game in games.values():
+        cost=game.get("cost") if type(game) is dict else None
+        if type(cost) is not dict or set(cost)!={"training_actions","development_actions","optimizer_steps"} or any(
+                type(v) is not int or v<0 for v in cost.values()):
+            raise ValueError("Invalid extended reference cost")
+        total+=cost["training_actions"]+cost["development_actions"]
+    if total>spec["max_train_development_actions"]:
+        raise ValueError("Extended reference measured action budget differs")
 
 
 def train(root,*,games=tuple(GAMES),episodes=8,steps=16,repetitions=2,evaluation_episodes=4,memory_mib=None):
@@ -55,6 +77,7 @@ def train(root,*,games=tuple(GAMES),episodes=8,steps=16,repetitions=2,evaluation
     root=Path(root)
     root.mkdir(parents=True,exist_ok=False)
     payload,_,_=learning_search._build(spec)
+    _validate_cost(payload,spec)
     ident=ReasoningArtifacts(root).save(KIND,payload)
     return dict(artifact=ident,**payload,allocation=allocation)
 
@@ -72,8 +95,11 @@ def evaluate(root,ident,*,authorize=False,memory_mib=None):
     spec=scope(*(old[k] for k in fields))
     if spec!=old:
         raise ValueError("Extended reference scope or runtime differs")
+    _validate_cost(stored,spec)
     allocation=admission(spec,memory_mib)
     report=learning_search.evaluate_stored(stored,spec,ident)
+    if sum(g["holdout_actions"] for g in report["games"].values())>spec["max_holdout_actions"]:
+        raise ValueError("Extended reference holdout action budget differs")
     return dict(report,allocation=allocation,qualification_scope="public-reference-only")
 
 
