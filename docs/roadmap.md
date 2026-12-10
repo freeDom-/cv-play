@@ -544,3 +544,6 @@ CPU budgets and paired seed-level descriptive uncertainty. No CUDA claim.
 #110 exposes the [research dashboard and CLI](research-dashboard.md): managed
 CPU research configurations, single/all repetition jobs, bounded status and
 comparisons, explicit recovery/holdout, compact report export and local boundary tests.
+
+
+#106–110 are merged with reviewed seven-job CI. [v0.15.0 release notes](releases/v0.15.0.md) report both positive and negative measured outcomes. The next cycle should prioritize multi-seed verification of dueling/augmentation, improved palette robustness and strategic learning, not automatic promotion or a universal-game qualification claim. Release #111 retains a separate CI and publication gate.

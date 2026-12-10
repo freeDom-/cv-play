@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.14.0 adds matched active exploration, longer-budget learning curves, reserved adapter and visual variation evaluation, durable active training runs and local dashboard controls. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.15.0 adds matched visual augmentation, self-supervised encoders, advanced DQN ablations, extended multi-seed research and managed dashboard/CLI workflows. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -500,3 +500,7 @@ The new workflows are described in [visual memory](docs/visual-memory.md), [guar
 ### Active learning experiments in v0.14.0
 
 The new workflows are described in [active collection](docs/active-collection.md), [compute-matched learning curves](docs/active-learning.md), [reserved adapter and visual variation probes](docs/active-transfer.md), and [durable active training and dashboard](docs/active-run.md). See [v0.14.0 release notes](docs/releases/v0.14.0.md) for measured evidence and limitations. CPU only for these experiments; no native desktop learning, actual CUDA validation or unseen commercial-game qualification claim.
+
+### Robust visual learning in v0.15.0
+
+See [visual robustness](docs/visual-robustness.md), [self-supervised encoders](docs/self-supervised.md), [advanced DQN ablations](docs/advanced-dqn.md), [extended research](docs/research-run.md), and [research dashboard and CLI](docs/research-dashboard.md). See [v0.15.0 release notes](docs/releases/v0.15.0.md) for measured outcomes and limitations. These workflows are CPU-only; six-genre qualification remains 0/6.
