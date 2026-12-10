@@ -64,6 +64,9 @@ class DQNTrainer:
         self.optimizer=torch.optim.Adam(policy.network.parameters(),lr=learning_rate)
         self.updates=0
 
+    def _encode_pair(self, transition):
+        return encode_png(transition.before), encode_png(transition.after)
+
     def update(self,transitions):
         if not isinstance(transitions,(list,tuple)) or not 1<=len(transitions)<=BATCH:
             raise ValueError("Invalid DQN batch")
@@ -73,8 +76,9 @@ class DQNTrainer:
                     type(t.reward) not in (int,float) or not -1e6<=t.reward<=1e6 or
                     type(t.terminal) is not bool or t.action not in self.policy.keys):
                 raise ValueError("Invalid native DQN transition")
-            before.append(encode_png(t.before))
-            after.append(encode_png(t.after))
+            x_frame,y_frame=self._encode_pair(t)
+            before.append(x_frame)
+            after.append(y_frame)
             actions.append(self.policy.keys.index(t.action))
             rewards.append(t.reward)
             terminal.append(t.terminal)
