@@ -639,3 +639,7 @@ metrics and managed report export. No automatic promotion.
 reward sparsity, exact/resize/history conflict summaries, distinct successful
 trajectory support and bounded explicit read-only source inspection. No
 automatic promotion or new input scope.
+
+#125 adds [success-aware trajectory replay](success-replay.md), matched native
+three-step windows, identical optimizer budgets, explicit sampling mass and
+zero-success exact uniform fallback. No fabricated reward or automatic promotion.
