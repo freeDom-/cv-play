@@ -145,6 +145,15 @@ def _main(argv=None):
     capture.add_argument("--frames", type=int, default=20)
     capture.add_argument("--seconds", type=float, default=10)
     capture.add_argument("--consumer-ms", type=int, default=0)
+    palette=sub.add_parser("palette-learning-train",help="Train global channel canonicalization and color augmentation controls")
+    palette.add_argument("--game",default="stages")
+    palette.add_argument("--episodes",type=int,default=8)
+    palette.add_argument("--steps",type=int,default=16)
+    palette.add_argument("--updates",type=int,default=32)
+    palette.add_argument("--seeds",type=int,nargs="+",default=[7,8,9])
+    palette_eval=sub.add_parser("palette-learning-evaluate",help="Reconstruct all repetitions before palette holdout")
+    palette_eval.add_argument("id")
+    palette_eval.add_argument("--authorize",action="store_true",required=True)
     dueling=sub.add_parser("dueling-validation-train",help="Train matched multi-seed plain, Double and dueling DQN")
     dueling.add_argument("--games",nargs="+",default=["stages","platformer"])
     dueling.add_argument("--episodes",type=int,default=8)
@@ -970,6 +979,22 @@ def _main(argv=None):
         except (ValueError, RuntimeError, OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report, indent=2))
+        return
+    if args.command in ("palette-learning-train","palette-learning-evaluate"):
+        if default_profile:
+            parser.error("Specify a separate --profile for palette learning")
+        try:
+            from .palette_learning import train,evaluate
+            report=(train(args.profile,game=args.game,episodes=args.episodes,steps=args.steps,
+                          updates=args.updates,seeds=args.seeds) if args.command=="palette-learning-train"
+                    else evaluate(args.profile,args.id,authorize=args.authorize))
+        except ModuleNotFoundError as exc:
+            if exc.name=="torch":
+                parser.error("Install cv-play[neural] for palette learning")
+            raise
+        except (ValueError,OSError,RuntimeError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
         return
     if args.command in ("dueling-validation-train","dueling-validation-evaluate"):
         if default_profile:
