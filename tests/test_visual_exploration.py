@@ -68,7 +68,32 @@ def test_reject_remote_and_unrecorded_exploration(tmp_path):
     assert env.closed and not env.actions
 
 
-def test_changed_frame_never_dispatches_stale_exploration(tmp_path):
+@pytest.fixture
+def exploration_clock(monkeypatch):
+    """Use one controllable monotonic clock for capture and scheduling.
+
+    Patch module references, not the global time module: worker-thread
+    synchronization and recording I/O can continue using real time.
+    """
+    from cvplay import capture_stream, core, hybrid
+
+    class Clock:
+        now = 100.0
+
+        def monotonic(self):
+            return self.now
+
+        def sleep(self, seconds):
+            assert seconds >= 0
+            self.now += seconds
+
+    clock = Clock()
+    for module in (capture_stream, core, hybrid):
+        monkeypatch.setattr(module, "time", clock)
+    return clock
+
+
+def test_changed_frame_never_dispatches_stale_exploration(tmp_path, exploration_clock):
     class Changing(Static):
         captures=0
         def observe(self):
@@ -77,11 +102,43 @@ def test_changed_frame_never_dispatches_stale_exploration(tmp_path):
             return Observation.from_image(Image.new("RGB",(80,60),color))
     env=Changing()
     policy=VisualExplorer(env.action_capabilities)
-    result=run_hybrid(env,(),lambda obs:None,seconds=.2,interval_ms=10,
-                      max_age_ms=1000,max_requests=0,recording=Recording(tmp_path),
-                      local_policy=policy)
+    recording=Recording(tmp_path)
+    # Exactly one tick fits the virtual deadline, with both observations
+    # fresh. Real runner scheduling or filesystem delays cannot consume it.
+    result=run_hybrid(env,(),lambda obs:pytest.fail("Unexpected remote proposal"),
+                      seconds=.25,interval_ms=250,max_age_ms=1000,
+                      max_requests=0,recording=recording,local_policy=policy)
     assert env.closed and not env.actions and policy.actions==0
-    assert result["stale_skips"]>0
+    assert env.captures==2 and result["ticks"]==1
+    assert result["stale_skips"]==1 and result["actions"]==0
+    assert result["stop"]=="deadline"
+    events=[json.loads(line) for line in (recording.path/"events.jsonl").read_text().splitlines()]
+    assert not any(e["event"]=="action_request" for e in events)
+
+
+def test_deadline_before_freshness_check_never_dispatches(tmp_path, exploration_clock):
+    env=Static()
+    policy=VisualExplorer(env.action_capabilities)
+    recording=Recording(tmp_path)
+    original=recording.event
+
+    def event(kind, **kwargs):
+        original(kind, **kwargs)
+        if kind=="initial_observation":
+            exploration_clock.sleep(.25)
+
+    recording.event=event
+    # A slow initial recording can legitimately exhaust the deadline
+    # before the second capture. This must not dispatch or count as a
+    # mismatched frame.
+    result=run_hybrid(env,(),lambda obs:pytest.fail("Unexpected remote proposal"),
+                      seconds=.25,interval_ms=250,max_age_ms=1000,
+                      max_requests=0,recording=recording,local_policy=policy)
+    assert env.closed and not env.actions and policy.actions==0
+    assert result["ticks"]==1 and result["actions"]==0
+    assert result["stale_skips"]==0 and result["stop"]=="deadline"
+    events=[json.loads(line) for line in (recording.path/"events.jsonl").read_text().splitlines()]
+    assert not any(e["event"]=="action_request" for e in events)
 
 
 def test_cancellation_after_recorded_request_blocks_dispatch(tmp_path):
