@@ -66,3 +66,13 @@ def test_online_native_matched_budget_and_holdout(tmp_path):
     invalid=ReasoningArtifacts(root).save(ae.KIND,stored)
     with pytest.raises(ValueError,match="evidence differs"):
         ae.evaluate(root,invalid,authorize=True)
+
+
+def test_adaptive_floor_depends_only_on_last_four_completed_episodes():
+    a=[False]*8+[True,False,True,False]
+    b=[True]*8+[True,False,True,False]
+    assert ae.epsilon(12,16,a,adaptive=True)==ae.epsilon(12,16,b,adaptive=True)
+    assert ae.epsilon(12,16,a,adaptive=True)==pytest.approx(.425)
+    spec=ae.scope("platformer",16,24,2,7)
+    assert spec["max_actions_per_arm"]==384
+    assert spec["max_replay_bytes_per_arm"]==ae.MAX_BYTES
