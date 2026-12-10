@@ -51,10 +51,10 @@ jobs:
             ' <<< "$feature" >/dev/null
           done <<'FEATURES'
           124 9358e22835da00df4f4bc9e8163f293621c542c6 PENDING
-          125 17639a02604e1d181ec2d1dfefcc6248b61b4512 PENDING
-          126 9aa44268c4af4568e30c6421d881546b789f7fec PENDING
-          127 05e8eb7d2ced2c7cd5a85a3870926851937c1494 PENDING
-          128 92ea1cda1e936a9c4efa3e56ffe6db330075bf58 PENDING
+          125 d2219aa307fe614e20b557ffc9dd9e6c784cb4d8 PENDING
+          126 d40be7d1ddf9ab25edf061bccaf0f8a0ec088719 PENDING
+          127 6e533b33ebb06d56263bae8a61ad4720158f6c32 PENDING
+          128 fbb6dbec7cd9d82ab3d8e3821c1db4dfdddb0772 PENDING
           FEATURES
           run="$(gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN")"
           jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
