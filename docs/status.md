@@ -364,3 +364,8 @@ PRs #100–104 passed all seven CI jobs and merged. The final reviewed #104 neur
 ## v0.15.0 — Robust visual learning and extended research
 
 PRs #106–110 passed all seven CI jobs, were reviewed and merged with identical tested trees. Reviewed #110 neural CPU CI: 156 passed, three actual CUDA tests skipped. Augmented and dueling DQN each achieve 4/4 Stages positive terminals in separate small single-seed comparisons; augmentation fails the palette cycle, and neither approach solves Platformer in these experiments. Self-supervised pretraining shows no downstream advantage. Two-seed Double versus plain DQN smoke test shows identical paired returns but strong seed dependence. Six-genre learning search remains 0/6. See [measured release notes](releases/v0.15.0.md). Extended CPU research, dashboard and CLI are implemented; maximum budgets, actual CUDA and native gameplay remain unverified.
+
+
+## v0.16.0 — Learning reliability and strategic generalization
+
+PRs #112–116 were reviewed, passed seven CI jobs and merged with identical tested trees. Final #116 neural CPU CI: 173 passed, three actual CUDA tests skipped. Dueling and plain DQN both achieve 12/12 Stages positive terminals, Double 8/12; none solve Platformer. Canonical RGB achieves 12/12 palette trace agreement but zero positives. Frontier exploration finds Workshop training positives but no holdout success. Extended six-genre evaluation produces RPG 4/8 and Strategy 3/8 positives versus random 1/8 each; all development gates fail, 0/6 qualified. No promotion. CPU timeout and bounded HTTP rejection fixes are validated. See [measured release notes](releases/v0.16.0.md); actual native desktop and CUDA remain unverified.

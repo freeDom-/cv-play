@@ -582,3 +582,5 @@ before authorized holdout. No legacy default or artifact scope change.
 existing Training dashboard, with managed bounded phase claims, explicit
 holdout, compact native diagnostics and report export. Whole-phase jobs are
 noncancellable; interrupted claims are not automatically retried.
+
+#112–116 are merged with reviewed seven-job CI. [v0.16.0 measured release notes](releases/v0.16.0.md) document both positive and negative outcomes. Priority remains effective representation and learning, independent multi-seed validation, and native/CUDA testing; visual invariance alone does not qualify a policy. #117 retains its separate reviewed CI and publication gate.

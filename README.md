@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.15.0 adds matched visual augmentation, self-supervised encoders, advanced DQN ablations, extended multi-seed research and managed dashboard/CLI workflows. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.16.0 adds multi-seed dueling validation, global palette-invariant neural inputs, strategic frontier exploration, extended public reference evaluation and managed local validation workflows. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -504,3 +504,7 @@ The new workflows are described in [active collection](docs/active-collection.md
 ### Robust visual learning in v0.15.0
 
 See [visual robustness](docs/visual-robustness.md), [self-supervised encoders](docs/self-supervised.md), [advanced DQN ablations](docs/advanced-dqn.md), [extended research](docs/research-run.md), and [research dashboard and CLI](docs/research-dashboard.md). See [v0.15.0 release notes](docs/releases/v0.15.0.md) for measured outcomes and limitations. These workflows are CPU-only; six-genre qualification remains 0/6.
+
+### Learning reliability in v0.16.0
+
+See [dueling validation](docs/dueling-validation.md), [palette learning](docs/palette-learning.md), [strategic learning](docs/strategic-learning.md), [extended reference evaluation](docs/extended-reference.md), and [reference dashboard](docs/reference-dashboard.md). See [v0.16.0 release notes](docs/releases/v0.16.0.md) for measured outcomes and limitations.
