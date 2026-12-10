@@ -285,7 +285,9 @@ async function refreshTraining(){
             const head=document.createElement("strong");head.textContent=game+" · "+(report.selected?.algorithm||"No complete candidate");
             const cost=document.createElement("small");cost.textContent=(report.cost?.training_actions??0)+" training actions · "+(report.cost?.optimizer_steps??0)+" optimizer steps";
             line.append(head,cost);
-            if(report.holdout){const detail=document.createElement("small");detail.textContent="Holdout: "+report.holdout.map(r=>"candidate "+r.candidate.mean_reward+" / random "+r.random.mean_reward).join(" · ")+" · "+(report.qualified?"qualified":"not qualified");line.append(detail);}
+            const observations=report.holdout||report.development;
+            if(observations?.length){const detail=document.createElement("small");detail.textContent=(report.holdout?"Holdout: ":"Development: ")+observations.map(r=>"candidate "+r.candidate.mean_reward+" / random "+r.random.mean_reward).join(" · ")+(report.holdout?" · "+(report.qualified?"qualified":"not qualified"):"");line.append(detail);}
+            if(report.holdout&&!report.holdout.length){const detail=document.createElement("small");detail.textContent="No complete selected holdout candidate";line.append(detail);}
             results.append(line);
         }
         $("reference-result").textContent=JSON.stringify(row.report||{spec:row.spec},null,2);

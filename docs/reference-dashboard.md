@@ -19,3 +19,8 @@ The dashboard reports candidate selection, native outcomes, optimizer and
 collection costs, and exports a compact JSON report. No raw screenshot or
 checkpoint payload is sent on polling. Existing local-only service limits apply.
 No arbitrary paths, GPU claim, or live control authority.
+
+Review: account for the cooperative lock file when enumerating managed runs,
+verify persisted summary phase and artifact identity, display development
+returns as well as holdout, and explicitly report absent selected candidates.
+Interrupted holdout cannot be reauthorized on the same managed run.

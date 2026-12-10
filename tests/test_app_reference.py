@@ -50,3 +50,33 @@ def test_reference_managed_phases(tmp_path,monkeypatch):
     finally:
         app.close()
         torch.set_num_threads(previous)
+
+
+def test_reference_run_limit_lists_all_managed_runs(tmp_path,monkeypatch):
+    pytest.importorskip("torch")
+    app=Application(tmp_path)
+    try:
+        monkeypatch.setattr(app_reference,"MAX_RUNS",2)
+        ids={app.api("POST",["reference-validation"],BODY)["id"] for _ in range(2)}
+        assert {r["id"] for r in app.api("GET",["reference-validation"],{})["runs"]}==ids
+        with pytest.raises(ValueError,match="limit"):
+            app.api("POST",["reference-validation"],BODY)
+    finally:
+        app.close()
+
+
+def test_interrupted_reference_holdout_is_not_retryable(tmp_path):
+    from contextlib import closing
+    pytest.importorskip("torch")
+    app=Application(tmp_path)
+    try:
+        row=app.api("POST",["reference-validation"],BODY)
+        ident=row["id"]
+        path=app.reference._path(ident)
+        raw,check=app_reference._encode(dict(holdout_evaluated=False,promotion=False,games={}),app_reference.MAX_REPORT)
+        with closing(app.reference._connect(path,True)) as db,db:
+            db.execute("UPDATE run SET state='running-holdout',artifact=?,report=?,report_checksum=? WHERE id=1",("a"*64,raw,check))
+        with pytest.raises(ValueError,match="phase"):
+            app.api("POST",["reference-validation",ident,"advance"],{"holdout":True})
+    finally:
+        app.close()

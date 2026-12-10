@@ -14,7 +14,7 @@ from .app_profiles import IDENT
 from .app_research import available
 from .reasoning_artifacts import DIGEST
 from .storage import canonical
-from .workspace_storage import lease
+from .workspace_storage import lease,LOCK
 
 FIELDS={"games","episodes","steps","repetitions","evaluation_episodes"}
 MAX_RUNS=8
@@ -119,6 +119,10 @@ class DashboardReference:
         out=dict(state=state,spec=spec,artifact=artifact,error=error,promotion=False)
         if detail:
             out["report"]=_decode(report,report_check,MAX_REPORT) if has_report else None
+            if has_report and (type(out["report"]) is not dict or out["report"].get("promotion") is not False
+                    or type(out["report"].get("holdout_evaluated")) is not bool
+                    or state!="complete" and out["report"]["holdout_evaluated"]):
+                raise ValueError("Reference report phase differs")
         return out
 
     def list(self):
@@ -126,7 +130,9 @@ class DashboardReference:
         if not available():
             return dict(available=False,runs=[])
         rows=[]
-        for path in islice(self.root.iterdir(),MAX_RUNS):
+        for path in islice(self.root.iterdir(),MAX_RUNS+1):
+            if len(rows)>=MAX_RUNS:
+                break
             if not IDENT.fullmatch(path.name):
                 continue
             try:
@@ -140,7 +146,7 @@ class DashboardReference:
         with self.jobs.idle(),lease(self.root):
             self._check()
             spec=_scope(body)
-            if sum(1 for _ in islice(self.root.iterdir(),MAX_RUNS+1) if _.name!=".workspace.lock")>=MAX_RUNS:
+            if sum(1 for _ in islice(self.root.iterdir(),MAX_RUNS+1) if _.name!=LOCK)>=MAX_RUNS:
                 raise ValueError("Reference run limit reached")
             ident=uuid.uuid4().hex
             path=self.root/ident
@@ -184,6 +190,9 @@ class DashboardReference:
                             artifact=result["artifact"]
                             summary=_training_summary(result)
                         if (result["scope"]!=spec or result["promotion"] is not False
+                                or result["artifact"]!=artifact
+                                or type(result["holdout_evaluated"]) is not bool
+                                or not holdout and result["holdout_evaluated"]
                                 or type(artifact) is not str or not DIGEST.fullmatch(artifact)):
                             raise ValueError("Reference experiment scope differs")
                         raw,check=_encode(summary,MAX_REPORT)
