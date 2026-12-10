@@ -77,7 +77,10 @@ jobs:
           grep -Fxq 'version = "0.17.0"' "$tmp/pyproject.toml"
           grep -Fxq '__version__ = "0.17.0"' "$tmp/__init__.py"
           test -s "$tmp/v0.17.0.md"
-          ! grep -Fq "DRAFT_PENDING_EVIDENCE" "$tmp/v0.17.0.md"
+          if grep -Fq "DRAFT_PENDING_EVIDENCE" "$tmp/v0.17.0.md"; then
+            echo "Release notes still provisional; refusing publication." >&2
+            exit 1
+          fi
           if gh release view v0.17.0 >/dev/null 2>&1; then
             echo "Release already exists; not modifying it."
             exit 0
