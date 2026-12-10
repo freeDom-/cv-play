@@ -5,7 +5,6 @@ Only completed preceding actions enter the observation context. No future
 frame, reward, reset identity, or simulator state enters policy inputs.
 """
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 import random
 from tempfile import TemporaryDirectory
@@ -14,7 +13,6 @@ import torch
 from torch import nn
 
 from .actions import ActionCapabilities
-from .algorithms import create_algorithm
 from .benchmarks import RandomBaseline
 from .core import Action,Decision
 from .dqn import BATCH,TARGET_INTERVAL,bellman_targets
@@ -107,10 +105,10 @@ class Network(nn.Module):
     def __init__(self,n):
         super().__init__()
         self.encoder=nn.Sequential(
-            nn.Conv2d(3*STACK,8,3,stride=2,padding=1,device="cpu"),nn.ReLU(),
-            nn.Conv2d(8,16,3,stride=2,padding=1,device="cpu"),nn.ReLU(),
-            nn.Flatten(),nn.Linear(16*6*6,32,device="cpu"),nn.ReLU())
-        self.head=nn.Linear(32+(STACK-1)*n,n,device="cpu")
+            nn.Conv2d(3*STACK,8,3,stride=2,padding=1,device="cpu",dtype=torch.float32),nn.ReLU(),
+            nn.Conv2d(8,16,3,stride=2,padding=1,device="cpu",dtype=torch.float32),nn.ReLU(),
+            nn.Flatten(),nn.Linear(16*6*6,32,device="cpu",dtype=torch.float32),nn.ReLU())
+        self.head=nn.Linear(32+(STACK-1)*n,n,device="cpu",dtype=torch.float32)
 
     def forward(self,frames,actions):
         return self.head(torch.cat((self.encoder(frames),actions),dim=1))
@@ -284,8 +282,9 @@ def _build(spec,root):
                          policy_sha256=state_digest(t.policy),
                          parameters=sum(p.numel() for p in t.policy.network.parameters()))
                  for a,t in trainers.items()}
-        if len({m["parameters"] for m in metrics.values()})!=1:
-            raise ValueError("Causal parameter budgets differ")
+        if (len({m["parameters"] for m in metrics.values()})!=1
+                or any(m["updates"]!=step or m["sampled"]!=step*BATCH for m in metrics.values())):
+            raise ValueError("Causal parameter or optimizer budgets differ")
         development=_evaluate(spec,snapshots,"development",root/f"dev-{step}")
         current={a:development["results"][a] for a in ARMS if a not in LEARNERS}
         if controls is not None and current!=controls:
