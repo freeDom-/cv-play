@@ -89,18 +89,18 @@ def scope(game, episodes, steps, updates, seed):
                 collection="shared-seeded-random", selection="none")
 
 
-def _evaluate(spec, policies, split, variant, root):
+def _evaluate(spec, policies, split, variant, root, *, arms=ARMS):
     factory, goal = GAMES[spec["game"]]
     if variant != "identity":
         factory = variant_factory(factory, variant)
     caps=capabilities_for(factory)
-    if (caps.describe()!=spec["capabilities"] or set(policies)!=set(ARMS)-{"random"}
+    if (caps.describe()!=spec["capabilities"] or set(policies)!=set(arms)-{"random"}
             or any(p.keys!=caps.keys for p in policies.values())):
         raise ValueError("Frozen robustness scope differs")
     before = {a:state_digest(p) for a,p in policies.items()}
-    rows = {a:[] for a in ARMS}
+    rows = {a:[] for a in arms}
     for i, seed in enumerate(spec["seeds"][split]):
-        for arm in ARMS[i%len(ARMS):]+ARMS[:i%len(ARMS)]:
+        for arm in arms[i%len(arms):]+arms[:i%len(arms)]:
             row, _, audit = _run(factory, goal, Profile(root/f"{i}-{arm}"), seed,
                                  spec["steps"], model=RandomBaseline(seed) if arm=="random" else policies[arm])
             if not _complete(row, spec["steps"]):
@@ -114,11 +114,10 @@ def _evaluate(spec, policies, split, variant, root):
     return dict(results=rows, summary={a:_summary(r) for a,r in rows.items()})
 
 
-def _build(spec, root):
+def _collect(spec, root):
     game=spec["game"]
     factory, goal=GAMES[game]
-    caps=capabilities_for(factory)
-    source=Profile(root/"source")
+    source=Profile(root)
     source.bind_environment(game)
     dataset, records=[], []
     used=0
@@ -136,6 +135,12 @@ def _build(spec, root):
         dataset.extend(batch)
         records.append(dict(row,trajectory_sha256=digest([
             {k:v for k,v in t.describe().items() if k!="session"} for t in batch])))
+    return dataset, records, used
+
+
+def _build(spec, root):
+    caps=capabilities_for(GAMES[spec["game"]][0])
+    dataset,records,used=_collect(spec,root/"source")
     policies={a:create_algorithm("neural-v1",keys=caps.keys,seed=spec["seed"],device="cpu")
               for a in ARMS if a!="random"}
     initial=state_digest(policies["initial"])
