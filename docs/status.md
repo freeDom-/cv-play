@@ -369,3 +369,7 @@ PRs #106–110 passed all seven CI jobs, were reviewed and merged with identical
 ## v0.16.0 — Learning reliability and strategic generalization
 
 PRs #112–116 were reviewed, passed seven CI jobs and merged with identical tested trees. Final #116 neural CPU CI: 173 passed, three actual CUDA tests skipped. Dueling and plain DQN both achieve 12/12 Stages positive terminals, Double 8/12; none solve Platformer. Canonical RGB achieves 12/12 palette trace agreement but zero positives. Frontier exploration finds Workshop training positives but no holdout success. Extended six-genre evaluation produces RPG 4/8 and Strategy 3/8 positives versus random 1/8 each; all development gates fail, 0/6 qualified. No promotion. CPU timeout and bounded HTTP rejection fixes are validated. See [measured release notes](releases/v0.16.0.md); actual native desktop and CUDA remain unverified.
+
+## v0.17.0 release candidate — provisional
+
+Feature PRs #118–122 implemented and reviewed; final integrated CI, merge identities and measured results remain pending. See [draft release notes](releases/v0.17.0.md). The release gate must remain closed until the evidence is recorded.
