@@ -519,4 +519,4 @@ See [foreground-relative representations](docs/relative-learning.md), [multi-sou
 
 ### Experience efficiency in v0.18.0
 
-See [native experience diagnostics](docs/experience-diagnostics.md), [success-aware replay](docs/success-replay.md), [causal action context](docs/causal-context.md), [adaptive exploration](docs/adaptive-exploration.md), and [learning validation dashboard](docs/learning-validation-dashboard.md). See the [provisional v0.18.0 release notes](docs/releases/v0.18.0.md); measured outcomes remain pending.
+See [native experience diagnostics](docs/experience-diagnostics.md), [success-aware replay](docs/success-replay.md), [causal action context](docs/causal-context.md), [adaptive exploration](docs/adaptive-exploration.md), and [learning validation dashboard](docs/learning-validation-dashboard.md). See the [provisional v0.18.0 release notes](docs/releases/v0.18.0.md); integrated measured outcomes are recorded; the release is not yet published.
