@@ -605,3 +605,8 @@ than hidden. No universal-game or GPU qualification claim.
 #119 adds [balanced multi-source visual encoders](multisource-encoder.md),
 game-local reward-blind auxiliary heads, source-only development probes and
 numeric reconstruction before reuse. Reserved target experience remains zero.
+
+#120 adds [persistent transfer retrieval](transfer-retrieval.md): bounded read-only
+cross-game memory snapshots, exact capability compatibility, trajectory deduplication,
+source-local outcome uncertainty and separate exported skill hypotheses. No target
+action selection or automatic execution.
