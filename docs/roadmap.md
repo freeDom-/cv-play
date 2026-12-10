@@ -622,3 +622,20 @@ all source/target evidence before any holdout, native paired visual-variant
 metrics and managed report export. No automatic promotion.
 
 #118–122 are merged after dedicated review and all seven CI jobs, with identical tested trees. [v0.17.0 measured release notes](releases/v0.17.0.md) record source representation diagnostics, negative transfer and zero positive target terminals. #123 retains a separate reviewed CI and publication gate. Next research should focus on useful learning rather than automatic transfer promotion; source pretraining alone has not established target sample-efficiency gains.
+
+
+## Experience efficiency and effective learning (#124–129, v0.18.0 target)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #124 | Native experience diagnostics | Verified reward sparsity, successful trajectory coverage, causal context conflicts, bounded read-only CLI |
+| #125 | Success-aware trajectory replay | Matched native windows, uniform control, explicit sampling distribution and support, no synthetic rewards |
+| #126 | Temporal representation and action history | Causal frame/action contexts, identical parameter controls, fresh per-episode state |
+| #127 | Adaptive exploration and longer learning budgets | Target-native collection, compute-matched controls, coverage, positive terminal and resource curves |
+| #128 | Independent multi-seed learning evaluation and dashboard | Fresh seeds, all-run reconstruction before holdout, native paired results and managed export |
+| #129 | Release | Review, seven green jobs, measured evidence, exact publication |
+
+#124 adds [native experience diagnostics](experience-diagnostics.md), including
+reward sparsity, exact/resize/history conflict summaries, distinct successful
+trajectory support and bounded explicit read-only source inspection. No
+automatic promotion or new input scope.
