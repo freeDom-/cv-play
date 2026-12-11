@@ -122,7 +122,7 @@ def _main(argv=None):
     explore_live.add_argument("--max-actions",type=int,default=12)
     hybrid_live = sub.add_parser("hybrid-live", help="Supervised native hybrid gameplay (experimental)")
     hybrid_live.add_argument("--hwnd", type=int, required=True)
-    hybrid_live.add_argument("--keys", required=True)
+    hybrid_live.add_argument("--keys", default="", help="Optional comma-separated authorized keys")
     hybrid_live.add_argument("--actions", default="")
     hybrid_live.add_argument("--buttons", default="")
     hybrid_live.add_argument("--goal", required=True)
@@ -629,14 +629,14 @@ def _main(argv=None):
             reactive.add_argument("--seed", type=int, default=0)
         else:
             reactive.add_argument("--hwnd", type=int, required=True)
-            reactive.add_argument("--keys", required=True)
+            reactive.add_argument("--keys", default="", help="Optional comma-separated authorized keys")
             reactive.add_argument("--actions", default="")
             reactive.add_argument("--buttons", default="")
             reactive.add_argument("--authorize", action="store_true", required=True)
     live = sub.add_parser("live", help="Experimental foreground Windows gameplay")
     live.add_argument("--hwnd", type=int, required=True)
     live.add_argument("--stop-file", type=Path, help="Absolute path of a cooperative stop sentinel")
-    live.add_argument("--keys", required=True, help="Comma-separated authorized keys")
+    live.add_argument("--keys", default="", help="Optional comma-separated authorized keys")
     live.add_argument("--actions", default="", help="Opt-in comma-separated hold,chord,move,click,scroll,drag")
     live.add_argument("--buttons", default="", help="Explicit mouse button allowlist, e.g. left,right")
     live.add_argument("--goal", required=True)
@@ -754,6 +754,16 @@ def _main(argv=None):
         model_parser.add_argument("--max-retry-tokens", type=int)
         model_parser.add_argument("--adaptive-tokens", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args(argv)
+    if args.command in ("live","hybrid-live","reactive-live"):
+        from .actions import ActionCapabilities
+        try:
+            scope=ActionCapabilities(tuple(k.strip().lower() for k in args.keys.split(",") if k.strip()),
+                                     tuple(k.strip() for k in args.actions.split(",") if k.strip()),
+                                     tuple(k.strip() for k in args.buttons.split(",") if k.strip()))
+            if not scope.keys and not scope.extended:
+                raise ValueError("At least one input capability is required")
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.command=="resource-plan" or getattr(args,"workers",None)=="auto":
         from .resources import discover,plan
         import sys
