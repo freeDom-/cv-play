@@ -135,17 +135,22 @@ def main():
             env.act(ExtendedAction("move", point=(.25,.5)))
             x, y, right, bottom = observed.geometry
             require("move", env._cursor() == (x + round(.25*(right-x-1)), y + round(.5*(bottom-y-1))))
+            report["dispatch"]={}
             for name, action, expected in cases:
                 pump()
                 events.clear()
                 env.observe()
                 env.act(action)
+                report["dispatch"][name]=env.dispatch_diagnostics()
+                require(name+"_os_admitted",report["dispatch"][name]["completed"] and
+                        report["dispatch"][name]["accepted_events"]>0 and not report["dispatch"][name]["rejected_events"])
                 require(name, await_events(expected))
                 if name == "drag":
                     x, y, right, bottom = env._geometry
                     require("drag_end", env._cursor() == (x + round(.6*(right-x-1)), y + round(.5*(bottom-y-1))))
             require("keys_released", not any(env.user.GetAsyncKeyState(vk) & 0x8000
                     for vk in (ord("A"), ord("S"), 1)))
+        report["fixture_delivery_verified"]=bool(args.authorize_input)
         report["status"] = "passed"
     except Exception as exc:
         report["error"] = str(exc)

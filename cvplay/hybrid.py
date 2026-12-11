@@ -144,6 +144,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         dispatch_ages = []
         proposal_ages = []
         last_action = None
+        native_dispatch=None
         if recording is not None:
             recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
@@ -170,7 +171,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                        local_actions=local_actions,reasoning_actions=reasoning_actions,
                        reasoning_requests=worker.requests,request_budget=max_requests,
                        stale_skips=stale,conflicts=conflicts,reward=reward if known else None,
-                       last_action=last_action,automatic_promotion=False)
+                       last_action=last_action,automatic_promotion=False,
+                       **({"native_dispatch":dict(native_dispatch)} if native_dispatch is not None else {}))
             if preview is not None:
                 preview(frame.observation,generation)
             if ticks == 1 and recording is not None:
@@ -226,7 +228,18 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             dispatch_ages.append((now-(check.observation.captured_at if max_reasoning_age_ms is not None else candidate.frame.observation.captured_at))*1000)
                             if local is None and max_reasoning_age_ms is not None:
                                 proposal_ages.append((now-candidate.frame.observation.captured_at)*1000)
-                            outcome = env.act(candidate.action)
+                            try:
+                                outcome = env.act(candidate.action)
+                            finally:
+                                dispatch=getattr(env,"dispatch_diagnostics",lambda:None)()
+                                if dispatch is not None:
+                                    if native_dispatch is None:
+                                        native_dispatch=dict(actions=0,attempted_events=0,accepted_events=0,rejected_events=0,cursor_verified_moves=0,game_delivery_verified=False)
+                                    native_dispatch["actions"]+=int(dispatch["completed"])
+                                    for field in ("attempted_events","accepted_events","rejected_events","cursor_verified_moves"):
+                                        native_dispatch[field]+=dispatch[field]
+                                    if recording is not None:
+                                        recording.event("native_dispatch",step=generation,**dispatch)
                             generation += 1
                             last_action=dict(action=action_dict(candidate.action),
                                 source="exploration" if local_policy is not None else "skill" if local is not None else "model")
@@ -280,6 +293,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
                     reward=reward if known else None,stop=stop,
                     elapsed_seconds=time.monotonic()-start,promotion=False,
+                    **({"native_dispatch":native_dispatch} if native_dispatch is not None else {}),
                     **({"exploration":local_policy.report()} if local_policy is not None else {}),
                     **({"model_proposal_age_ms":None if not proposal_ages else dict(mean=sum(proposal_ages)/len(proposal_ages),maximum=max(proposal_ages))} if max_reasoning_age_ms is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
