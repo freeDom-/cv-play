@@ -57,8 +57,42 @@ async function loadProfiles(){
         container.append(button);
     }
 }
+let discoveryGeneration=0;
+function resetDiscovery(){
+    discoveryGeneration++;
+    $("discovered-models").replaceChildren(new Option("Refresh models to list IDs",""));
+    $("discovered-models").disabled=true;
+    $("discover-models").disabled=false;
+    $("model-discovery-status").textContent="Discovery sends only an authorized model-list request, not screenshots.";
+}
+$("endpoint").addEventListener("input",resetDiscovery);
+$("discovered-models").addEventListener("change",()=>{
+    if($("discovered-models").value)$("model").value=$("discovered-models").value;
+});
+$("discover-models").addEventListener("click",guard(async()=>{
+    if(!selected)return;
+    const id=selected.id,endpoint=$("endpoint").value;
+    if(!endpoint)throw Error("Enter an API base URL first.");
+    if(!window.confirm("Send an authenticated model-list request to "+endpoint+"? No screenshots will be sent."))return;
+    resetDiscovery();
+    const generation=discoveryGeneration;
+    $("discover-models").disabled=true;
+    $("model-discovery-status").textContent="Requesting model list…";
+    try{
+        const result=await api("profiles/"+id+"/models",{endpoint,authorize:true});
+        if(generation!==discoveryGeneration||selected?.id!==id||$("endpoint").value!==endpoint)return;
+        for(const model of result.models)$("discovered-models").append(new Option(model,model));
+        $("discovered-models").disabled=!result.models.length;
+        $("model-discovery-status").textContent=result.models.length+" model IDs returned. Select one or enter an ID manually.";
+    }catch(error){
+        if(generation===discoveryGeneration)$("model-discovery-status").textContent=error.message;
+    }finally{
+        if(generation===discoveryGeneration)$("discover-models").disabled=false;
+    }
+}));
 async function selectProfile(id){
     const generation=++selectionGeneration;
+    resetDiscovery();
     const row=await api("profiles/"+id);if(generation!==selectionGeneration)return;selected=row;
     $("profile-detail").hidden=false;$("profile-title").textContent=row.label;
     $("profile-game").textContent=row.game;$("profile-scope").textContent=JSON.stringify(row.capabilities,null,2);
