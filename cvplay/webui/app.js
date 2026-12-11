@@ -116,7 +116,7 @@ $("model-form").addEventListener("submit",guard(async()=>{
 $("clear-model").addEventListener("click",guard(async()=>{
     if(!selected)return;
     const id=selected.id;await api("profiles/"+id+"/model",{model:null});
-    if(selected?.id===id)await selectProfile(id);notice("Model settings cleared");
+    await loadProfiles();if(selected?.id===id)await selectProfile(id);notice("Model settings cleared");
 }));
 $("capture").addEventListener("click",guard(async()=>{
     const row=await api("diagnostics/capture",{frames:20,interval_ms:50});
@@ -714,9 +714,9 @@ $("live-mode").addEventListener("change",liveModeChanged);
 $("list-windows").addEventListener("click",guard(async()=>{
     liveWindows=await api("live/windows");$("window").replaceChildren();
     for(const row of liveWindows){const option=document.createElement("option");option.value=row.hwnd;option.textContent=row.title+" · "+row.hwnd;$("window").append(option);}
-    $("live-authorize").checked=false;
+    $("live-authorize").checked=false;$("live-authorize-model").checked=false;
 }));
-$("window").addEventListener("change",()=>{$("live-authorize").checked=false;});
+$("window").addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
 $("live-form").addEventListener("submit",guard(async()=>{
     if(liveStarting||liveJob)return;
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);if(!profile)return;
@@ -729,7 +729,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     if(mode==="model"){
         if(!profile.model)throw Error("Save model settings first.");
         if(!$("live-authorize-model").checked)throw Error("Authorize screenshot/model requests separately.");
-        body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);
+        body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);body.model_target=profile.model;
     }
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
@@ -768,7 +768,8 @@ async function pollLive(){
             $("live-frame").src=url;$("live-frame").hidden=false;$("live-placeholder").hidden=true;
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
-        $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error},null,2);
+        if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions;
+        $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error,error_detail:row.error_detail},null,2);
         $("live-state").textContent=row.state+" · session ended";
         if(row.result?.diagnostic)notice(row.result.diagnostic);
         clearPreview();
