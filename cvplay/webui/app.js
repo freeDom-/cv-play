@@ -796,7 +796,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
-    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";
+    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";
     try{
         const row=await api("live/start",body);
         $("live-authorize").checked=false;$("live-authorize-model").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
@@ -820,6 +820,10 @@ async function pollLive(){
         if(generation!==liveGeneration||id!==liveJob)return;
         const progress=row.progress||{};
         if(progress.reasoning)$("live-reasoning").textContent="Model requests: "+progress.reasoning.http_requests+"/"+progress.reasoning.budget+" · decisions: "+progress.reasoning.decisions;
+        if(progress.capture){
+            const c=progress.capture,q=c.quality;
+            $("live-capture").textContent=c.backend+" · "+(q?q.width+"×"+q.height+" · "+(q.suspect?"SUSPECT: "+q.reason:"nonblank sample"):"quality unavailable");
+        }
         if(progress.execution){
             const e=progress.execution;
             if(e.elapsed_seconds!==undefined)$("live-execution").textContent=e.elapsed_seconds+" s · local "+e.local_actions+" · model "+e.reasoning_actions+" · stale "+e.stale_skips+" · reward "+(e.reward??"unknown")+" · last "+(e.last_action?e.last_action.source+" "+JSON.stringify(e.last_action.action):"none")+" · no automatic promotion";

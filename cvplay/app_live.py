@@ -43,11 +43,15 @@ class Preview:
         self.progress=progress
         self.model=model
         self.execution={}
+        self.capture=None
         self.last=float("-inf")
         self.sequence=0
 
     def status(self,**values):
         self.execution=values
+
+    def capture_status(self,diagnostics):
+        self.capture=diagnostics
 
     def __call__(self,obs,actions):
         now=time.monotonic()
@@ -66,7 +70,7 @@ class Preview:
         self.progress(stage="observing",sequence=self.sequence,actions=actions,
                       capture_age_ms=round((time.monotonic()-obs.captured_at)*1000,1),
                       preview_jpeg=base64.b64encode(data).decode("ascii"),
-                      execution=self.execution,
+                      execution=self.execution,capture=self.capture,
                       **({"reasoning":{"http_requests":self.model.calls,"budget":self.model.max_calls,
                                         "decisions":self.model.decisions}} if self.model is not None else {}))
 

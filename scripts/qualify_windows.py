@@ -36,6 +36,8 @@ def main():
     root.resizable(False, False)
     canvas = tk.Canvas(root, bg="#286498", highlightthickness=0)
     canvas.pack(fill="both", expand=True)
+    canvas.create_rectangle(20,90,100,220,fill="#e8a040",outline="")
+    canvas.create_rectangle(380,90,460,220,fill="#40c080",outline="")
     canvas.create_text(240, 40, text="Click Start, then keep this window focused",
                        fill="white")
     events = []
@@ -101,9 +103,12 @@ def main():
         require("own_process_window", identity[1] == os.getpid())
         env = WindowsGame(hwnd, ("a", "s") if args.authorize_input else (),
                           extended=("hold", "chord", "move", "click", "scroll", "drag") if args.authorize_input else ("move",),
-                          buttons=("left",) if args.authorize_input else (), expected_identity=identity)
+                          buttons=("left",) if args.authorize_input else (), expected_identity=identity,
+                          capture_only=not args.authorize_input)
         begin = time.monotonic()
         obs = env.observe()
+        report["capture"]=env.capture_diagnostics()
+        require("nonblank_capture",not report["capture"]["quality"]["suspect"])
         report["capture_ms"] = round((time.monotonic() - begin) * 1000, 2)
         require("client_geometry", obs.geometry is not None and
                 obs.geometry[2] > obs.geometry[0] and obs.geometry[3] > obs.geometry[1])
