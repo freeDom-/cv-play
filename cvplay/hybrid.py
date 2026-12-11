@@ -1,7 +1,6 @@
 """Bounded hybrid proposals with owner-thread capture and action dispatch."""
 from dataclasses import dataclass
 import threading
-import sys
 import time
 
 from .actions import capabilities_for, action_dict
@@ -102,6 +101,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
     """
     worker = None
     stage="scheduler_setup"
+    primary_error=None
     generation=ticks=local_actions=reasoning_actions=0
     native_dispatch=None
     mailbox = LatestFrame()
@@ -181,8 +181,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             if preview is not None:
                 preview(frame.observation,generation)
             if ticks == 1 and recording is not None:
+                capture=getattr(env,"capture_diagnostics",lambda:None)()
                 recording.event("initial_observation",frame=recording.frame(frame.observation),
-                                geometry=frame.observation.geometry,terminal=False,terminal_source="unknown")
+                                geometry=frame.observation.geometry,terminal=False,terminal_source="unknown",
+                                **({"capture":capture} if capture is not None else {}))
             stage="decision"
             result = worker.poll()
             candidate = None
@@ -308,6 +310,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
                         mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
     except BaseException as exc:
+        primary_error=exc
         exc._cvplay_live_progress=dict(stage=stage,actions=generation,ticks=ticks,local_actions=local_actions,
             reasoning_actions=reasoning_actions,reasoning_requests=worker.requests if worker is not None else 0,
             native_dispatch=native_dispatch)
@@ -316,7 +319,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         # Preserve the primary failure if cleanup also fails. Attempt every
         # cleanup independently and never replace the action/capture diagnosis
         # with a secondary worker shutdown error.
-        primary=sys.exc_info()[1]
+        primary=primary_error
         cleanup=[]
         operations=[("mailbox_cleanup",mailbox.close),("environment_cleanup",env.close)]
         if worker is not None:
