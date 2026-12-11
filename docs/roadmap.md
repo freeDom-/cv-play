@@ -658,3 +658,19 @@ before holdout, descriptive per-game repetition ranges and actual resource costs
 The success-aware and causal-context studies retain separate comparison results.
 
 #124–128 are merged following dedicated review and green pull-request and push CI, with identical tested trees. The [v0.18.0 measured release notes](releases/v0.18.0.md) document positive trajectory collection and action-history findings alongside negative independent holdout results. #129 retains a separate reviewed CI and publication gate. Further research should prioritize converting successful experience into independently reproducible native terminal outcomes.
+
+
+## Converting successful experience into reliable gameplay (#130–135, v0.19.0 target)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #130 | Successful trajectory corpus | Distinct verified native successful trajectories, causal label conflicts and read-only coverage |
+| #131 | Learning from successful experience | Matched DQN, all-experience cloning, success-only cloning and frozen controls |
+| #132 | Independent causal-context replication | Fresh seeds, identical causal architectures, representation-specific untrained controls |
+| #133 | Combined imitation and reinforcement learning | Auxiliary successful-action supervision with matched native Bellman and optimizer budgets |
+| #134 | Independent success-conversion validation and dashboard | Fresh repetitions, all-run reconstruction before holdout, native paired outcomes and resource accounting |
+| #135 | Release | Review, green PR and push CI, measured results, exact guarded publication |
+
+#130 adds [successful trajectory corpus](success-corpus.md), retaining original
+native outcomes, deduplicating trajectory content and measuring causal
+label ambiguity. No optimal-action claim or automatic promotion.
