@@ -105,7 +105,7 @@ def native_validation(hwnd, *, key=None, samples=3, authorize=False, stop_file=N
     env = None
     try:
         from .windows import WindowsGame
-        env = WindowsGame(hwnd,(key,) if action else ("a",),stop_file=stop_file)
+        env = WindowsGame(hwnd,(key,) if action else ("a",),stop_file=stop_file,capture_only=action is None)
         before = None
         for _ in range(samples):
             before = _timed(env.observe,times["capture"])
@@ -119,7 +119,10 @@ def native_validation(hwnd, *, key=None, samples=3, authorize=False, stop_file=N
             result["tap_dispatched"] = True
             after = _timed(env.observe,times["post_capture"])
             result["immediate_frame_changed"] = after.digest != before.digest
-        result["status"] = "passed"
+        capture=getattr(env,"capture_diagnostics",lambda:None)()
+        if capture is not None:
+            result["capture"]=capture
+        result["status"] = "failed" if capture and capture["quality"]["suspect"] else "passed"
     except Exception as exc:
         # Never include arbitrary exception text, window names or screenshot data.
         result.update(status="failed",error_type=type(exc).__name__)
