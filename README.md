@@ -397,6 +397,8 @@ Run only against an authorized offline game in a reversible state. Use a separat
 cv-play --profile .cv-play/hybrid-game hybrid-live --hwnd 123456 --keys a,s,d --goal "Practice movement" --skills skills.json --authorize
 ```
 
+For mouse-only playback, omit `--keys` and use `--actions click,drag --buttons left` with an authorized pointer catalog. `live` and `reactive-live` also accept pointer-only scopes; `visual-explore-live` remains explicitly key-only. F12 remains the emergency stop, not an allowed game input.
+
 Optional `--authorize-model --endpoint http://127.0.0.1:8080/v1 --model YOUR_MODEL` permits selected screenshot uploads to the explicitly configured endpoint. Requests are bounded, stale and changed frames abstain. F12 and a separate cooperative heartbeat monitor stop input on supported paths. `--objective objective.json` records visual proxy diagnostics, never native reward. Run `capture-demo`, `watchdog-demo` and the existing integration validation first. Recordings contain game screenshots; do not capture sensitive content. Native interactive operation, endpoint latency, controller hardware, human demonstrations and learning arbitrary desktop games remain unverified. A hard crash can leave inputs held; the watchdog does not inject release events.
 
 ## Local graphical workspace (experimental)
