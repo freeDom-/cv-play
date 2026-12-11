@@ -104,17 +104,21 @@ class LiveDashboard:
     def start(self,body):
         required={"profile","mode","seconds","window","authorize","catalog"}
         model_fields={"authorize_model","max_requests","model_target"}
-        if type(body) is not dict or set(body) not in (required,required|{"episodes","actions"},required|model_fields):
+        if type(body) is not dict:
+            raise ValueError("Invalid supervised session")
+        options=body.get("exploration_options")
+        fields=set(body)-({"exploration_options"} if "exploration_options" in body else set())
+        if fields not in (required,required|{"episodes","actions"},required|model_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
         continuous=mode=="continuous"
         assisted=mode=="model"
-        if assisted!=(set(body)==required|model_fields):
+        if assisted!=(fields==required|model_fields):
             raise ValueError("Invalid model-assisted session fields")
         if assisted and (body["authorize_model"] is not True or type(body["max_requests"]) is not int
                          or not 1<=body["max_requests"]<=16):
             raise ValueError("Explicit screenshot/model authorization and a request budget of 1–16 required")
-        if continuous!=(set(body)==required|{"episodes","actions"}):
+        if continuous!=(fields==required|{"episodes","actions"}):
             raise ValueError("Invalid continuous session fields")
         seconds=body["seconds"]
         if (type(mode) is not str or mode not in ("preview","play","explore","continuous","model") or
@@ -129,6 +133,10 @@ class LiveDashboard:
             info,profile=self.profiles.open(body["profile"])
             caps=parse_caps({key:info["capabilities"][key] for key in ("keys","extended","buttons")})
             native=info["game"]=="windows"
+            if "exploration_options" in body and (not native or mode!="explore" or type(options) is not dict or
+                    set(options)!={"stagnation_limit","settle_ms"} or type(options["stagnation_limit"]) is not int or
+                    not 1<=options["stagnation_limit"]<=32 or type(options["settle_ms"]) is not int or not 0<=options["settle_ms"]<=1000):
+                raise ValueError("Invalid adaptive exploration settings")
             if native:
                 if continuous:
                     raise ValueError("Continuous reset is offline-only")
@@ -146,8 +154,8 @@ class LiveDashboard:
             if mode in ("preview","explore"):
                 if body["catalog"]:
                     raise ValueError("Preview/exploration does not accept a playable catalog")
-                if mode=="explore" and native and (caps.extended or caps.buttons or not caps.keys or "f12" in caps.keys):
-                    raise ValueError("Native exploration requires a key-only scope without F12")
+                if mode=="explore" and native and (set(caps.extended)-{"hold"} or caps.buttons or not caps.keys or "f12" in caps.keys):
+                    raise ValueError("Native exploration requires keys and optional authorized holds, without F12")
             else:
                 if body["catalog"]:
                     skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
@@ -181,7 +189,12 @@ class LiveDashboard:
                                skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress,workflow="dashboard")
                 if mode=="explore":
                     from .visual_exploration import VisualExplorer
-                    extra["local_policy"]=VisualExplorer(caps)
+                    if native:
+                        settings=options or {"stagnation_limit":4,"settle_ms":150}
+                        extra["local_policy"]=VisualExplorer(caps,adaptive=True,stagnation_limit=settings["stagnation_limit"])
+                        extra["settle_ms"]=settings["settle_ms"]
+                    else:
+                        extra["local_policy"]=VisualExplorer(caps)
                 if native:
                     progress(stage="focus-countdown",seconds=FOCUS_DELAY,actions=0)
                     if stop.wait(FOCUS_DELAY):

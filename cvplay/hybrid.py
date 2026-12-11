@@ -91,7 +91,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -114,6 +114,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 (cancelled is not None and not callable(cancelled)) or
                 (preview is not None and not callable(preview)) or
                 (status is not None and not callable(status)) or
+                type(settle_ms) is not int or not 0<=settle_ms<=1000 or
                 (max_reasoning_age_ms is not None and (type(max_reasoning_age_ms) is not int or
                  not max_age_ms <= max_reasoning_age_ms <= 30000)) or
                 type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= 20):
@@ -154,7 +155,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
                             max_requests=max_requests,objective=objective.describe() if objective else None,
                             **({"max_reasoning_age_ms":max_reasoning_age_ms} if max_reasoning_age_ms is not None else {}),
-                            **({"exploration":"visual-novelty-v1"} if local_policy is not None else {}))
+                            **({"exploration":"adaptive-native-v2" if local_policy.adaptive else "visual-novelty-v1"} if local_policy is not None else {}),
+                            **({"settle_ms":settle_ms} if settle_ms else {}))
 
         def stopping():
             nonlocal latched
@@ -263,6 +265,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             terminal = outcome.terminal
                             if recording is not None:
                                 stage="post_capture"
+                                if settle_ms:
+                                    settle_until=min(deadline,time.monotonic()+settle_ms/1000)
+                                    while time.monotonic()<settle_until and not stopping():
+                                        time.sleep(min(.02,max(0,settle_until-time.monotonic())))
                                 after = mailbox.publish(env.observe()).observation
                                 recording.event("action_result",step=generation-1,
                                                 after=recording.frame(after),reward=outcome.reward,
