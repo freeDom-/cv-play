@@ -49,6 +49,10 @@ class Reasoner:
             result, self.result = self.result, None
             return result
 
+    def idle(self):
+        with self.condition:
+            return not self.busy and self.pending is None and self.result is None
+
     def _run(self):
         while True:
             with self.condition:
@@ -243,6 +247,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             # complete action trajectory in later analysis.
                             recording.event("action_skipped",step=generation,reason="cancelled or stale before dispatch")
                             raise InterruptedError("Recorded proposal cancelled or stale before dispatch")
+            if (max_reasoning_age_ms is not None and max_requests>0 and candidate is None and local is None
+                    and worker.requests>=max_requests and worker.idle()):
+                stop = "reasoning budget"
+                break
             if generation >= max_actions:
                 stop = "action budget"
                 break
