@@ -74,6 +74,10 @@ class JobQueue:
                     final=dict(result=json.loads(data))
                 except BaseException as exc:
                     final=dict(state="failed",error=type(exc).__name__)
+                    from .models import ModelRequestError
+                    cause=exc if isinstance(exc,ModelRequestError) else exc.__cause__
+                    if isinstance(cause,ModelRequestError):
+                        final["error_detail"]="Model request failed"+(f" (HTTP {cause.status})" if type(cause.status) is int else "")
                 finally:
                     with self.lock:
                         if "state" not in final:
