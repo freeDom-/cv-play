@@ -35,7 +35,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         raise ValueError("Invalid native model intent")
     if not isinstance(goal,str) or not goal.strip() or len(goal)>1000:
         raise ValueError("Invalid native gameplay goal")
-    if (type(seconds) not in (int,float) or not .1 <= seconds <= 120 or
+    if (type(settle_ms) is not int or not 0<=settle_ms<=1000 or
+            type(seconds) not in (int,float) or not .1 <= seconds <= 120 or
             type(interval_ms) is not int or not 10 <= interval_ms <= 1000 or
             type(max_age_ms) is not int or not 10 <= max_age_ms <= 1000 or
             type(max_actions) is not int or not 1 <= max_actions <= 256 or

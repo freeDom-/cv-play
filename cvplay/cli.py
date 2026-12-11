@@ -118,7 +118,7 @@ def _main(argv=None):
     explore_live.add_argument("--hwnd",type=int,required=True)
     explore_live.add_argument("--keys",required=True)
     explore_live.add_argument("--allow-holds",action="store_true",help="Explicitly authorize bounded 125/250/500 ms holds")
-    explore_live.add_argument("--stagnation-limit",type=int,default=4)
+    explore_live.add_argument("--stagnation-limit",type=int,default=4,help="Maximum consecutive visually unchanged authorized holds after scoped taps")
     explore_live.add_argument("--settle-ms",type=int,default=150)
     explore_live.add_argument("--authorize",action="store_true",required=True)
     explore_live.add_argument("--seconds",type=int,default=10)
