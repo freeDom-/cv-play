@@ -145,3 +145,19 @@ def test_key_only_native_exploration_requires_window_identity(tmp_path,mocked_na
             max_actions=1,seconds=1,max_age_ms=1000)
     assert result["actions"]==1 and result["reward"] is None
     assert not result["game_learning_verified"] and not result["network_authorized"]
+
+
+def test_native_admission_is_recorded_separately_from_reward(tmp_path,mocked_native,monkeypatch):
+    from cvplay import windows
+    class Admitted(Game):
+        def dispatch_diagnostics(self):
+            return dict(backend="sendinput",attempted_events=2,accepted_events=2,rejected_events=0,
+                        cursor_verified_moves=0,completed=True,game_delivery_verified=False)
+    monkeypatch.setattr(windows,"WindowsGame",Admitted)
+    report=native_hybrid.run_native_hybrid(Profile(tmp_path),1,ActionCapabilities(("a",)),
+        [Skill(.5,.5,(255,0,0),0,Action("a"))],goal="test",authorize=True,max_actions=1,max_age_ms=1000)
+    assert report["native_dispatch"]["accepted_events"]==2
+    assert report["reward"] is None and not report["native_delivery_verified"]
+    events=[json.loads(line) for line in (tmp_path/"sessions"/report["session"]/"events.jsonl").read_text().splitlines()]
+    dispatch=next(e for e in events if e["event"]=="native_dispatch")
+    assert dispatch["step"]==0 and dispatch["completed"] and not dispatch["game_delivery_verified"]
