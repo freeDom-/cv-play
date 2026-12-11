@@ -623,7 +623,7 @@ $("conversion-validation-export").addEventListener("click",guard(async()=>{
 }));
 $("algorithm").dispatchEvent(new Event("change"));
 
-let liveJob=null,liveWindows=[],liveTimer=null,liveSequence=0,liveUrl=null,liveEnabled=false,liveGeneration=0;
+let liveJob=null,liveWindows=[],liveTimer=null,liveSequence=0,liveUrl=null,liveEnabled=false,liveGeneration=0,liveStarting=false,liveSetupProfile=null;
 function liveProfileChanged(){
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);
     const native=profile?.game==="windows";
@@ -631,13 +631,17 @@ function liveProfileChanged(){
     $("native-status").textContent=liveEnabled?"Choose the exact offline game window.":"Restart native Windows Python with cv-play serve --enable-native.";
     $("list-windows").disabled=!liveEnabled||!!liveJob;
     $("live-capabilities").textContent=profile?JSON.stringify(profile.capabilities):"Create a game profile first.";
-    $("live-start").disabled=!profile||!!liveJob||(native&&!liveEnabled);
+    $("live-start").disabled=!profile||!!liveJob||liveStarting||(native&&!liveEnabled);
     const unsupported=native&&(!profile.capabilities.keys.length||profile.capabilities.extended.length||profile.capabilities.buttons.length||profile.capabilities.keys.includes("f12"));
     $("live-mode").querySelector('option[value="explore"]').disabled=!!unsupported;
     $("live-mode").querySelector('option[value="continuous"]').disabled=!!native;
     if((unsupported&&$("live-mode").value==="explore")||(native&&$("live-mode").value==="continuous"))$("live-mode").value="preview";
+    if(liveSetupProfile!==profile?.id){
+        liveSetupProfile=profile?.id;
+        $("live-catalog").value="";$("window").replaceChildren();liveWindows=[];
+        $("live-authorize").checked=false;
+    }
     liveModeChanged();
-    $("live-catalog").value="";$("live-authorize").checked=false;
     $("live-profile").disabled=!!liveJob;$("live-mode").disabled=!!liveJob;
 }
 function liveModeChanged(){
@@ -674,6 +678,7 @@ $("list-windows").addEventListener("click",guard(async()=>{
 }));
 $("window").addEventListener("change",()=>{$("live-authorize").checked=false;});
 $("live-form").addEventListener("submit",guard(async()=>{
+    if(liveStarting||liveJob)return;
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);if(!profile)return;
     const mode=$("live-mode").value;
     const selectedWindow=liveWindows.find(w=>w.hwnd===$("window").value);
@@ -682,9 +687,20 @@ $("live-form").addEventListener("submit",guard(async()=>{
     if(profile.game==="windows"&&!window)throw Error("Select an authorized window first");
     const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:$("live-authorize").checked};
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
-    const row=await api("live/start",body);
-    $("live-authorize").checked=false;liveJob=row.id;liveSequence=0;clearPreview();$("live-report").textContent="";
-    await pollLive();
+    liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
+    $("live-state").textContent="Starting session…";$("live-report").textContent="";
+    try{
+        const row=await api("live/start",body);
+        $("live-authorize").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
+        $("live-state").textContent="Session "+row.id+" started";
+        await pollLive();
+    }catch(error){
+        $("live-state").textContent="Session not started";$("live-report").textContent=error.message;
+        throw error;
+    }finally{
+        liveStarting=false;
+        if(!liveJob){$("live-profile").disabled=false;$("live-mode").disabled=false;$("live-start").disabled=false;}
+    }
 }));
 $("live-stop").addEventListener("click",guard(async()=>{if(liveJob){await api("jobs/"+liveJob+"/cancel",{});$("live-state").textContent="Stop requested";}}));
 async function pollLive(){
@@ -708,6 +724,7 @@ async function pollLive(){
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
         $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error},null,2);
         $("live-state").textContent=row.state+" · session ended";
+        if(row.result?.diagnostic)notice(row.result.diagnostic);
         clearPreview();
     }catch(error){
         if(generation!==liveGeneration||id!==liveJob)return;
