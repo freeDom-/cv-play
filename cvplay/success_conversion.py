@@ -156,12 +156,16 @@ def _build(spec,root):
                 sampling_sha256=digest(sampled[a]),policy_sha256=state_digest(t.policy),
                 success_label_accuracy=_accuracy(snapshots[a],positives),
                 all_label_accuracy=_accuracy(snapshots[a],items),
+                parameters=sum(p.numel() for p in t.policy.network.parameters()),
                 skipped_no_success=expected==0)
-        if sampled["dqn"]!=sampled["clone-all"]:
-            raise ValueError("Matched conversion samples differ")
+        if (sampled["dqn"]!=sampled["clone-all"]
+                or len({m["parameters"] for m in metrics.values()})!=1):
+            raise ValueError("Matched conversion samples or parameters differ")
         if not positive and state_digest(policies["clone-success"])!=initial:
             raise ValueError("Empty-success policy changed")
         development=ctx._evaluate(spec,snapshots,"development",root/f"dev-{step}",arms=ARMS)
+        if not positive and development["results"]["clone-success"]!=development["results"]["initial"]:
+            raise ValueError("Empty-success development control differs")
         current={a:development["results"][a] for a in ("initial","random")}
         if controls is not None and current!=controls:
             raise ValueError("Conversion frozen controls differ")
@@ -205,6 +209,8 @@ def _holdout(actual,frozen,scratch):
     controls=None
     for stage,policies in zip(actual["stages"],frozen):
         holdout=ctx._evaluate(spec,policies,"holdout",scratch/f"holdout-{stage['updates']}",arms=ARMS)
+        if not actual["corpus"]["positive_labels"] and holdout["results"]["clone-success"]!=holdout["results"]["initial"]:
+            raise ValueError("Empty-success holdout control differs")
         current={a:holdout["results"][a] for a in ("initial","random")}
         if controls is not None and current!=controls:
             raise ValueError("Conversion frozen holdout controls differ")
