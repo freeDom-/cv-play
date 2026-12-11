@@ -76,6 +76,7 @@ class ManagedProfiles:
             db.execute("""CREATE TABLE IF NOT EXISTS profiles
                 (id TEXT PRIMARY KEY, label TEXT NOT NULL, game TEXT NOT NULL,
                  scope TEXT NOT NULL, created REAL NOT NULL)""")
+            db.execute("CREATE TABLE IF NOT EXISTS profile_archive (id TEXT PRIMARY KEY, archived REAL NOT NULL)")
 
     def _check(self):
         if (self.root.is_symlink() or self.directory.is_symlink() or self.path.is_symlink() or
@@ -127,11 +128,13 @@ class ManagedProfiles:
                        (ident,name.strip(),game,canonical(caps.describe()),time.time()))
         return self.get(ident)
 
-    def get(self,ident):
+    def get(self,ident,*,archived=False):
         if type(ident) is not str or IDENT.fullmatch(ident) is None:
             raise KeyError("Unknown profile")
         with closing(self.connect()) as db:
-            row=db.execute("SELECT label,game,CASE WHEN length(CAST(scope AS BLOB))<=16384 THEN scope END,created FROM profiles WHERE id=?",(ident,)).fetchone()
+            row=db.execute("""SELECT p.label,p.game,CASE WHEN length(CAST(p.scope AS BLOB))<=16384 THEN p.scope END,p.created
+                FROM profiles p LEFT JOIN profile_archive a ON a.id=p.id WHERE p.id=? AND (a.id IS NOT NULL)=?""",
+                (ident,int(archived))).fetchone()
         if row is None:
             raise KeyError("Unknown profile")
         name,game,raw,created=row
@@ -161,8 +164,56 @@ class ManagedProfiles:
 
     def list(self):
         with closing(self.connect()) as db:
-            ids=[row[0] for row in db.execute("SELECT id FROM profiles ORDER BY created DESC LIMIT ?",(MAX_PROFILES,))]
+            ids=[row[0] for row in db.execute("SELECT p.id FROM profiles p LEFT JOIN profile_archive a ON a.id=p.id WHERE a.id IS NULL ORDER BY p.created DESC LIMIT ?",(MAX_PROFILES,))]
         return [self.get(ident) for ident in ids]
+
+    def list_archived(self):
+        with closing(self.connect()) as db:
+            rows=db.execute("""SELECT p.id,p.label,p.game,a.archived FROM profiles p
+                JOIN profile_archive a ON a.id=p.id ORDER BY a.archived DESC LIMIT ?""",(MAX_PROFILES,)).fetchall()
+        return [dict(id=ident,label=label,game=game,archived=when) for ident,label,game,when in rows]
+
+    def _no_claims(self,path):
+        # Durable claims can survive an interrupted service process. Check
+        # both supported profile-local job stores without opening a writer.
+        for filename,table in (("training.sqlite3","jobs"),("experiments.sqlite3","experiments")):
+            dbpath=path/filename
+            if any((path/(filename+suffix)).is_symlink() for suffix in ("","-wal","-shm","-journal")):
+                raise ValueError("Managed profile contains a symlink")
+            if not dbpath.exists():
+                continue
+            if not dbpath.is_file():
+                raise ValueError("Invalid profile job database")
+            try:
+                with closing(sqlite3.connect(dbpath.resolve().as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+                    if db.execute(f"SELECT 1 FROM {table} WHERE state='running' OR token IS NOT NULL LIMIT 1").fetchone():
+                        raise ValueError("Profile has a claimed job; recover or stop it before removal")
+            except sqlite3.Error:
+                raise ValueError("Cannot verify profile job state") from None
+
+    def archive(self,ident,raw):
+        info=self.get(ident)
+        if type(raw) is not dict or set(raw)!={"label"} or raw["label"]!=info["label"]:
+            raise ValueError("Confirm the exact profile name before removal")
+        self._no_claims(self._path(ident))
+        when=time.time()
+        # A single durable metadata transaction; never move or delete files.
+        with closing(self.connect()) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT label FROM profiles WHERE id=?",(ident,)).fetchone()!=(info["label"],):
+                raise ValueError("Profile changed; refresh and try again")
+            db.execute("INSERT INTO profile_archive VALUES (?,?)",(ident,when))
+        return dict(id=ident,archived=when)
+
+    def restore(self,ident,raw):
+        if raw!={}:
+            raise ValueError("Invalid restore request")
+        self.get(ident,archived=True)
+        self._no_claims(self._path(ident))
+        with closing(self.connect()) as db,db:
+            if db.execute("DELETE FROM profile_archive WHERE id=?",(ident,)).rowcount!=1:
+                raise KeyError("Unknown archived profile")
+        return self.get(ident)
 
     def open(self,ident):
         info=self.get(ident)
