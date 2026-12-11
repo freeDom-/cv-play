@@ -57,6 +57,8 @@ def scope(game,episodes,steps,updates,seed,repetition=0):
 
 
 def _build(spec,root):
+    if spec.get("auxiliary_weight")!=AUXILIARY_WEIGHT or spec.get("auxiliary_sampling")!="matched-success-clone-indices":
+        raise ValueError("Hybrid objective scope differs")
     return sc._build(spec,root,hybrid_trainer=HybridTrainer)
 
 
