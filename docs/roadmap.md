@@ -678,3 +678,7 @@ label ambiguity. No optimal-action claim or automatic promotion.
 #131 adds [native success conversion](success-conversion.md), with matched
 causal DQN and cloning controls, original native action labels, explicit
 empty-success behavior and authorized reconstructed holdout.
+
+#132 adds [independent causal replication](causal-replication.md), using
+fresh seeds and the existing factorial architecture, all-run reconstruction,
+paired representation-specific initial controls and measured native costs.
