@@ -36,8 +36,23 @@ function gameChanged(){
 }
 $("game").addEventListener("change",gameChanged);
 async function loadProfiles(){
-    const rows=await api("profiles");
+    const [rows,archived]=await Promise.all([api("profiles"),api("profiles/archived")]);
     managedProfiles=rows;
+    if(selected&&!rows.some(row=>row.id===selected.id)){
+        selected=null;selectionGeneration++;resetDiscovery();$("profile-detail").hidden=true;
+    }
+    const removed=$("archived-profiles");removed.replaceChildren();
+    if(!archived.length)removed.textContent="No removed profiles.";
+    for(const row of archived){
+        const button=document.createElement("button");button.type="button";button.className="secondary";
+        button.textContent="Restore "+row.label+" · "+row.game;
+        button.addEventListener("click",guard(async()=>{
+            button.disabled=true;
+            try{await api("profiles/"+row.id+"/restore",{});await loadProfiles();await selectProfile(row.id);notice("Profile restored");}
+            finally{button.disabled=false;}
+        }));
+        removed.append(button);
+    }
     const knowledgeSelect=$("knowledge-profile"),knowledgePrevious=knowledgeSelect.value;knowledgeSelect.replaceChildren();
     for(const row of rows){const option=document.createElement("option");option.value=row.id;option.textContent=row.label+" · "+row.game;knowledgeSelect.append(option);}
     if([...knowledgeSelect.options].some(o=>o.value===knowledgePrevious))knowledgeSelect.value=knowledgePrevious;
@@ -100,6 +115,16 @@ async function selectProfile(id){
     $("reasoning-effort").value=row.model?.reasoning_effort||"auto";$("reasoning-backend").value=row.model?.reasoning_backend||"auto";
 }
 $("refresh").addEventListener("click",guard(loadProfiles));
+$("archive-profile").addEventListener("click",guard(async()=>{
+    if(!selected)return;
+    const row=selected;
+    if(!window.confirm('Remove profile "'+row.label+'"? Recordings and knowledge will be retained and can be restored.'))return;
+    $("archive-profile").disabled=true;
+    try{
+        await api("profiles/"+row.id+"/archive",{label:row.label});
+        await loadProfiles();notice("Profile removed; its data was retained");
+    }finally{$("archive-profile").disabled=false;}
+}));
 $("create-profile").addEventListener("submit",guard(async()=>{
     const game=$("game").value;
     const row=await api("profiles",{label:$("label").value,game,capabilities:game==="windows"?{keys:split("keys"),extended:split("actions"),buttons:split("buttons")}:null});
