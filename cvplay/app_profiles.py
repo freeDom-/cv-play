@@ -2,6 +2,7 @@
 from contextlib import closing
 from pathlib import Path
 import json
+import os
 import re
 import sqlite3
 import time
@@ -9,7 +10,7 @@ import uuid
 
 from .actions import ActionCapabilities,capabilities_for
 from .knowledge_library import environments
-from .models import OpenAIModel
+from .models import OpenAIModel, ModelRequestError
 from .storage import Profile,canonical
 
 IDENT=re.compile(r"[a-f0-9]{32}")
@@ -156,6 +157,26 @@ class ManagedProfiles:
         profile=Profile(self._path(ident))
         profile.check_environment(info["game"])
         return info,profile
+
+    def discover(self,ident,raw):
+        if (type(raw) is not dict or set(raw)!={"endpoint","authorize"} or
+                raw["authorize"] is not True or type(raw["endpoint"]) is not str
+                or len(raw["endpoint"])>512):
+            raise ValueError("Explicit model discovery authorization required")
+        _,profile=self.open(ident)
+        existing=profile.setting("model_config") or {}
+        endpoint=raw["endpoint"]
+        key_env=existing.get("key_env","CV_PLAY_API_KEY") if existing.get("endpoint")==endpoint else "CV_PLAY_API_KEY"
+        if not isinstance(key_env,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}",key_env):
+            raise ValueError("Invalid credential environment variable name")
+        key=os.environ.get(key_env,"")
+        if key and key in endpoint:
+            raise ValueError("Credentials must not be embedded in the endpoint")
+        model=OpenAIModel(endpoint,"discovery",key,timeout=3,deadline=5,retries=0,max_calls=1)
+        try:
+            return dict(models=model.list_models())
+        except ModelRequestError as exc:
+            raise ValueError(str(exc)) from None
 
     def configure(self,ident,raw):
         config=model_config(raw)
