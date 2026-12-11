@@ -691,4 +691,4 @@ primary and auxiliary sample transcripts, and exact DQN fallback.
 fresh model and environment seeds, all-run reconstruction before holdout,
 paired native terminal outcomes and actual auxiliary/optimizer costs.
 
-#135 prepares the [v0.19.0 release](releases/v0.19.0.md). Draft only until every feature is merged after reviewed green PR/push CI and final measured evidence is available.
+#130–134 are merged with reviewed green PR/push CI and identical tested trees. [v0.19.0 measured release notes](releases/v0.19.0.md) record mixed native learning results. #135 retains the exact reviewed release CI and publication gate.
