@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.17.0 adds foreground-relative visual representations, balanced multi-source encoders, persistent experience retrieval, few-shot target adaptation and managed transfer validation. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.18.0 adds native experience diagnostics, success-aware trajectory replay, causal frame/action histories, longer-budget online exploration and independent learning validation. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -516,3 +516,7 @@ See [dueling validation](docs/dueling-validation.md), [palette learning](docs/pa
 ### Transferable representations in v0.17.0
 
 See [foreground-relative representations](docs/relative-learning.md), [multi-source encoders](docs/multisource-encoder.md), [persistent retrieval](docs/transfer-retrieval.md), [few-shot adaptation](docs/few-shot-adaptation.md), and [transfer validation dashboard](docs/transfer-dashboard.md). See [v0.17.0 release notes](docs/releases/v0.17.0.md) for measured evidence and negative transfer outcomes.
+
+### Experience efficiency in v0.18.0
+
+See [native experience diagnostics](docs/experience-diagnostics.md), [success-aware replay](docs/success-replay.md), [causal action context](docs/causal-context.md), [adaptive exploration](docs/adaptive-exploration.md), and [learning validation dashboard](docs/learning-validation-dashboard.md). See the [v0.18.0 release notes](docs/releases/v0.18.0.md) for integrated measured outcomes and limitations.
