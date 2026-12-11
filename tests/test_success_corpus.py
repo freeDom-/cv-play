@@ -41,7 +41,7 @@ def test_empty_success_is_explicit_and_native_only():
         corpus.labels(success_only=1)
 
 
-def test_verified_training_source(tmp_path):
+def test_verified_training_source(tmp_path,capsys):
     from cvplay.algorithms import create_algorithm
     from cvplay.demo import DemoGame
     from cvplay.engine import run_episode
@@ -58,5 +58,18 @@ def test_verified_training_source(tmp_path):
     scope,corpus=load(profile.root,[trained.session])
     assert scope["environment"]=="stages"
     assert corpus.summary()["recorded_transitions"]==trained.steps
+    from cvplay.cli import main
+    import json
+    main(["--profile",str(profile.root),"success-corpus","--sessions",trained.session])
+    assert json.loads(capsys.readouterr().out)==dict(corpus.summary(),scope=scope)
     with pytest.raises(ValueError,match="training"):
         load(profile.root,[evaluated.session])
+
+
+def test_padding_does_not_create_spurious_frame_history_labels():
+    rows=episode("a"*32,[BLACK,BLACK,BLACK],["a","s"],[0,1])
+    report=Corpus([rows],CAPS).summary()
+    assert report["contexts"]["frames"]["groups"]==1
+    assert report["contexts"]["frames"]["conflicting_action_groups"]==1
+    assert report["contexts"]["frames"]["majority_label_ceiling"]==.5
+    assert report["contexts"]["frames-actions"]["groups"]==2
