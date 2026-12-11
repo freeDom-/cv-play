@@ -674,3 +674,7 @@ The success-aware and causal-context studies retain separate comparison results.
 #130 adds [successful trajectory corpus](success-corpus.md), retaining original
 native outcomes, deduplicating trajectory content and measuring causal
 label ambiguity. No optimal-action claim or automatic promotion.
+
+#131 adds [native success conversion](success-conversion.md), with matched
+causal DQN and cloning controls, original native action labels, explicit
+empty-success behavior and authorized reconstructed holdout.
