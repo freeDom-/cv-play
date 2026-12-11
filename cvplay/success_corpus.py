@@ -6,11 +6,9 @@ No environment execution, synthetic reward, or policy promotion is performed.
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from .actions import ActionCapabilities
 from .experience_diagnostics import analyze, _rgb24, MAX_SESSIONS
-from .long_horizon import _sequence
 from .replay import _episode, _caps, SESSION, MAX_TRANSITIONS, MAX_BYTES
-from .semantic_memory import ReadOnlySource, digest
+from .semantic_memory import ReadOnlySource
 
 
 @dataclass(frozen=True)
@@ -48,15 +46,22 @@ class Corpus:
                      for row in t.rows)
 
     def summary(self):
-        groups={kind:defaultdict(Counter) for kind in ("single","actions","frames-actions")}
+        groups={kind:defaultdict(Counter) for kind in ("single","frames","actions","frames-actions")}
+        cache={}
         for trajectory in self.successes:
             history=[]
             for row in trajectory.rows:
-                frame=_rgb24(row.before)
+                if row.before not in cache:
+                    cache[row.before]=_rgb24(row.before)
+                frame=cache[row.before]
                 previous=tuple(history[-2:])
+                frames=tuple(f for f,_ in previous)+(frame,)
+                frames=(frames[0],)*(3-len(frames))+frames
+                actions=(None,)*(2-len(previous))+tuple(a for _,a in previous)
                 keys={"single":(frame,),
-                      "actions":(frame,tuple(a for _,a in previous)),
-                      "frames-actions":(frame,previous)}
+                      "frames":frames,
+                      "actions":(frame,actions),
+                      "frames-actions":(frames,actions)}
                 for kind,key in keys.items():
                     groups[kind][key][row.action]+=1
                 history.append((frame,row.action))
