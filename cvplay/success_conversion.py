@@ -177,7 +177,8 @@ def _build(spec,root,*,hybrid_trainer=None):
             hybrid=metrics["hybrid"]
             hybrid.update(aux_sampled=len(auxiliary),aux_sampling_sha256=digest(auxiliary),
                           aux_weight=spec["auxiliary_weight"])
-            if (sampled["hybrid"]!=sampled["dqn"] or auxiliary!=sampled["clone-success"]
+            if (trainers["hybrid"].auxiliary_samples!=len(auxiliary)
+                    or sampled["hybrid"]!=sampled["dqn"] or auxiliary!=sampled["clone-success"]
                     or len(auxiliary)!=(step*BATCH if positive else 0)):
                 raise ValueError("Hybrid matched sample budget differs")
             if not positive and hybrid["policy_sha256"]!=metrics["dqn"]["policy_sha256"]:
@@ -235,7 +236,7 @@ def _holdout(actual,frozen,scratch):
     stages=[]
     controls=None
     for stage,policies in zip(actual["stages"],frozen):
-        holdout=ctx._evaluate(spec,policies,"holdout",scratch/f"holdout-{stage['updates']}",arms=ARMS)
+        holdout=ctx._evaluate(spec,policies,"holdout",scratch/f"holdout-{stage['updates']}",arms=arms)
         if not actual["corpus"]["positive_labels"] and holdout["results"]["clone-success"]!=holdout["results"]["initial"]:
             raise ValueError("Empty-success holdout control differs")
         if "hybrid" in learners and not actual["corpus"]["positive_labels"] and holdout["results"]["hybrid"]!=holdout["results"]["dqn"]:
