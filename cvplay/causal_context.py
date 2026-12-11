@@ -182,6 +182,9 @@ class Trainer:
         self.optimizer=torch.optim.Adam(policy.network.parameters(),lr=.003)
         self.updates=0
 
+    def _loss(self,estimate,target):
+        return nn.functional.smooth_l1_loss(estimate,target)
+
     def update(self,items):
         if type(items) not in (tuple,list) or not 1<=len(items)<=BATCH:
             raise ValueError("Invalid causal training batch")
@@ -205,7 +208,7 @@ class Trainer:
                 target=bellman_targets(r,done,self.target.network(y,j).max(1).values)
             self.optimizer.zero_grad(set_to_none=True)
             estimate=self.policy.network(x,h).gather(1,a.unsqueeze(1)).squeeze(1)
-            loss=nn.functional.smooth_l1_loss(estimate,target)
+            loss=self._loss(estimate,target)
             if not torch.isfinite(loss).item():
                 raise ValueError("Nonfinite causal loss")
             loss.backward()
