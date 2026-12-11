@@ -29,6 +29,12 @@ def _window(raw):
     return int(raw["hwnd"]),(raw["tid"],raw["pid"])
 
 
+def catalog_report(mode,report):
+    if mode=="play" and report.get("actions")==0 and report.get("stop")=="deadline":
+        report["diagnostic"]="No catalog action was dispatched. Check that the visible game state matches a reviewed skill and remains fresh."
+    return report
+
+
 class Preview:
     """A throttled, derived JPEG for human inspection only."""
     def __init__(self,progress):
@@ -121,7 +127,10 @@ class LiveDashboard:
                 if body["catalog"]:
                     skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
                 elif not continuous:
-                    skills=freeze(profile.champion()[1],caps)
+                    champion=profile.champion()[1]
+                    if not champion:
+                        raise ValueError("No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.")
+                    skills=freeze(champion,caps)
                 if not skills and not continuous:
                     raise ValueError("Play requires an explicitly supplied catalog or existing champion")
             def task(stop,progress):
@@ -147,10 +156,11 @@ class LiveDashboard:
                     if window_identity(hwnd)!=identity:
                         raise ValueError("Authorized window identity changed")
                     try:
-                        return run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
+                        report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
                             authorize=True,seconds=seconds,max_requests=0,max_actions=32,
                             preview_only=mode=="preview",stop_event=stop,preview=preview,
                             expected_identity=identity,**extra)
+                        return catalog_report(mode,report)
                     except InterruptedError:
                         return dict(stop="interrupted",actions=None,recording_complete=False,
                                     native_delivery_verified=False)
@@ -172,7 +182,7 @@ class LiveDashboard:
                                       max_actions=32,max_age_ms=500,cancelled=stop.is_set,
                                       expected_capabilities=caps,preview=preview,recording=recording,**extra)
                     recording.event("session_end",steps=report["actions"],**report)
-                    return dict(report,session=recording.id)
+                    return catalog_report(mode,dict(report,session=recording.id))
                 except BaseException as exc:
                     try:
                         recording.event("session_error",error_type=type(exc).__name__)
