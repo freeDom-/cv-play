@@ -11,13 +11,14 @@ from PIL import ImageGrab
 from .core import Action, Observation, Outcome
 from .actions import ActionCapabilities
 from .integration import stop_requested
+from .capture_quality import capture_quality
 
 SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
            "enter": 0x0D, "escape": 0x1B, "tab": 0x09, **{f"f{i}": 0x6F+i for i in range(1, 13)}}
 
 
 class WindowsGame:
-    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None, external_stop=None, expected_identity=None):
+    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None, external_stop=None, expected_identity=None, capture_only=False):
         if sys.platform != "win32":
             raise RuntimeError("Native Windows Python is required")
         if (not allowed_keys and not extended) or "f12" in allowed_keys:
@@ -27,6 +28,10 @@ class WindowsGame:
         self.action_capabilities = ActionCapabilities(allowed_keys, tuple(extended), tuple(buttons))
         self.hwnd, self.allowed_keys = hwnd, allowed_keys
         self._pointer = any(k in extended for k in ("move", "click", "scroll", "drag"))
+        if type(capture_only) is not bool:
+            raise ValueError("Invalid capture-only option")
+        self._capture_only = capture_only
+        self._capture_diagnostics = None
         self._geometry = None
         self._dpi_previous = None
         self._owner_thread = threading.get_ident()
@@ -64,6 +69,7 @@ class WindowsGame:
             self._window_identity = self._identity()
             if expected_identity is not None and self._window_identity != expected_identity:
                 raise RuntimeError("Authorized window identity changed")
+            self._init_capture_geometry()
             if self._pointer:
                 self._init_pointer()
             self._check()
@@ -115,7 +121,7 @@ class WindowsGame:
         if any(self.user.GetAsyncKeyState(vk) & 0x8000 for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C)):
             raise RuntimeError("Physical modifier held; stopping")
 
-    def _init_pointer(self):
+    def _init_capture_geometry(self):
         user = self.user
         user.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
         user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
@@ -129,6 +135,8 @@ class WindowsGame:
         user.WindowFromPoint.restype = wintypes.HWND
         user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
         user.GetAncestor.restype = wintypes.HWND
+    def _init_pointer(self):
+        user = self.user
         user.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
         user.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
         user.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
@@ -147,20 +155,39 @@ class WindowsGame:
             raise RuntimeError("Client area is not entirely within the virtual desktop")
         return x, y, x+w, y+h
 
+    def _check_capture_area(self,geometry):
+        # Foreground is not sufficient: an always-on-top window may cover
+        # part of the target. Sample client points before and after capture.
+        # This is a conservative check, not proof that every pixel is owned.
+        x,y,right,bottom=geometry
+        for fx in (.05,.5,.95):
+            for fy in (.05,.5,.95):
+                point=wintypes.POINT(x+round(fx*(right-x-1)),y+round(fy*(bottom-y-1)))
+                if self.user.GetAncestor(self.user.WindowFromPoint(point),2)!=self.hwnd:
+                    raise RuntimeError("Client capture area may be obstructed")
+
+    def capture_diagnostics(self):
+        return getattr(self,"_capture_diagnostics",None)
+
     def observe(self):
         self._check()
-        captured_at = time.monotonic()
-        if self._pointer:
-            geometry = self._client_geometry()
-            image = ImageGrab.grab(bbox=geometry, all_screens=True)
-            self._check()
-            if self._client_geometry() != geometry or image.size != (geometry[2]-geometry[0], geometry[3]-geometry[1]):
-                raise RuntimeError("Client geometry changed during capture")
-            self._geometry = geometry
-            return replace(Observation.from_image(image), geometry=geometry, captured_at=captured_at)
-        image = ImageGrab.grab(window=self.hwnd)
+        geometry=self._client_geometry()
+        self._geometry=None
+        self._capture_diagnostics=dict(backend="pillow-client-desktop",geometry=geometry,
+                                       occlusion_check="nine client samples",quality=None)
+        self._check_capture_area(geometry)
+        captured_at=time.monotonic()
+        image=ImageGrab.grab(bbox=geometry,all_screens=True)
         self._check()
-        return replace(Observation.from_image(image), captured_at=captured_at)
+        if self._client_geometry()!=geometry or image.size!=(geometry[2]-geometry[0],geometry[3]-geometry[1]):
+            raise RuntimeError("Client geometry changed during capture")
+        self._check_capture_area(geometry)
+        quality=capture_quality(image)
+        self._capture_diagnostics["quality"]=quality
+        if quality["suspect"] and not getattr(self,"_capture_only",False):
+            raise RuntimeError("Native capture is suspect blank; use capture-only preview and verify the target")
+        self._geometry=geometry
+        return replace(Observation.from_image(image),geometry=geometry,captured_at=captured_at)
 
     def _wait(self, seconds, *, guard=None):
         deadline = time.monotonic() + seconds
@@ -274,8 +301,12 @@ class WindowsGame:
                 raise
 
     def act(self, action):
+        if getattr(self,"_capture_only",False):
+            raise RuntimeError("Capture-only session cannot dispatch input")
         self.action_capabilities.authorize(action)
         self._check()
+        if self._geometry is None or self._client_geometry()!=self._geometry:
+            raise RuntimeError("Client geometry changed since observation")
         if isinstance(action, Action):
             self._keyboard((action.key,), .025)
         elif action.kind in ("hold", "chord"):

@@ -1,5 +1,7 @@
 # Native Windows qualification (v0.20 priority)
 
+Phase 2 uses one per-monitor DPI-aware client desktop capture for all input scopes. The selected window must remain visible and foreground, fully on the virtual desktop, with nine sampled client points owned by that window before and after capture. These samples do not prove complete occlusion absence. Uniform, near-uniform or very low-contrast frames are flagged; gameplay and model submission stop conservatively, while capture-only preview can show the suspect frame. Static but visually varied content is not classified as blank. The client crop differs from the earlier keyboard-only whole-window capture: revalidate old keyboard catalogs before playback. No WGC backend is claimed; fullscreen/protected surfaces may remain unavailable.
+
 The regular Windows CI matrix validates packaging and mocked input behavior.
 It does not establish that real capture, foreground checks or injected input
 work on a user's interactive Windows desktop.

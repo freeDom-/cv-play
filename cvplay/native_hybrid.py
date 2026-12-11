@@ -68,6 +68,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 extra["external_stop"]=stop_event
             if expected_identity is not None:
                 extra["expected_identity"]=expected_identity
+            if preview_only:
+                extra["capture_only"]=True
             env = WindowsGame(hwnd,caps.keys,extended=caps.extended,buttons=caps.buttons,
                               stop_file=monitor.stop_file,**extra)
             last = 0.
@@ -94,13 +96,22 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 else:
                     decision = model.decide(obs,caps.keys,[],goal)
                 return decision.action
+            def capture_preview(obs,actions):
+                diagnostics=getattr(env,"capture_diagnostics",lambda:None)()
+                if diagnostics is not None and hasattr(preview,"capture_status"):
+                    preview.capture_status(diagnostics)
+                if preview is not None:
+                    preview(obs,actions)
             report = run_hybrid(env,frozen,decide,seconds=seconds,interval_ms=interval_ms,
                                 max_age_ms=max_age_ms,max_actions=max_actions,
                                 max_requests=max_requests if model is not None else 0,
                                 cancelled=cancelled,expected_capabilities=caps,
-                                recording=recording,objective=objective,preview=preview,local_policy=local_policy,
+                                recording=recording,objective=objective,preview=capture_preview if preview is not None else None,local_policy=local_policy,
                                 max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status)
             watchdog_stopped = monitor.stopped()
+        capture=getattr(env,"capture_diagnostics",lambda:None)()
+        if capture is not None:
+            report["capture"]=capture
         report.update(session=recording.id,watchdog_stop=watchdog_stopped,
                       network_authorized=authorize_model,
                       http_requests=getattr(model,"calls",0) if model is not None else 0,
