@@ -690,3 +690,5 @@ primary and auxiliary sample transcripts, and exact DQN fallback.
 #134 adds [independent success conversion and dashboard](conversion-validation.md),
 fresh model and environment seeds, all-run reconstruction before holdout,
 paired native terminal outcomes and actual auxiliary/optimizer costs.
+
+#135 prepares the [v0.19.0 release](releases/v0.19.0.md). Draft only until every feature is merged after reviewed green PR/push CI and final measured evidence is available.
