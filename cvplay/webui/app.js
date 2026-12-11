@@ -72,7 +72,8 @@ async function loadProfiles(){
         container.append(button);
     }
 }
-let discoveryGeneration=0;
+let discoveryGeneration=0,modelProbeJob=null,modelProbeStarting=false;
+const probeStatus=()=>{$("test-model").disabled=!selected?.model||!!modelProbeJob||modelProbeStarting;};
 function resetDiscovery(){
     discoveryGeneration++;
     $("discovered-models").replaceChildren(new Option("Refresh models to list IDs",""));
@@ -113,6 +114,7 @@ async function selectProfile(id){
     $("profile-game").textContent=row.game;$("profile-scope").textContent=JSON.stringify(row.capabilities,null,2);
     $("endpoint").value=row.model?.endpoint||"";$("model").value=row.model?.model||"";
     $("reasoning-effort").value=row.model?.reasoning_effort||"auto";$("reasoning-backend").value=row.model?.reasoning_backend||"auto";
+    $("model-probe-result").textContent="";probeStatus();
 }
 $("refresh").addEventListener("click",guard(loadProfiles));
 $("archive-profile").addEventListener("click",guard(async()=>{
@@ -135,8 +137,35 @@ $("model-form").addEventListener("submit",guard(async()=>{
     const id=selected.id;
     const row=await api("profiles/"+id+"/model",{model:{endpoint:$("endpoint").value,model:$("model").value,reasoning_effort:$("reasoning-effort").value,reasoning_backend:$("reasoning-backend").value}});
     if(selected?.id===id)selected=row;
-    await loadProfiles();
+    await loadProfiles();probeStatus();
     notice("Model settings saved; no network request sent");
+}));
+$("test-model").addEventListener("click",guard(async()=>{
+    if(!selected?.model||modelProbeJob||modelProbeStarting)return;
+    const id=selected.id,target=selected.model;
+    if(!window.confirm("Test saved model "+target.model+" at "+target.endpoint+" using synthetic color images? No game screenshots will be sent."))return;
+    modelProbeStarting=true;probeStatus();
+    $("model-probe-status").textContent="Starting synthetic model check…";$("model-probe-result").textContent="";
+    try{
+        const job=await api("profiles/"+id+"/model-check",{authorize:true,model_target:target});
+        modelProbeJob=job.id;
+        async function poll(){
+            try{
+                const row=await api("jobs/"+job.id);
+                if(row.state==="running"){setTimeout(poll,500);return;}
+                modelProbeJob=null;probeStatus();
+                if(selected?.id!==id||JSON.stringify(selected.model)!==JSON.stringify(target))return;
+                $("model-probe-status").textContent=row.state==="complete"?"Synthetic model check complete":"Synthetic model check failed";
+                $("model-probe-result").textContent=JSON.stringify({result:row.result,error:row.error,error_detail:row.error_detail},null,2);
+            }catch(error){
+                $("model-probe-status").textContent="Model check status unavailable";
+                setTimeout(poll,1000);
+            }
+        }
+        await poll();
+    }catch(error){
+        $("model-probe-status").textContent=error.message;
+    }finally{modelProbeStarting=false;probeStatus();}
 }));
 $("clear-model").addEventListener("click",guard(async()=>{
     if(!selected)return;
@@ -709,10 +738,12 @@ function liveModeChanged(){
     const mode=$("live-mode").value,continuous=mode==="continuous";
     $("catalog-options").hidden=mode!=="play"&&mode!=="model"&&!continuous;
     $("model-live-options").hidden=mode!=="model";
+    $("live-model-requests").disabled=mode!=="model";
     const model=managedProfiles.find(p=>p.id===$("live-profile").value)?.model;
     $("live-model-summary").textContent=model?model.model+" · "+model.endpoint+" · thinking: "+model.reasoning_effort:"Save model settings in Game library first.";
     $("live-authorize-model").checked=false;
     $("continuous-options").hidden=!continuous;
+    $("live-episodes").disabled=!continuous;$("live-actions").disabled=!continuous;
     $("exploration-options").hidden=mode!=="explore";
     $("live-seconds").max=continuous?120:30;
     if(!continuous&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
@@ -723,15 +754,19 @@ function clearPreview(){
     liveUrl=null;$("live-frame").removeAttribute("src");$("live-frame").hidden=true;$("live-placeholder").hidden=false;
 }
 async function refreshLive(){
-    const status=await api("status");liveEnabled=status.native_enabled;
-    await loadProfiles();liveProfileChanged();
-    if(liveJob){await pollLive();return;}
-    if(status.active_job){
-        const row=await api("jobs/"+status.active_job);
-        if(["native-preview","native-play","native-explore","native-model","offline-preview","offline-play","offline-explore","offline-continuous","offline-model"].includes(row.kind)){
-            liveJob=row.id;liveSequence=0;await pollLive();
+    if(liveStarting)return;
+    $("refresh-live").disabled=true;
+    try{
+        const status=await api("status");liveEnabled=status.native_enabled;
+        await loadProfiles();liveProfileChanged();
+        if(liveJob){await pollLive();return;}
+        if(status.active_job){
+            const row=await api("jobs/"+status.active_job);
+            if(["native-preview","native-play","native-explore","native-model","offline-preview","offline-play","offline-explore","offline-continuous","offline-model"].includes(row.kind)){
+                liveJob=row.id;liveSequence=0;await pollLive();
+            }
         }
-    }
+    }finally{$("refresh-live").disabled=false;}
 }
 $("refresh-live").addEventListener("click",guard(refreshLive));
 $("live-profile").addEventListener("change",liveProfileChanged);
@@ -758,7 +793,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
-    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";
+    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";
     try{
         const row=await api("live/start",body);
         $("live-authorize").checked=false;$("live-authorize-model").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
@@ -782,6 +817,10 @@ async function pollLive(){
         if(generation!==liveGeneration||id!==liveJob)return;
         const progress=row.progress||{};
         if(progress.reasoning)$("live-reasoning").textContent="Model requests: "+progress.reasoning.http_requests+"/"+progress.reasoning.budget+" · decisions: "+progress.reasoning.decisions;
+        if(progress.execution){
+            const e=progress.execution;
+            if(e.elapsed_seconds!==undefined)$("live-execution").textContent=e.elapsed_seconds+" s · local "+e.local_actions+" · model "+e.reasoning_actions+" · stale "+e.stale_skips+" · reward "+(e.reward??"unknown")+" · last "+(e.last_action?e.last_action.source+" "+JSON.stringify(e.last_action.action):"none")+" · no automatic promotion";
+        }
         $("live-start").disabled=row.state==="running";$("live-stop").disabled=row.state!=="running"||row.cancel_requested;
         $("live-profile").disabled=row.state==="running";$("live-mode").disabled=row.state==="running";
         $("live-state").textContent=row.cancel_requested&&row.state==="running"?"Stop requested":progress.stage==="focus-countdown"&&row.state==="running"?"Focus the authorized window now (5 seconds)":row.state+" · "+(progress.actions??0)+" actions"+(progress.episode?" · episode "+progress.episode:"");
@@ -796,6 +835,7 @@ async function pollLive(){
         if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions;
         $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error,error_detail:row.error_detail},null,2);
         $("live-state").textContent=row.state+" · session ended";
+        if(row.result?.stop)$("live-execution").textContent="Stop: "+row.result.stop+" · actions "+(row.result.actions??"unknown")+" · reward "+(row.result.reward??"unknown")+" · no automatic promotion";
         if(row.result?.diagnostic)notice(row.result.diagnostic);
         clearPreview();
     }catch(error){

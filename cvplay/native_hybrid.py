@@ -19,7 +19,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -99,7 +99,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 max_requests=max_requests if model is not None else 0,
                                 cancelled=cancelled,expected_capabilities=caps,
                                 recording=recording,objective=objective,preview=preview,local_policy=local_policy,
-                                max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout)
+                                max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status)
             watchdog_stopped = monitor.stopped()
         report.update(session=recording.id,watchdog_stop=watchdog_stopped,
                       network_authorized=authorize_model,
