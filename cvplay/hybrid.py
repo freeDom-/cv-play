@@ -87,7 +87,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -104,7 +104,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 type(max_actions) is not int or not 1 <= max_actions <= 256 or
                 type(max_requests) is not int or not 0 <= max_requests <= 256 or
                 (cancelled is not None and not callable(cancelled)) or
-                (preview is not None and not callable(preview))):
+                (preview is not None and not callable(preview)) or
+                (max_reasoning_age_ms is not None and (type(max_reasoning_age_ms) is not int or
+                 not max_age_ms <= max_reasoning_age_ms <= 30000)) or
+                type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= 20):
             raise ValueError("Invalid hybrid limits")
         caps = capabilities_for(env)
         if expected_capabilities is not None and caps != expected_capabilities:
@@ -138,6 +141,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
                             max_requests=max_requests,objective=objective.describe() if objective else None,
+                            **({"max_reasoning_age_ms":max_reasoning_age_ms} if max_reasoning_age_ms is not None else {}),
                             **({"exploration":"visual-novelty-v1"} if local_policy is not None else {}))
 
         def stopping():
@@ -145,9 +149,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             latched = latched or bool(cancelled and cancelled())
             return latched or time.monotonic() >= deadline
 
-        def fresh(frame):
+        def fresh(frame, reasoning=False):
             age = time.monotonic()-frame.observation.captured_at
-            return 0 <= age <= max_age_ms/1000
+            limit = max_reasoning_age_ms if reasoning and max_reasoning_age_ms is not None else max_age_ms
+            return 0 <= age <= limit/1000
 
         while ticks < MAX_TICKS and not stopping() and generation < max_actions:
             tick_start = time.monotonic()
@@ -167,7 +172,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     stop = local_policy.reason or "exploration abstained"
                     break
             if result is not None:
-                if (result.generation != generation or not fresh(result.frame) or
+                if (result.generation != generation or not fresh(result.frame,reasoning=True) or not fresh(frame) or
                         result.frame.digest != frame.digest or
                         result.frame.observation.geometry != frame.observation.geometry):
                     stale += 1
@@ -189,7 +194,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     check = mailbox.publish(env.observe())
                     if (candidate.frame.digest != check.digest or
                             candidate.frame.observation.geometry != check.observation.geometry or
-                            not fresh(candidate.frame) or not fresh(check)):
+                            not fresh(candidate.frame,reasoning=local is None) or not fresh(check)):
                         stale += 1
                     else:
                         if capabilities_for(env) != caps:
@@ -203,7 +208,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                             geometry=check.observation.geometry)
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
-                        if not stopping() and fresh(candidate.frame) and fresh(check):
+                        if not stopping() and fresh(candidate.frame,reasoning=local is None) and fresh(check):
                             dispatch_ages.append((time.monotonic()-candidate.frame.observation.captured_at)*1000)
                             outcome = env.act(candidate.action)
                             generation += 1
@@ -262,4 +267,4 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             env.close()
         finally:
             if worker is not None:
-                worker.stop()
+                worker.stop(timeout=reasoning_join_timeout)
