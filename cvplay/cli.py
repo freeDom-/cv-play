@@ -262,6 +262,8 @@ def _main(argv=None):
     subgoal_eval.add_argument("--authorize",action="store_true",required=True)
     diagnostics=sub.add_parser("experience-diagnostics",help="Inspect verified native training trajectories without modifying the profile")
     diagnostics.add_argument("--sessions",nargs="+",required=True)
+    success_corpus=sub.add_parser("success-corpus",help="Summarize distinct native successful training trajectories and causal label ambiguity")
+    success_corpus.add_argument("--sessions",nargs="+",required=True)
     semantic_ingest=sub.add_parser("visual-memory-ingest",help="Import a verified native training session into persistent visual knowledge")
     semantic_ingest.add_argument("--source",type=Path,required=True)
     semantic_ingest.add_argument("--session",required=True)
@@ -1211,6 +1213,17 @@ def _main(argv=None):
         try:
             report=(fit(args.training,args.development,args.profile) if args.command=="visual-subgoal-fit"
                     else evaluate(args.training,args.development,args.profile,args.id,authorize=args.authorize))
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
+    if args.command=="success-corpus":
+        from .success_corpus import load
+        if default_profile:
+            parser.error("Specify the existing source --profile for native corpus")
+        try:
+            scope,corpus=load(args.profile,args.sessions)
+            report=dict(corpus.summary(),scope=scope)
         except (ValueError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
