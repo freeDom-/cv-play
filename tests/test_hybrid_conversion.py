@@ -58,3 +58,16 @@ def test_hybrid_scope_separated_from_standalone_conversion():
     for split in ("development","holdout"):
         assert not set(a["seeds"][split]) & set(b["seeds"][split])
     assert b["auxiliary_weight"]==.25
+
+
+def test_invalid_auxiliary_does_not_update_policy():
+    rows=episode("a"*32,[BLACK,RED],["a"],[1])
+    items=ctx.episode_items(rows)
+    policy=ctx.Policy(CAPS.keys,7,"actions")
+    trainer=hc.HybridTrainer(policy)
+    before=state_digest(policy)
+    invalid=ctx.episode_items(episode("b"*32,[RED,BLACK],["up"],[1]))
+    with pytest.raises(ValueError,match="scope"):
+        trainer.update(items,invalid)
+    assert trainer.updates==trainer.auxiliary_samples==0
+    assert state_digest(policy)==before
