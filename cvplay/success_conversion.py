@@ -107,7 +107,11 @@ def _accuracy(policy,items):
     return correct/len(items)
 
 
-def _build(spec,root):
+def _build(spec,root,*,hybrid_trainer=None):
+    learners=LEARNERS+(("hybrid",) if hybrid_trainer is not None else ())
+    arms=learners+("initial","random")
+    if spec["arms"]!=list(arms):
+        raise ValueError("Conversion learner scope differs")
     rows,records,size=_collect(spec,root/"source")
     caps=capabilities_for(GAMES[spec["game"]][0])
     if caps.describe()!=spec["capabilities"]:
@@ -117,14 +121,17 @@ def _build(spec,root):
     positives=tuple(items[i] for i in positive)
     positive_set=set(positive)
     policies={a:ctx.Policy(caps.keys,spec["seed"],spec["representation"])
-              for a in ARMS if a!="random"}
+              for a in arms if a!="random"}
     initial=state_digest(policies["initial"])
     if any(state_digest(p)!=initial for p in policies.values()):
         raise ValueError("Conversion initial weights differ")
     trainers={"dqn":ctx.Trainer(policies["dqn"]),
               "clone-all":CloneTrainer(policies["clone-all"]),
               "clone-success":CloneTrainer(policies["clone-success"])}
-    sampled={a:[] for a in LEARNERS}
+    if hybrid_trainer is not None:
+        trainers["hybrid"]=hybrid_trainer(policies["hybrid"])
+    sampled={a:[] for a in learners}
+    auxiliary=[]
     rng=random.Random(spec["seed"])
     stages,frozen=[],[]
     controls=None
@@ -136,7 +143,12 @@ def _build(spec,root):
             indices=success_ids if a=="clone-success" else all_ids
             # Empty positive evidence is explicit; never relabel failed data.
             if indices:
-                t.update([items[i] for i in indices])
+                batch=[items[i] for i in indices]
+                if a=="hybrid":
+                    t.update(batch,[items[i] for i in success_ids])
+                    auxiliary.extend(success_ids)
+                else:
+                    t.update(batch)
                 sampled[a].extend(indices)
         if step not in spec["checkpoints"]:
             continue
@@ -161,11 +173,22 @@ def _build(spec,root):
         if (sampled["dqn"]!=sampled["clone-all"]
                 or len({m["parameters"] for m in metrics.values()})!=1):
             raise ValueError("Matched conversion samples or parameters differ")
+        if hybrid_trainer is not None:
+            hybrid=metrics["hybrid"]
+            hybrid.update(aux_sampled=len(auxiliary),aux_sampling_sha256=digest(auxiliary),
+                          aux_weight=spec["auxiliary_weight"])
+            if (sampled["hybrid"]!=sampled["dqn"] or auxiliary!=sampled["clone-success"]
+                    or len(auxiliary)!=(step*BATCH if positive else 0)):
+                raise ValueError("Hybrid matched sample budget differs")
+            if not positive and hybrid["policy_sha256"]!=metrics["dqn"]["policy_sha256"]:
+                raise ValueError("Empty-success hybrid differs from DQN")
         if not positive and state_digest(policies["clone-success"])!=initial:
             raise ValueError("Empty-success policy changed")
-        development=ctx._evaluate(spec,snapshots,"development",root/f"dev-{step}",arms=ARMS)
+        development=ctx._evaluate(spec,snapshots,"development",root/f"dev-{step}",arms=arms)
         if not positive and development["results"]["clone-success"]!=development["results"]["initial"]:
             raise ValueError("Empty-success development control differs")
+        if hybrid_trainer is not None and not positive and development["results"]["hybrid"]!=development["results"]["dqn"]:
+            raise ValueError("Empty-success hybrid development differs")
         current={a:development["results"][a] for a in ("initial","random")}
         if controls is not None and current!=controls:
             raise ValueError("Conversion frozen controls differ")
@@ -204,6 +227,10 @@ def rebuild(root,ident,scratch):
 
 def _holdout(actual,frozen,scratch):
     spec=actual["scope"]
+    arms=tuple(spec["arms"])
+    learners=tuple(a for a in arms if a not in ("initial","random"))
+    if len(actual["stages"])!=len(frozen) or [s["updates"] for s in actual["stages"]]!=spec["checkpoints"]:
+        raise ValueError("Conversion checkpoint scope differs")
     frames={r["initial_frame"] for r in actual["training"]}
     stages=[]
     controls=None
@@ -211,13 +238,17 @@ def _holdout(actual,frozen,scratch):
         holdout=ctx._evaluate(spec,policies,"holdout",scratch/f"holdout-{stage['updates']}",arms=ARMS)
         if not actual["corpus"]["positive_labels"] and holdout["results"]["clone-success"]!=holdout["results"]["initial"]:
             raise ValueError("Empty-success holdout control differs")
+        if "hybrid" in learners and not actual["corpus"]["positive_labels"] and holdout["results"]["hybrid"]!=holdout["results"]["dqn"]:
+            raise ValueError("Empty-success hybrid holdout differs")
+        if any([r["seed"] for r in rows]!=spec["seeds"]["holdout"] for rows in holdout["results"].values()):
+            raise ValueError("Conversion holdout seeds differ")
         current={a:holdout["results"][a] for a in ("initial","random")}
         if controls is not None and current!=controls:
             raise ValueError("Conversion frozen holdout controls differ")
         controls=current
         paired={a:[x["reward"]-y["reward"] for x,y in
                    zip(holdout["results"][a],holdout["results"]["dqn"])]
-                for a in LEARNERS if a!="dqn"}
+                for a in learners if a!="dqn"}
         held={r["initial_frame"] for r in holdout["results"]["random"]}
         dev={r["initial_frame"] for r in stage["development"]["results"]["random"]}
         stages.append(dict(stage,holdout=holdout,paired_reward_delta=paired,
