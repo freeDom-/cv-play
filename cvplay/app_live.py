@@ -13,7 +13,6 @@ from .knowledge_library import environments
 from .native_hybrid import run_native_hybrid,supported
 from .reactive import freeze
 from .storage import Recording
-from .model_config import _build
 from .windows import list_windows,window_identity
 
 FOCUS_DELAY=5
@@ -43,8 +42,12 @@ class Preview:
     def __init__(self,progress,model=None):
         self.progress=progress
         self.model=model
+        self.execution={}
         self.last=float("-inf")
         self.sequence=0
+
+    def status(self,**values):
+        self.execution=values
 
     def __call__(self,obs,actions):
         now=time.monotonic()
@@ -63,6 +66,7 @@ class Preview:
         self.progress(stage="observing",sequence=self.sequence,actions=actions,
                       capture_age_ms=round((time.monotonic()-obs.captured_at)*1000,1),
                       preview_jpeg=base64.b64encode(data).decode("ascii"),
+                      execution=self.execution,
                       **({"reasoning":{"http_requests":self.model.calls,"budget":self.model.max_calls,
                                         "decisions":self.model.decisions}} if self.model is not None else {}))
 
@@ -132,14 +136,7 @@ class LiveDashboard:
                 raise ValueError("Offline sessions do not accept native windows")
             model=None
             if assisted:
-                config=profile.setting("model_config")
-                if not config:
-                    raise ValueError("Save model settings in Game library before starting model-assisted play")
-                if body["model_target"]!=info["model"]:
-                    raise ValueError("Model settings changed; refresh the profile and authorize again")
-                config=dict(config,timeout=8,deadline=10,retries=1 if config.get("structured_json_mode")=="auto" else 0,
-                            adaptive_tokens=False,max_tokens=config.get("max_tokens") or min(4096,config.get("max_retry_tokens") or 4096))
-                model=_build(config,body["max_requests"])
+                model=self.profiles.authorized_model(body["profile"],body["model_target"],body["max_requests"])
             skills=()
             if mode in ("preview","explore"):
                 if body["catalog"]:
@@ -158,7 +155,7 @@ class LiveDashboard:
                     raise ValueError("Play requires an explicitly supplied catalog or existing champion")
             def task(stop,progress):
                 preview=Preview(progress,model)
-                extra={}
+                extra={"status":preview.status}
                 max_requests=body["max_requests"] if assisted else 0
                 if assisted:
                     extra.update(max_reasoning_age_ms=12000,reasoning_join_timeout=12)

@@ -128,6 +128,7 @@ def test_browser_workspace(tmp_path):
             page.locator("#live-authorize").check()
             page.locator("#refresh-live").click()
             expect(page.locator("#live-authorize")).not_to_be_checked()
+            expect(page.locator("#refresh-live")).to_be_enabled()
             expect(page.locator("#live-catalog")).to_have_value(catalog_text)
             page.locator("#live-seconds").fill("1")
             page.locator("#live-authorize").check()
@@ -223,6 +224,67 @@ def test_research_dashboard_chart_comparison_and_export(tmp_path):
                 page.locator("#research-export").click()
             assert json.loads(downloaded.value.path().read_text(encoding="utf-8"))["id"]==ident
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            assert not errors,errors
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("CVPLAY_BROWSER_TEST")!="1",reason="Explicit browser integration required")
+def test_phase1_model_and_profile_browser_workflow(tmp_path,monkeypatch):
+    from playwright.sync_api import sync_playwright,expect
+    from cvplay.models import OpenAIModel
+    from cvplay.core import Action,Decision
+    monkeypatch.setattr(OpenAIModel,"list_models",lambda self:["mock-model","other"])
+    monkeypatch.setattr(OpenAIModel,"check",lambda self,**kwargs:{"vision_probe_passed":True})
+    def decide(self,obs,keys,history,goal):
+        self.calls+=1
+        self.decisions+=1
+        assert self.reasoning_fields=={"reasoning_effort":"low"}
+        return Decision(Action("s"))
+    monkeypatch.setattr(OpenAIModel,"decide",decide)
+    with running(tmp_path) as server,sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":1200,"height":800})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.on("dialog",lambda dialog:dialog.accept())
+            page.goto(server.origin+"/#token="+server.token)
+            expect(page.locator("#connection")).to_have_text("Local session",timeout=10000)
+            page.locator("#label").fill("Phase 1 test")
+            page.locator("#game").select_option("stages")
+            page.locator("#create-profile button").click()
+            expect(page.locator("#profile-title")).to_have_text("Phase 1 test")
+            page.locator("#endpoint").fill("http://127.0.0.1:8080/v1")
+            page.locator("#discover-models").click()
+            expect(page.locator("#discovered-models")).to_be_enabled()
+            page.locator("#discovered-models").select_option("mock-model")
+            expect(page.locator("#model")).to_have_value("mock-model")
+            page.locator("#reasoning-effort").select_option("low")
+            page.locator("#reasoning-backend").select_option("reasoning_effort")
+            page.locator("#model-form button[type=submit]").click()
+            expect(page.locator("#notice")).to_contain_text("Model settings saved")
+            page.locator("#test-model").click()
+            expect(page.locator("#model-probe-result")).to_contain_text('"vision_probe_passed": true',timeout=10000)
+            page.locator('nav [data-page="live"]').click()
+            expect(page.locator("#refresh-live")).to_be_enabled()
+            page.locator("#live-mode").select_option("model")
+            expect(page.locator("#live-model-summary")).to_contain_text("mock-model")
+            page.locator("#live-model-requests").fill("1")
+            page.locator("#live-seconds").fill("2")
+            page.locator("#live-authorize-model").check()
+            page.locator("#live-authorize").check()
+            page.locator("#live-start").click()
+            expect(page.locator("#live-report")).to_contain_text('"reasoning_actions": 1',timeout=10000)
+            expect(page.locator("#live-execution")).to_contain_text("Stop: reasoning budget")
+            page.locator('nav [data-page="library"]').click()
+            page.locator("#archive-profile").click()
+            expect(page.locator("#profile-detail")).to_be_hidden()
+            expect(page.locator("#profiles")).to_have_text("No profiles yet. Create one to begin.")
+            page.locator("summary").filter(has_text="Removed profiles").click()
+            page.locator("#archived-profiles button").click()
+            expect(page.locator("#profile-title")).to_have_text("Phase 1 test")
+            expect(page.locator("#model")).to_have_value("mock-model")
             assert not errors,errors
         finally:
             browser.close()

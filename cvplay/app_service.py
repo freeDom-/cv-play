@@ -16,7 +16,7 @@ from . import __version__
 from .storage import canonical
 
 # Expose only fixed, reviewed validation messages; never echo arbitrary input or provider bodies.
-PUBLIC_VALIDATION_ERRORS=frozenset(["Profile has a claimed job; recover or stop it before removal","Confirm the exact profile name before removal","Profile changed; refresh and try again","Cannot verify profile job state","Managed profile contains a symlink","No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.","Play requires an explicitly supplied catalog or existing champion","Save model settings in Game library before starting model-assisted play","Explicit screenshot/model authorization and a request budget of 1–16 required","Invalid model-assisted session fields","Explicit model discovery authorization required","Invalid API endpoint","Invalid reasoning configuration","Thinking toggle supports off or high (enabled), not graded effort","Refusing to send credentials over non-local HTTP","Credentials must not be embedded in the endpoint","Credentials must not be embedded in the endpoint or model","Invalid model listing response","Model listing request failed","Model listing authorization failed; check the configured API key","Model listing endpoint not found; check the API base URL","Model settings changed; refresh the profile and authorize again","Invalid action scope","Action scope must not be empty","Invalid action capabilities","Invalid authorized window","Authorized window identity changed","Native Windows supervision is not enabled","Invalid skill fields","Invalid reactive skill count","Action outside environment allowlist","Action capability not authorized","At least one input capability is required"])
+PUBLIC_VALIDATION_ERRORS=frozenset(["Explicit synthetic model probe authorization required","Profile has a claimed job; recover or stop it before removal","Confirm the exact profile name before removal","Profile changed; refresh and try again","Cannot verify profile job state","Managed profile contains a symlink","No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.","Play requires an explicitly supplied catalog or existing champion","Save model settings in Game library before starting model-assisted play","Explicit screenshot/model authorization and a request budget of 1–16 required","Invalid model-assisted session fields","Explicit model discovery authorization required","Invalid API endpoint","Invalid reasoning configuration","Thinking toggle supports off or high (enabled), not graded effort","Refusing to send credentials over non-local HTTP","Credentials must not be embedded in the endpoint","Credentials must not be embedded in the endpoint or model","Invalid model listing response","Model listing request failed","Model listing authorization failed; check the configured API key","Model listing endpoint not found; check the API base URL","Model settings changed; refresh the profile and authorize again","Invalid action scope","Action scope must not be empty","Invalid action capabilities","Invalid authorized window","Authorized window identity changed","Native Windows supervision is not enabled","Invalid skill fields","Invalid reactive skill count","Action outside environment allowlist","Action capability not authorized","At least one input capability is required"])
 
 MAX_BODY=32768
 MAX_RESPONSE=2*1024*1024
@@ -183,10 +183,12 @@ class Application:
             from .app_profiles import games
             return games()
         if method=="GET" and path==["profiles","archived"]:
-            return self.profiles.list_archived()
+            with self.jobs.lock:
+                return self.profiles.list_archived()
         if path==["profiles"]:
             if method=="GET":
-                return self.profiles.list()
+                with self.jobs.lock:
+                    return self.profiles.list()
             if method=="POST":
                 with self.jobs.idle():
                     return self.profiles.create(body)
@@ -199,6 +201,15 @@ class Application:
             if method=="POST" and path[2:]==["restore"]:
                 with self.jobs.idle():
                     return self.profiles.restore(path[1],body)
+            if method=="POST" and path[2:]==["model-check"]:
+                if set(body)!={"authorize","model_target"} or body["authorize"] is not True:
+                    raise ValueError("Explicit synthetic model probe authorization required")
+                with self.jobs.idle():
+                    model=self.profiles.authorized_model(path[1],body["model_target"],5)
+                    def probe(stop,progress):
+                        progress(stage="synthetic vision probe")
+                        return model.check(include_timings=True)
+                    return self.jobs.start("model-check",probe,cancellable=False)
             if method=="POST" and path[2:]==["models"]:
                 with self.jobs.idle():
                     return self.profiles.discover(path[1],body)

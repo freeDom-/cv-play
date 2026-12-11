@@ -91,7 +91,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -109,6 +109,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 type(max_requests) is not int or not 0 <= max_requests <= 256 or
                 (cancelled is not None and not callable(cancelled)) or
                 (preview is not None and not callable(preview)) or
+                (status is not None and not callable(status)) or
                 (max_reasoning_age_ms is not None and (type(max_reasoning_age_ms) is not int or
                  not max_age_ms <= max_reasoning_age_ms <= 30000)) or
                 type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= 20):
@@ -141,6 +142,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         stop = "deadline"
         latched = False
         dispatch_ages = []
+        proposal_ages = []
+        last_action = None
         if recording is not None:
             recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
@@ -162,6 +165,12 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             tick_start = time.monotonic()
             ticks += 1
             frame = mailbox.publish(env.observe())
+            if status is not None:
+                status(elapsed_seconds=round(time.monotonic()-start,3),ticks=ticks,actions=generation,
+                       local_actions=local_actions,reasoning_actions=reasoning_actions,
+                       reasoning_requests=worker.requests,request_budget=max_requests,
+                       stale_skips=stale,conflicts=conflicts,reward=reward if known else None,
+                       last_action=last_action,automatic_promotion=False)
             if preview is not None:
                 preview(frame.observation,generation)
             if ticks == 1 and recording is not None:
@@ -213,9 +222,14 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
                         if not stopping() and fresh(candidate.frame,reasoning=local is None) and fresh(check):
-                            dispatch_ages.append((time.monotonic()-candidate.frame.observation.captured_at)*1000)
+                            now=time.monotonic()
+                            dispatch_ages.append((now-(check.observation.captured_at if max_reasoning_age_ms is not None else candidate.frame.observation.captured_at))*1000)
+                            if local is None and max_reasoning_age_ms is not None:
+                                proposal_ages.append((now-candidate.frame.observation.captured_at)*1000)
                             outcome = env.act(candidate.action)
                             generation += 1
+                            last_action=dict(action=action_dict(candidate.action),
+                                source="exploration" if local_policy is not None else "skill" if local is not None else "model")
                             if local is not None:
                                 local_actions += 1
                             else:
@@ -267,6 +281,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     reward=reward if known else None,stop=stop,
                     elapsed_seconds=time.monotonic()-start,promotion=False,
                     **({"exploration":local_policy.report()} if local_policy is not None else {}),
+                    **({"model_proposal_age_ms":None if not proposal_ages else dict(mean=sum(proposal_ages)/len(proposal_ages),maximum=max(proposal_ages))} if max_reasoning_age_ms is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
                         mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
     finally:
