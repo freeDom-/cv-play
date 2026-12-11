@@ -24,7 +24,7 @@ to that same process-owned window, checking received events and key release.
 F12 remains reserved for emergency stop. Do not interact with other windows
 during the run. The existing OS-global input focus race is not eliminated.
 No game, model, credentials, screenshots on disk or network requests are used.
-The JSON report distinguishes capture-only from input-authorized runs.
+The JSON report distinguishes capture-only from input-authorized runs. Checked SendInput admission counts are distinct from the fixture's received Tk events. A zero return latches stop and attempts cleanup; it may indicate UIPI or another OS failure, not a reason to bypass protections. Ordinary gameplay never claims verified game delivery from OS admission alone.
 A missing interactive desktop is not a successful qualification. Report
 Windows version, display scale and monitor arrangement separately.
 

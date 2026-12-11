@@ -12,6 +12,7 @@ from .core import Action, Observation, Outcome
 from .actions import ActionCapabilities
 from .integration import stop_requested
 from .capture_quality import capture_quality
+from . import win_input
 
 SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
            "enter": 0x0D, "escape": 0x1B, "tab": 0x09, **{f"f{i}": 0x6F+i for i in range(1, 13)}}
@@ -32,7 +33,9 @@ class WindowsGame:
             raise ValueError("Invalid capture-only option")
         self._capture_only = capture_only
         self._capture_diagnostics = None
+        self._dispatch_diagnostics = None
         self._geometry = None
+        self._observed_at = None
         self._dpi_previous = None
         self._owner_thread = threading.get_ident()
         self.user = ctypes.WinDLL("user32", use_last_error=True)
@@ -44,8 +47,7 @@ class WindowsGame:
         self.user.GetWindowThreadProcessId.restype = wintypes.DWORD
         self.user.GetAsyncKeyState.argtypes = [ctypes.c_int]
         self.user.GetAsyncKeyState.restype = ctypes.c_short
-        self.user.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
-        self.user.keybd_event.restype = None
+        win_input.configure(self.user)
         self._stop_file = stop_file
         self._external_stop = external_stop
         if stop_requested(stop_file) or (external_stop is not None and external_stop.is_set()):
@@ -144,8 +146,7 @@ class WindowsGame:
         user = self.user
         user.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
         user.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
-        user.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
-        user.mouse_event.restype = None
+
 
     def _client_geometry(self):
         self._require_owner()
@@ -188,6 +189,7 @@ class WindowsGame:
 
     def observe(self):
         self._geometry=None
+        self._observed_at=None
         self._capture_diagnostics=dict(backend="pillow-client-desktop",geometry=None,
                                        occlusion_check="higher-Z-order rectangles and nine client samples",quality=None)
         self._check()
@@ -204,8 +206,10 @@ class WindowsGame:
         self._capture_diagnostics["quality"]=quality
         if quality["suspect"] and not getattr(self,"_capture_only",False):
             raise RuntimeError("Native capture is suspect blank; use capture-only preview and verify the target")
+        obs=replace(Observation.from_image(image),geometry=geometry,captured_at=captured_at)
         self._geometry=geometry
-        return replace(Observation.from_image(image),geometry=geometry,captured_at=captured_at)
+        self._observed_at=captured_at
+        return obs
 
     def _wait(self, seconds, *, guard=None):
         deadline = time.monotonic() + seconds
@@ -218,6 +222,31 @@ class WindowsGame:
                 return
             self._stopped.wait(min(.02, remaining))
 
+    def dispatch_diagnostics(self):
+        row=getattr(self,"_dispatch_diagnostics",None)
+        return dict(row) if row is not None else None
+
+    def _send(self,event):
+        row=self._dispatch_diagnostics
+        row["attempted_events"]+=1
+        try:
+            win_input.dispatch(self.user,event)
+        except BaseException:
+            row["rejected_events"]+=1
+            self._stopped.set()
+            raise
+        row["accepted_events"]+=1
+
+    def _key_event(self,vk,scan,flags,extra):
+        self._send(win_input.keyboard(vk,flags))
+
+    def _mouse_event(self,flags,dx,dy,data,extra):
+        self._send(win_input.mouse(flags,data))
+
+    def _guard_geometry(self):
+        if self._geometry is None or self._client_geometry()!=self._geometry:
+            raise RuntimeError("Client geometry changed since observation")
+
     def _keyboard(self, keys, duration):
         codes = [(SPECIAL[k] if k in SPECIAL else ord(k.upper()), int(k in ("up", "down", "left", "right"))) for k in keys]
         pressed = []
@@ -227,17 +256,18 @@ class WindowsGame:
         try:
             for vk, flags in codes:
                 self._check()
+                self._guard_geometry()
                 if self.user.GetAsyncKeyState(vk) & 0x8000:
                     raise RuntimeError("Key already held; stopping")
                 # Record intent before injection, so an interruption still releases it.
                 pressed.append((vk, flags))
-                self.user.keybd_event(vk, 0, flags, 0)
-            self._wait(duration)
+                self._key_event(vk, 0, flags, 0)
+            self._wait(duration,guard=self._guard_geometry)
         finally:
             failure = None
             for vk, flags in reversed(pressed):
                 try:
-                    self.user.keybd_event(vk, 0, flags | 2, 0)
+                    self._key_event(vk, 0, flags | 2, 0)
                 except BaseException as exc:
                     self._stopped.set()
                     if failure is None:
@@ -268,6 +298,7 @@ class WindowsGame:
             raise RuntimeError("Cannot move cursor")
         if self._cursor() != target or self._pointer_target(point) != target:
             raise RuntimeError("Pointer target changed")
+        self._dispatch_diagnostics["cursor_verified_moves"]+=1
         return target
 
     def _mouse(self, action):
@@ -290,7 +321,7 @@ class WindowsGame:
         if self._cursor() != self._pointer_target(action.point):
             raise RuntimeError("Cursor moved before input")
         if action.kind == "scroll":
-            self.user.mouse_event(0x0800, 0, 0, action.ticks * 120 & 0xffffffff, 0)
+            self._mouse_event(0x0800, 0, 0, action.ticks * 120 & 0xffffffff, 0)
             return
         down, up = {"left": (2, 4), "right": (8, 16), "middle": (32, 64)}[action.button]
         current = action.point
@@ -300,7 +331,7 @@ class WindowsGame:
                 raise RuntimeError("Cursor or pointer target changed during mouse action")
 
         try:
-            self.user.mouse_event(down, 0, 0, 0, 0)
+            self._mouse_event(down, 0, 0, 0, 0)
             if action.kind == "click":
                 self._wait(.025, guard=guard)
                 guard()
@@ -313,24 +344,33 @@ class WindowsGame:
                 guard()
         finally:
             try:
-                self.user.mouse_event(up, 0, 0, 0, 0)
+                self._mouse_event(up, 0, 0, 0, 0)
             except BaseException:
                 self._stopped.set()
                 raise
 
     def act(self, action):
+        self._dispatch_diagnostics=dict(backend="sendinput",attempted_events=0,accepted_events=0,
+                                        rejected_events=0,cursor_verified_moves=0,completed=False,
+                                        game_delivery_verified=False)
         if getattr(self,"_capture_only",False):
             raise RuntimeError("Capture-only session cannot dispatch input")
         self.action_capabilities.authorize(action)
         self._check()
-        if self._geometry is None or self._client_geometry()!=self._geometry:
-            raise RuntimeError("Client geometry changed since observation")
+        self._guard_geometry()
+        # Recheck target ownership and age after the final expensive guard.
+        self._check_capture_area(self._geometry)
+        self._check()
+        observed_at=getattr(self,"_observed_at",None)
+        if observed_at is not None and not 0<=time.monotonic()-observed_at<=1:
+            raise RuntimeError("Native observation is stale before dispatch")
         if isinstance(action, Action):
             self._keyboard((action.key,), .025)
         elif action.kind in ("hold", "chord"):
             self._keyboard(action.keys, action.duration_ms / 1000)
         else:
             self._mouse(action)
+        self._dispatch_diagnostics["completed"]=True
         return Outcome()  # No trusted objective/reward source for arbitrary windows.
 
     def reset(self, seed):

@@ -103,6 +103,11 @@ def fake_windows():
     env._stopped = threading.Event()
     env._closed = threading.Event()
     env._owner_thread = threading.get_ident()
+    # Existing ordering/cleanup tests exercise the high-level control flow;
+    # test_native_sendinput covers the real checked transport separately.
+    env._key_event=env.user.keybd_event
+    env._mouse_event=env.user.mouse_event
+    env._check_capture_area=Mock()
     env.user.GetAsyncKeyState.return_value = 0
     env._check = Mock()
     env._wait = Mock()

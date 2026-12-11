@@ -21,6 +21,7 @@ def test_quality_distinguishes_blank_and_static_content():
 def setup_capture(monkeypatch,blank=False,preview=False):
     from cvplay import windows
     env=fake_windows()
+    env._check_capture_area=WindowsGame._check_capture_area.__get__(env)
     env.user.GetWindow.return_value=None
     env._capture_only=preview
     env._capture_diagnostics=None
