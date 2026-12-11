@@ -107,7 +107,7 @@ async function init(){
 }
 init();
 
-let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,researchRun=null,researchJob=null,researchReport=null,referenceRun=null,transferRun=null,learningValidationRun=null,trainingTimer=null,trainingGeneration=0;
+let trainingJob=null,learningRun=null,qualificationRun=null,activeRun=null,activeJob=null,researchRun=null,researchJob=null,researchReport=null,referenceRun=null,transferRun=null,learningValidationRun=null,conversionValidationRun=null,trainingTimer=null,trainingGeneration=0;
 function jobButton(title,detail,fn){
     const button=document.createElement("button");button.type="button";button.className="job-row";
     const text=document.createElement("span");text.textContent=title;
@@ -126,6 +126,7 @@ async function refreshTraining(){
     const referenceRuns=await api("reference-validation");
     const transferRuns=await api("transfer-validation");
     const learningValidationRuns=await api("learning-validation");
+    const conversionValidationRuns=await api("conversion-validation");
     if(generation!==trainingGeneration)return;
     const list=$("training-jobs");list.replaceChildren();
     if(!jobs.length)list.textContent=profile?"No jobs yet.":"Create an offline game profile first.";
@@ -378,6 +379,55 @@ async function refreshTraining(){
         }
         $("learning-validation-result").textContent=JSON.stringify(row.report||{spec:row.spec},null,2);
     }
+    const conversionList=$("conversion-validation-runs");conversionList.replaceChildren();
+    $("conversion-validation-availability").textContent=conversionValidationRuns.available?"Optional CPU neural runtime detected.":"Install cv-play[neural] to enable success conversion.";
+    if(!conversionValidationRuns.runs.length)conversionList.textContent="No success conversion runs yet.";
+    for(const row of conversionValidationRuns.runs){
+        const button=jobButton((row.games||[]).join(", ")||"Success conversion",row.state,async()=>{conversionValidationRun=row.id;await refreshTraining();});
+        button.disabled=row.state==="unavailable";conversionList.append(button);
+    }
+    if(!conversionValidationRuns.runs.some(row=>row.id===conversionValidationRun&&row.state!=="unavailable"))conversionValidationRun=null;
+    $("conversion-validation-create").disabled=!conversionValidationRuns.available||!!active;
+    $("conversion-validation-detail").hidden=!conversionValidationRun||!conversionValidationRuns.available;
+    if(conversionValidationRun&&conversionValidationRuns.available){
+        const row=await api("conversion-validation/"+conversionValidationRun);
+        if(generation!==trainingGeneration)return;
+        $("conversion-validation-state").textContent=row.state+(row.error?" · "+row.error:"")+
+            (!active&&row.state.startsWith("running-")?" · interrupted; create a new run":"");
+        $("conversion-validation-advance").disabled=!!active||row.state!=="created";
+        $("conversion-validation-holdout").disabled=!!active||row.state!=="ready";
+        $("conversion-validation-export").disabled=!row.report;
+        const results=$("conversion-validation-results");results.replaceChildren();
+        const aggregate=$("conversion-validation-aggregate");aggregate.replaceChildren();
+        if(row.report?.cost){
+            const cost=document.createElement("small");
+            cost.textContent=row.report.cost.total_actions+" native actions · "+row.report.cost.optimizer_steps+" optimizer steps · "+row.report.cost.auxiliary_samples+" auxiliary samples"+(row.report.cost.reconstruction_included?" · reconstruction included":" · training phase only");
+            results.append(cost);
+        }
+        for(const rep of row.report?.repetitions||[]){
+            const line=document.createElement("div");line.className="evidence-row";
+            const head=document.createElement("strong");head.textContent=rep.game+" · repetition "+(rep.repetition+1)+" · seed "+rep.seed;line.append(head);
+            const evidence=document.createElement("small");evidence.textContent=rep.corpus.distinct_positive_trajectories+" distinct successful trajectories · "+rep.corpus.positive_labels+" positive labels / "+rep.corpus.distinct_transitions+" distinct transitions";line.append(evidence);
+            for(const stage of rep.stages){
+                const detail=document.createElement("small");
+                const phase=stage.holdout?"holdout":"development";
+                detail.textContent=stage.updates+" requested updates · "+phase+": "+Object.entries(stage.holdout||stage.development).map(([arm,m])=>arm+" "+m.mean_reward.toFixed(2)+" ("+m.positive_terminals+"/"+m.episodes+" positive)").join(" · ");line.append(detail);
+                const cost=document.createElement("small");
+                cost.textContent=Object.entries(stage.metrics).map(([arm,m])=>arm+": "+m.updates+" actual updates, "+m.sampled+" primary samples"+(m.aux_sampled!==undefined?", "+m.aux_sampled+" auxiliary samples":"")+(m.skipped_no_success?" (no success evidence)":"")).join(" · ");line.append(cost);
+            }
+            results.append(line);
+        }
+        for(const [game,stages] of Object.entries(row.report?.aggregate||{})){
+            const line=document.createElement("div");line.className="evidence-row";
+            const head=document.createElement("strong");head.textContent=game+" · across repetitions";line.append(head);
+            for(const stage of stages){
+                const detail=document.createElement("small");
+                detail.textContent=stage.updates+" requested updates: "+Object.entries(stage.arms).map(([arm,m])=>arm+" "+m.mean_of_repetition_means.toFixed(2)+" ["+m.min_mean.toFixed(2)+", "+m.max_mean.toFixed(2)+"] ("+m.positive_terminals+"/"+m.episodes+" positive)").join(" · ");line.append(detail);
+            }
+            aggregate.append(line);
+        }
+        $("conversion-validation-result").textContent=JSON.stringify(row.report||{spec:row.spec},null,2);
+    }
     if(active)trainingTimer=setTimeout(guard(refreshTraining),750);
 }
 $("refresh-training").addEventListener("click",guard(async()=>{await loadProfiles();await refreshTraining();}));
@@ -554,6 +604,21 @@ $("learning-validation-export").addEventListener("click",guard(async()=>{
     if(learningValidationRun!==selected||row.id!==selected||!row.report)return;
     const url=URL.createObjectURL(new Blob([JSON.stringify(row,null,2)],{type:"application/json"}));
     const a=document.createElement("a");a.href=url;a.download="cv-play-learning-validation-"+row.id+".json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+}));
+$("conversion-validation-form").addEventListener("submit",guard(async()=>{
+    const games=Array.from(document.querySelectorAll('input[name="conversion-validation-game"]:checked'),el=>el.value);
+    const row=await api("conversion-validation",{games,episodes:Number($("conversion-validation-episodes").value),steps:Number($("conversion-validation-steps").value),updates:Number($("conversion-validation-updates").value),repetitions:Number($("conversion-validation-repetitions").value)});
+    conversionValidationRun=row.id;await refreshTraining();
+}));
+$("conversion-validation-advance").addEventListener("click",guard(async()=>{if(conversionValidationRun){await api("conversion-validation/"+conversionValidationRun+"/advance",{holdout:false});await refreshTraining();}}));
+$("conversion-validation-holdout").addEventListener("click",guard(async()=>{if(conversionValidationRun&&confirm("Reconstruct all repetitions and authorize frozen public holdout?")){await api("conversion-validation/"+conversionValidationRun+"/advance",{holdout:true});await refreshTraining();}}));
+$("conversion-validation-export").addEventListener("click",guard(async()=>{
+    if(!conversionValidationRun)return;
+    const selected=conversionValidationRun,row=await api("conversion-validation/"+selected);
+    if(conversionValidationRun!==selected||row.id!==selected||!row.report)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(row,null,2)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="cv-play-conversion-validation-"+row.id+".json";a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
 }));
 $("algorithm").dispatchEvent(new Event("change"));
