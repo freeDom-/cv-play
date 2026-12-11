@@ -33,6 +33,8 @@ def _window(raw):
 def catalog_report(mode,report):
     if mode=="play" and report.get("actions")==0 and report.get("stop")=="deadline":
         report["diagnostic"]="No catalog action was dispatched. Check that the visible game state matches a reviewed skill and remains fresh."
+    if mode=="model" and report.get("actions")==0 and report.get("stop") in ("deadline","reasoning budget"):
+        report["diagnostic"]="No model or catalog action was dispatched. Check model response status, request budget and frame freshness."
     return report
 
 
@@ -92,7 +94,7 @@ class LiveDashboard:
 
     def start(self,body):
         required={"profile","mode","seconds","window","authorize","catalog"}
-        model_fields={"authorize_model","max_requests"}
+        model_fields={"authorize_model","max_requests","model_target"}
         if type(body) is not dict or set(body) not in (required,required|{"episodes","actions"},required|model_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
@@ -133,7 +135,10 @@ class LiveDashboard:
                 config=profile.setting("model_config")
                 if not config:
                     raise ValueError("Save model settings in Game library before starting model-assisted play")
-                config=dict(config,timeout=8,deadline=10,retries=0,adaptive_tokens=False)
+                if body["model_target"]!=info["model"]:
+                    raise ValueError("Model settings changed; refresh the profile and authorize again")
+                config=dict(config,timeout=8,deadline=10,retries=1 if config.get("structured_json_mode")=="auto" else 0,
+                            adaptive_tokens=False,max_tokens=config.get("max_tokens") or min(4096,config.get("max_retry_tokens") or 4096))
                 model=_build(config,body["max_requests"])
             skills=()
             if mode in ("preview","explore"):
@@ -158,7 +163,7 @@ class LiveDashboard:
                 if assisted:
                     extra.update(max_reasoning_age_ms=12000,reasoning_join_timeout=12)
                 def decide(obs):
-                    if model is None:
+                    if model is None or model.calls>=model.max_calls:
                         return None
                     return (model.decide_action(obs,caps,[],GOALS[info["game"]]) if caps.extended else
                             model.decide(obs,caps.keys,[],GOALS[info["game"]])).action
