@@ -377,3 +377,7 @@ All feature PRs #118–122 were reviewed, passed seven CI jobs and merged with i
 ## v0.18.0 — Experience efficiency and effective learning
 
 All feature PRs #124–128 reviewed, passed all 35 pull-request CI jobs and corresponding push CI, and merged with identical tested file trees. v0.17.0 published. Integrated #128 neural CPU: 222 passed, three actual CUDA tests skipped; standalone reports reproduce the earlier measurements exactly. Success-aware replay increased positive-trajectory exposure but did not improve final holdout return. Causal action history achieved 4/4 positive Stages terminals in a single-seed study with initial-frame overlap; Platformer learning lost an untrained-control advantage. Independent adaptive exploration collected more positive training terminals but did not outperform uniform holdout rewards, with zero positive holdout terminals. Managed independent validation is implemented. No promotion or native/CUDA qualification. See [measured release notes](releases/v0.18.0.md). Release #129 retains separate CI and publication gates.
+
+## v0.19.0 release candidate — provisional
+
+Feature PRs #130–134 implemented and reviewed; final integrated CI, merge identities and measured results remain pending. See [draft release notes](releases/v0.19.0.md). The release gate remains closed until evidence and preceding release publication are verified.
