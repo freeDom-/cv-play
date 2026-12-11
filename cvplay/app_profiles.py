@@ -176,7 +176,11 @@ class ManagedProfiles:
         try:
             return dict(models=model.list_models())
         except ModelRequestError as exc:
-            raise ValueError(str(exc)) from None
+            message=("Model listing authorization failed; check the configured API key" if exc.status in (401,403) else
+                     "Model listing endpoint not found; check the API base URL" if exc.status==404 else
+                     "Invalid model listing response" if str(exc)=="Invalid model listing response" else
+                     "Model listing request failed")
+            raise ValueError(message) from None
 
     def configure(self,ident,raw):
         config=model_config(raw)
