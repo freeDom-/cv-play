@@ -184,6 +184,9 @@ class Application:
         if len(path) in (2,3) and path[0]=="profiles" and ID.fullmatch(path[1]):
             if method=="GET" and len(path)==2:
                 return self.profiles.get(path[1])
+            if method=="POST" and path[2:]==["models"]:
+                with self.jobs.idle():
+                    return self.profiles.discover(path[1],body)
             if method=="POST" and path[2:]==["model"] and set(body)=={"model"}:
                 with self.jobs.idle():
                     return self.profiles.configure(path[1],body["model"])
