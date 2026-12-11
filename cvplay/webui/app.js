@@ -738,9 +738,10 @@ function liveProfileChanged(){
 }
 function liveModeChanged(){
     const mode=$("live-mode").value,continuous=mode==="continuous";
-    $("catalog-options").hidden=mode!=="play"&&mode!=="model"&&!continuous;
+    const menu=mode==="model"&&$("live-model-intent").value==="menu";
+    $("catalog-options").hidden=(mode!=="play"&&mode!=="model"&&!continuous)||menu;
     $("model-live-options").hidden=mode!=="model";
-    $("live-model-requests").disabled=mode!=="model";
+    $("live-model-requests").disabled=mode!=="model";$("live-model-intent").disabled=mode!=="model";
     const model=managedProfiles.find(p=>p.id===$("live-profile").value)?.model;
     $("live-model-summary").textContent=model?model.model+" · "+model.endpoint+" · thinking: "+model.reasoning_effort:"Save model settings in Game library first.";
     $("live-authorize-model").checked=false;
@@ -777,6 +778,7 @@ async function refreshLive(){
 $("refresh-live").addEventListener("click",guard(refreshLive));
 $("live-profile").addEventListener("change",liveProfileChanged);
 $("live-mode").addEventListener("change",liveModeChanged);
+$("live-model-intent").addEventListener("change",liveModeChanged);
 $("list-windows").addEventListener("click",guard(async()=>{
     liveWindows=await api("live/windows");$("window").replaceChildren();
     for(const row of liveWindows){const option=document.createElement("option");option.value=row.hwnd;option.textContent=row.title+" · "+row.hwnd;$("window").append(option);}
@@ -789,13 +791,14 @@ $("live-form").addEventListener("submit",guard(async()=>{
     const mode=$("live-mode").value;
     const selectedWindow=liveWindows.find(w=>w.hwnd===$("window").value);
     const window=profile.game==="windows"&&selectedWindow?{hwnd:selectedWindow.hwnd,tid:selectedWindow.tid,pid:selectedWindow.pid}:null;
-    const catalog=(mode==="play"||mode==="continuous"||mode==="model")&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
+    const intent=$("live-model-intent").value;
+    const catalog=(mode==="play"||mode==="continuous"||(mode==="model"&&intent!=="menu"))&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
     if(profile.game==="windows"&&!window)throw Error("Select an authorized window first");
     const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:$("live-authorize").checked};
     if(mode==="model"){
         if(!profile.model)throw Error("Save model settings first.");
         if(!$("live-authorize-model").checked)throw Error("Authorize screenshot/model requests separately.");
-        body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);body.model_target=profile.model;
+        body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);body.model_target=profile.model;body.model_intent=intent;
     }
     if(mode==="explore"&&profile.game==="windows")body.exploration_options={stagnation_limit:Number($("live-stagnation").value),settle_ms:Number($("live-settle").value)};
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}

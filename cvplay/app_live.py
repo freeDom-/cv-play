@@ -107,12 +107,17 @@ class LiveDashboard:
         if type(body) is not dict:
             raise ValueError("Invalid supervised session")
         options=body.get("exploration_options")
-        fields=set(body)-({"exploration_options"} if "exploration_options" in body else set())
+        fields=set(body)-{"exploration_options","model_intent"}
         if fields not in (required,required|{"episodes","actions"},required|model_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
         continuous=mode=="continuous"
         assisted=mode=="model"
+        intent=body.get("model_intent","play")
+        if ("model_intent" in body and not assisted) or type(intent) is not str or intent not in ("play","menu"):
+            raise ValueError("Invalid live model intent")
+        if intent=="menu" and body.get("catalog")!=[]:
+            raise ValueError("Menu navigation uses model proposals, not a catalog")
         if assisted!=(fields==required|model_fields):
             raise ValueError("Invalid model-assisted session fields")
         if assisted and (body["authorize_model"] is not True or type(body["max_requests"]) is not int
@@ -156,7 +161,7 @@ class LiveDashboard:
                     raise ValueError("Preview/exploration does not accept a playable catalog")
                 if mode=="explore" and native and (set(caps.extended)-{"hold"} or caps.buttons or not caps.keys or "f12" in caps.keys):
                     raise ValueError("Native exploration requires keys and optional authorized holds, without F12")
-            else:
+            elif intent!="menu":
                 if body["catalog"]:
                     skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
                 elif not continuous:
@@ -171,12 +176,15 @@ class LiveDashboard:
                 extra={"status":preview.status}
                 max_requests=body["max_requests"] if assisted else 0
                 if assisted:
-                    extra.update(max_reasoning_age_ms=12000,reasoning_join_timeout=12)
-                def decide(obs):
+                    extra.update(max_reasoning_age_ms=12000,reasoning_join_timeout=12,
+                                 model_history=True,fallback_after=2 if intent=="play" else 0)
+                def decide(obs,history=None):
                     if model is None or model.calls>=model.max_calls:
                         return None
-                    return (model.decide_action(obs,caps,[],GOALS[info["game"]]) if caps.extended else
-                            model.decide(obs,caps.keys,[],GOALS[info["game"]])).action
+                    if intent=="menu":
+                        return model.decide_menu(obs,caps,history or []).action
+                    return (model.decide_action(obs,caps,history or [],GOALS[info["game"]]) if caps.extended else
+                            model.decide(obs,caps.keys,history or [],GOALS[info["game"]])).action
                 if continuous:
                     from .continuous_play import run
                     current={"episode":1}
@@ -206,9 +214,9 @@ class LiveDashboard:
                             authorize=True,seconds=seconds,max_requests=max_requests,max_actions=32,
                             model=model,authorize_model=assisted,
                             preview_only=mode=="preview",stop_event=stop,preview=preview,
-                            expected_identity=identity,workflow="dashboard",session_mode=mode,**extra)
+                            expected_identity=identity,workflow="dashboard",session_mode=mode,model_intent=intent,**extra)
                         if assisted:
-                            report.update(model=model.model,reasoning_effort=model.reasoning_effort,
+                            report.update(model_intent=intent,model=model.model,reasoning_effort=model.reasoning_effort,
                                           reasoning_backend=model.reasoning_backend)
                         return catalog_report(mode,report)
                     except InterruptedError as exc:
@@ -231,13 +239,16 @@ class LiveDashboard:
                 handed_off=False
                 try:
                     metadata=context(environment=info["game"],workflow="dashboard",mode=mode,network_authorized=assisted,model=model)
+                    if assisted:
+                        metadata["model_intent"]=intent
                     recording.event("session_context",**metadata)
                     handed_off=True
                     report=run_hybrid(env,skills,decide,seconds=seconds,max_requests=max_requests,
                                       max_actions=32,max_age_ms=500,cancelled=stop.is_set,
-                                      expected_capabilities=caps,preview=preview,recording=recording,**extra)
+                                      expected_capabilities=caps,preview=preview,recording=recording,
+                                      stop_on_abstain=intent=="menu",**extra)
                     if assisted:
-                        report.update(network_authorized=True,http_requests=model.calls,
+                        report.update(model_intent=intent,network_authorized=True,http_requests=model.calls,
                                       model=model.model,reasoning_effort=model.reasoning_effort,
                                       reasoning_backend=model.reasoning_backend)
                     report.update(schema_version=metadata["schema_version"],network_authorized=assisted,
