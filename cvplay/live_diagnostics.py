@@ -2,6 +2,7 @@
 import re
 import sys
 import platform
+import math
 from . import __version__
 
 SCHEMA_VERSION=2
@@ -46,9 +47,15 @@ def context(*,environment,workflow,mode,network_authorized,window=None,model=Non
         row["target_window"]=window
     if model is not None:
         # Never serialize endpoint URLs, credentials, raw provider output or model IDs.
-        row["reasoning_config"]=dict(effort=getattr(model,"reasoning_effort","auto"),
-            backend=getattr(model,"reasoning_backend","auto"),max_requests=getattr(model,"max_calls",None),
-            timeout=getattr(model,"timeout",None),deadline=getattr(model,"deadline",None))
+        from .models import REASONING_EFFORTS,REASONING_BACKENDS
+        effort=getattr(model,"reasoning_effort","auto")
+        backend=getattr(model,"reasoning_backend","auto")
+        def bounded(name,limit):
+            value=getattr(model,name,None)
+            return value if type(value) in (int,float) and math.isfinite(value) and 0<value<=limit else None
+        row["reasoning_config"]=dict(effort=effort if type(effort) is str and effort in REASONING_EFFORTS else "unknown",
+            backend=backend if type(backend) is str and backend in REASONING_BACKENDS else "unknown",
+            max_requests=bounded("max_calls",10000),timeout=bounded("timeout",300),deadline=bounded("deadline",600))
     return row
 
 

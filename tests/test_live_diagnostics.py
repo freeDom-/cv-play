@@ -71,3 +71,18 @@ def test_cleanup_preserves_primary_failure():
     assert row["stage"]=="capture" and row["error_code"]=="capture_obstructed"
     assert row["cleanup_errors"]==[{"stage":"environment_cleanup","error_type":"OSError"}]
     assert "private cleanup payload" not in json.dumps(row)
+
+
+def test_cleanup_failure_inside_outer_except_is_not_suppressed():
+    import pytest
+    from cvplay.hybrid import run_hybrid
+    from test_hybrid import Game as HybridGame
+    class Broken(HybridGame):
+        def close(self):
+            raise OSError("cleanup")
+    try:
+        raise ValueError("unrelated caller exception")
+    except ValueError:
+        with pytest.raises(OSError,match="cleanup") as error:
+            run_hybrid(Broken(),[],lambda obs:None,seconds=.1,max_requests=0)
+    assert failure(error.value)["stage"]=="environment_cleanup"

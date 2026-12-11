@@ -19,6 +19,11 @@ def ordered_events(events, expected):
     return all(any(actual == wanted for actual in remaining) for wanted in expected)
 
 
+def exact_events(events,expected):
+    """An isolated fixture must not mistake additional human input for receipt."""
+    return list(events)==list(expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--authorize-input", action="store_true",
@@ -86,7 +91,7 @@ def main():
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             pump()
-            if ordered_events(events, expected):
+            if exact_events(events, expected):
                 return True
             time.sleep(.01)
         return False
@@ -165,6 +170,10 @@ def main():
             observed=env.observe()
             root.geometry("500x340")
             pump()
+            resize_deadline=time.monotonic()+1
+            while env._client_geometry()==observed.geometry and time.monotonic()<resize_deadline:
+                pump()
+                time.sleep(.01)
             require("fixture_geometry_changed",env._client_geometry()!=observed.geometry)
             try:
                 env.act(Action("a"))
@@ -200,6 +209,9 @@ def main():
                 report["dispatch"][name]=env.dispatch_diagnostics()
                 require(name,await_events([("mouse_down",1),("mouse_up",1)]) and
                         report["dispatch"][name]["completed"] and report["dispatch"][name]["accepted_events"]==2)
+                x,y,right,bottom=env._geometry
+                point=action.end if action.kind=="drag" else action.point
+                require(name+"_cursor",env._cursor()==(x+round(point[0]*(right-x-1)),y+round(point[1]*(bottom-y-1))))
                 pump()
             external_stop.set()
             try:
