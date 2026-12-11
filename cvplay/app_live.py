@@ -33,6 +33,8 @@ def _window(raw):
 def catalog_report(mode,report):
     if mode=="play" and report.get("actions")==0 and report.get("stop")=="deadline":
         report["diagnostic"]="No catalog action was dispatched. Check that the visible game state matches a reviewed skill and remains fresh."
+    if mode=="model" and report.get("stop")=="model abstained":
+        report["diagnostic"]="Model abstained; the visible goal may be reached or the next action uncertain. Gameplay entry is not independently verified."
     if mode=="model" and report.get("actions")==0 and report.get("stop") in ("deadline","reasoning budget"):
         report["diagnostic"]="No model or catalog action was dispatched. Check model response status, request budget and frame freshness."
     return report
@@ -189,7 +191,7 @@ class LiveDashboard:
                 extra={"status":preview.status}
                 max_requests=body["max_requests"] if assisted else 0
                 if assisted:
-                    extra.update(max_reasoning_age_ms=(timeout+4)*1000,reasoning_join_timeout=timeout+4,
+                    extra.update(max_reasoning_age_ms=(timeout+4)*1000,reasoning_join_timeout=timeout+4,settle_ms=150 if intent=="menu" else 0,
                                  model_history=True,fallback_after=2 if intent=="play" else 0,
                                  revalidation=revalidation,request_window_ms=(timeout+2)*1000 if reasoning_options is not None else 0)
                 def decide(obs,history=None):
