@@ -642,7 +642,7 @@ function liveProfileChanged(){
         $("live-authorize").checked=false;
     }
     liveModeChanged();
-    $("live-profile").disabled=!!liveJob;$("live-mode").disabled=!!liveJob;
+    $("live-profile").disabled=!!liveJob||liveStarting;$("live-mode").disabled=!!liveJob||liveStarting;
 }
 function liveModeChanged(){
     const mode=$("live-mode").value,continuous=mode==="continuous";
@@ -699,7 +699,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
         throw error;
     }finally{
         liveStarting=false;
-        if(!liveJob){$("live-profile").disabled=false;$("live-mode").disabled=false;$("live-start").disabled=false;}
+        if(!liveJob){liveProfileChanged();}
     }
 }));
 $("live-stop").addEventListener("click",guard(async()=>{if(liveJob){await api("jobs/"+liveJob+"/cancel",{});$("live-state").textContent="Stop requested";}}));
