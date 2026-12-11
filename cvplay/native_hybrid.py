@@ -87,7 +87,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                     last = now
                 return False
             def decide(obs):
-                if model is None:
+                if model is None or (max_reasoning_age_ms is not None and model.calls>=model.max_calls):
                     return None
                 if caps.extended:
                     decision = model.decide_action(obs,caps,[],goal)
@@ -105,6 +105,9 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       network_authorized=authorize_model,
                       http_requests=getattr(model,"calls",0) if model is not None else 0,
                       native_delivery_verified=False,game_learning_verified=False)
+        if max_reasoning_age_ms is not None and model is not None:
+            report.update(model=model.model,reasoning_effort=model.reasoning_effort,
+                          reasoning_backend=model.reasoning_backend)
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
         return report
     except BaseException as exc:
