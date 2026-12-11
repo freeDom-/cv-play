@@ -34,6 +34,8 @@ def test_all_repetition_reconstruction_and_matched_holdout(tmp_path,monkeypatch)
     for row in report["repetitions"]:
         stage=row["stages"][0]
         assert set(stage["own_initial_delta"])==set(ctx.LEARNERS)
+        assert set(stage["own_initial_success_delta"])==set(ctx.LEARNERS)
+        assert all(v in (-1,0,1) for values in stage["own_initial_success_delta"].values() for v in values)
         assert all(len(v)==4 for v in stage["own_initial_delta"].values())
     assert all(m["episodes"]==8 for m in report["aggregate"][0]["arms"].values())
     stored=ReasoningArtifacts(root).load(cr.KIND,result["artifact"])
