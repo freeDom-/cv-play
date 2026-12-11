@@ -8,7 +8,8 @@ random draws to the distinct positive-terminal subset. It receives no
 failed or truncated trajectory labels. If that subset is empty, the
 candidate remains identical to its initial weights and reports zero
 actual updates, not a fabricated demonstration. Otherwise every learner
-uses the same optimizer-step and sampled-example counts.
+uses the same optimizer-step and sampled-example counts. These are not
+identical FLOP budgets: DQN also computes next-state target values.
 
 DQN uses native one-step targets. Cloning uses cross entropy on actually
 recorded actions, which need not be optimal even in successful episodes.
