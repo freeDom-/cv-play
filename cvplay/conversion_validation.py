@@ -144,6 +144,9 @@ def _aggregate(spec,rows):
                 if arm in hc.LEARNERS:
                     arms[arm]["trained_repetitions"]=sum(r["stages"][index]["metrics"][arm]["updates"]>0
                                                          for r in selected)
+                if arm=="hybrid":
+                    arms[arm]["auxiliary_repetitions"]=sum(r["stages"][index]["metrics"][arm]["aux_sampled"]>0
+                                                           for r in selected)
             stages.append(dict(updates=base["updates"],arms=arms))
         games[game]=stages
     return games
