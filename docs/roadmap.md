@@ -710,7 +710,7 @@ This supersedes the earlier learning-first and Windows-only sequencing. Prioriti
 | #143 | Phase 2 capture reliability | DPI-aware client capture, blank/obstruction detection, preview-only diagnostics, revalidate old keyboard catalogs |
 | #144 | Phase 2 native input admission | Checked SendInput, event counts, release/stop guards, separate fixture delivery and unknown game outcomes |
 | #145 | Phase 2 session diagnostics | Versioned live context, stage-specific sanitized failure records, preview and input metrics; preserve incomplete trajectory rejection |
-| #146 | Interactive native qualification | Run supervised real fixture, DPI/monitor and dashboard tests; collect actual endpoint results only with explicit authorization |
+| #146 | Interactive native qualification harness | Extend supervised fixture with keyboard-only capture, pointer-only input, uniform preview, geometry refusal and cancellation; document DPI/monitor/dashboard/endpoint acceptance runs. Actual Windows results must be collected separately |
 | #147 | Release v0.20.0 | Reviewed green PR/push CI and exact publication; document actual results and remaining unverified behavior |
 
 ### Known investigation points

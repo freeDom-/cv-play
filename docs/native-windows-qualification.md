@@ -28,26 +28,53 @@ The JSON report distinguishes capture-only from input-authorized runs. Checked S
 A missing interactive desktop is not a successful qualification. Report
 Windows version, display scale and monitor arrangement separately.
 
-## Live Play usability and native Windows qualification (#136–143, v0.20.0 target)
+## Phase 2 interactive acceptance checklist
 
-This supersedes the earlier learning-first and Windows-only sequencing. Prioritize user-reported Live Play problems before expanding neural algorithms. Use existing dashboard styles and API conventions. The current dashboard's Play mode is frozen catalog only: `app_live.py` starts with zero model requests, and library model metadata is not used by it. Preserve this local-only behavior; add a separate explicitly authorized model-assisted mode rather than silently sending screenshots.
+Phase 1 (#137–142) is merged. Phase 2 capture, input and diagnostics are #143–145.
+This fixture extension (#146) is a test instrument, not evidence that the
+interactive tests have already passed. See [the roadmap](roadmap.md) for the
+release gate.
 
-| PR | Scope | Acceptance |
-|---|---|---|
-| #136 | Native Windows qualification fixture | Supervised known window capture, ordered key/mouse delivery, cursor checks, explicit input permission, JSON evidence |
-| #137 | Fix reviewed catalog startup | Reproduce Start session with a validated catalog and with existing champion; visible validation/empty-catalog/no-match errors, explicit countdown, job ID/progress, double-submit prevention; no model dependency or requests; browser and API regressions |
-| #138 | Mouse-only Live Play | Empty/omitted keys accepted for pointer-enabled `live`, `hybrid-live`, `reactive-live` and dashboard profile/play; reject truly empty capabilities and keyboard-only actions without keys; F12 stop stays reserved; pointer-only catalog and model-assisted tests |
-| #139 | Model discovery and selection | Explicit Refresh models against configured /models endpoint, bounded authenticated GET with no screenshots, sanitized IDs, selectable dropdown plus manual ID fallback, error/stale response handling; no credential disclosure, redirects across origins or automatic outbound calls |
-| #140 | Thinking control and model-assisted Live Play | Auto/off/low/medium/high via existing reasoning configuration, preserve CLI settings and old profiles, optional backend selector; explicit separate network/image authorization and model-assisted mode, bounded requests, timeout, token and stop handling; freeze settings per session |
-| #141 | Remove dashboard profile | Clear confirmation naming profile; prefer recoverable archive/removal with safe UUID-scoped storage, reject active/claimed jobs and unsafe paths, consistent list/selection refresh; no arbitrary recursive deletion or external profile changes |
-| #142 | Integrated native reliability and end-to-end testing | Real interactive fixture and dashboard smoke; checked input delivery, cancellation, focus and geometry guards, DPI/multi-monitor capture, animated-frame policy only with safe freshness checks; separately authorized real endpoint testing |
-| #143 | Release v0.20.0 | Reviewed green PR/push CI and exact publication; document actual Windows and endpoint results and remaining unverified behavior |
+1. Run capture-only and input-authorized qualification separately on the primary
+   monitor. The JSON must show schema 2, capture quality, client geometry,
+   keyboard-only capture, DPI and virtual desktop, and all requested checks.
+2. Repeat on a secondary monitor (including negative desktop coordinates if
+   applicable) and at non-100% Windows scaling. Before clicking Start, move the
+   fixture fully inside the chosen monitor and leave room for its small resize
+   probe. Do not move it after starting. Do not elevate processes or bypass
+   protected/fullscreen surfaces to obtain a pass.
+3. The input-authorized run must show received ordered Tk events for taps,
+   holds, chords, clicks, wheel and drag; separate checked SendInput counts;
+   geometry-change refusal before input; pointer-only click/drag; and stop
+   latching. The capture-only run must flag the deliberately uniform fixture
+   without issuing any OS input. F12 can also be tested manually during a run:
+   interruption is expected, not a passing full qualification.
+4. Start the dashboard with native supervision enabled. Create a Windows
+   profile with only click/drag and left mouse button, select the disposable
+   fixture or an authorized offline game, and use Capture only first. Verify
+   the preview, geometry and capture diagnostic. Use a reviewed catalog or
+   separately authorize model-assisted play. Confirm the final report includes
+   OS admission counts and **does not claim native game delivery verified**.
+5. Intentionally focus another window or cover the client during a test. No
+   further input should occur; verify a structured failure code and stage in
+   the session report and Knowledge & replay. Test dashboard Stop and F12
+   separately. Select another game deliberately if desired: profile labels
+   are not identity constraints, the selected HWND/PID/TID is.
+6. If desired, separately authorize the dashboard synthetic model check and
+   then a short model-assisted session with the configured endpoint. Do not
+   upload credentials. Capture-only and catalog-only require zero model
+   requests. Animated states may still abstain under exact recapture checks.
 
-### Known investigation points
+Save the JSON reports (for example via PowerShell):
 
-- Catalog startup: `app_live.py` rejects missing or empty catalog/champion before scheduling. `app.js` resets catalog and authorization during refresh/profile changes; distinguish these cases and unmatched/abstaining playback from a failed start. Actual user's failure is not reproduced yet.
-- Pointer-only scopes are already accepted by `ActionCapabilities` and managed profiles. The CLI still requires `--keys` on native entry points. Native random visual exploration is intentionally key-only until an explicit safe pointer exploration design exists.
-- Existing `OpenAIModel` implements reasoning fields, and CLI supports effort/backend. `app_profiles.py` exposes only endpoint/model; saving UI settings must preserve unrelated CLI options. Discovery must share bounded HTTP/credential safeguards and remain opt-in.
-- No managed profile removal currently exists. Require an authenticated POST, active job exclusion, safe archival semantics and tests against traversal/symlinks and interrupted operations.
+```powershell
+.\.venv\Scripts\python.exe scripts/qualify_windows.py > capture-primary.json
+.\.venv\Scripts\python.exe scripts/qualify_windows.py --authorize-input > input-primary.json
+```
 
-All changes require dedicated review and seven green CI jobs. Interactive Windows runs must be reported separately from mocked Windows CI. No unattended input, hidden authorization expansion, game protection bypass or policy promotion from visual proxy rewards.
+Record whether each run used Windows 100%, 125%, 150% scaling, primary or
+secondary monitor, windowed or borderless mode, and any known capture failure.
+Share only the resulting sanitized JSON and intended dashboard recordings.
+
+Do not mark actual arbitrary-game input delivery or learning as verified on
+the basis of OS acceptance, screenshots, mocked tests, or the Tk fixture.

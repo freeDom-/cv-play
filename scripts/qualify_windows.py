@@ -10,12 +10,18 @@ import json
 import os
 import sys
 import time
+import threading
 
 
 def ordered_events(events, expected):
     """Check delivery order, not merely membership (e.g. reverse chord release)."""
     remaining = iter(events)
     return all(any(actual == wanted for actual in remaining) for wanted in expected)
+
+
+def exact_events(events,expected):
+    """An isolated fixture must not mistake additional human input for receipt."""
+    return list(events)==list(expected)
 
 
 def main():
@@ -29,6 +35,8 @@ def main():
     from cvplay.actions import ExtendedAction
     from cvplay.core import Action
     from cvplay.windows import WindowsGame, window_identity
+    from cvplay import __version__
+    from cvplay.live_diagnostics import failure
 
     root = tk.Tk()
     root.title("cv-play native qualification")
@@ -65,7 +73,8 @@ def main():
             (name, event.keysym if name.startswith("key") else
              event.delta if name == "wheel" else event.num)))
     env = None
-    report = {"schema": 1, "platform": sys.platform, "input_authorized": args.authorize_input,
+    report = {"schema": 2, "platform": sys.platform, "app_version":__version__,
+              "windows_build":sys.getwindowsversion().build,"input_authorized": args.authorize_input,
               "checks": {}, "status": "failed"}
 
     def pump():
@@ -82,7 +91,7 @@ def main():
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             pump()
-            if ordered_events(events, expected):
+            if exact_events(events, expected):
                 return True
             time.sleep(.01)
         return False
@@ -101,13 +110,20 @@ def main():
         hwnd = user.GetAncestor(root.winfo_id(), 2)
         identity = window_identity(hwnd)
         require("own_process_window", identity[1] == os.getpid())
+        external_stop=threading.Event()
         env = WindowsGame(hwnd, ("a", "s") if args.authorize_input else (),
                           extended=("hold", "chord", "move", "click", "scroll", "drag") if args.authorize_input else ("move",),
                           buttons=("left",) if args.authorize_input else (), expected_identity=identity,
-                          capture_only=not args.authorize_input)
+                          capture_only=not args.authorize_input,external_stop=external_stop)
         begin = time.monotonic()
         obs = env.observe()
         report["capture"]=env.capture_diagnostics()
+        report["virtual_desktop"]=[env.user.GetSystemMetrics(i) for i in (76,77,78,79)]
+        dpi=getattr(env.user,"GetDpiForWindow",None)
+        if dpi is not None:
+            dpi.argtypes=[wintypes.HWND]
+            dpi.restype=wintypes.UINT
+            report["window_dpi"]=dpi(hwnd) or None
         require("nonblank_capture",not report["capture"]["quality"]["suspect"])
         report["capture_ms"] = round((time.monotonic() - begin) * 1000, 2)
         require("client_geometry", obs.geometry is not None and
@@ -150,17 +166,85 @@ def main():
                     require("drag_end", env._cursor() == (x + round(.6*(right-x-1)), y + round(.5*(bottom-y-1))))
             require("keys_released", not any(env.user.GetAsyncKeyState(vk) & 0x8000
                     for vk in (ord("A"), ord("S"), 1)))
+            # Resize only the fixture. Refusal must precede any OS event.
+            observed=env.observe()
+            root.geometry("500x340")
+            pump()
+            resize_deadline=time.monotonic()+1
+            while env._client_geometry()==observed.geometry and time.monotonic()<resize_deadline:
+                pump()
+                time.sleep(.01)
+            require("fixture_geometry_changed",env._client_geometry()!=observed.geometry)
+            try:
+                env.act(Action("a"))
+            except RuntimeError as exc:
+                require("geometry_change_refused",str(exc)=="Client geometry changed since observation" and
+                        env.dispatch_diagnostics()["attempted_events"]==0)
+            else:
+                require("geometry_change_refused",False)
+            root.geometry("480x320")
+            pump()
+            env.observe()
+        # Exercise the keyboard-only capture backend separately, with input
+        # physically disabled, even in an input-authorized qualification.
+        expected_geometry=env.observe().geometry
+        env.close()
+        env=None
+        env=WindowsGame(hwnd,("a",),expected_identity=identity,capture_only=True,external_stop=external_stop)
+        key_obs=env.observe()
+        require("keyboard_only_client_geometry",key_obs.geometry==expected_geometry)
+        require("keyboard_only_nonblank",not env.capture_diagnostics()["quality"]["suspect"])
+        report["keyboard_only_capture"]=env.capture_diagnostics()
+        env.close()
+        env=None
+        if args.authorize_input:
+            env=WindowsGame(hwnd,(),extended=("click","drag"),buttons=("left",),
+                            expected_identity=identity,external_stop=external_stop)
+            pump()
+            for name,action in (("pointer_only_click",ExtendedAction("click",point=(.5,.5),button="left")),
+                                ("pointer_only_drag",ExtendedAction("drag",point=(.4,.5),end=(.6,.5),button="left",duration_ms=100))):
+                events.clear()
+                env.observe()
+                env.act(action)
+                report["dispatch"][name]=env.dispatch_diagnostics()
+                require(name,await_events([("mouse_down",1),("mouse_up",1)]) and
+                        report["dispatch"][name]["completed"] and report["dispatch"][name]["accepted_events"]==2)
+                x,y,right,bottom=env._geometry
+                point=action.end if action.kind=="drag" else action.point
+                require(name+"_cursor",env._cursor()==(x+round(point[0]*(right-x-1)),y+round(point[1]*(bottom-y-1))))
+                pump()
+            external_stop.set()
+            try:
+                env.observe()
+            except InterruptedError:
+                require("external_stop_latched",True)
+            else:
+                require("external_stop_latched",False)
+        else:
+            env=WindowsGame(hwnd,("a",),expected_identity=identity,capture_only=True,external_stop=external_stop)
+            canvas.delete("all")
+            pump()
+            env.observe()
+            require("uniform_preview_flagged",env.capture_diagnostics()["quality"]["suspect"])
+            report["uniform_capture"]=env.capture_diagnostics()
+            external_stop.set()
+            try:
+                env.observe()
+            except InterruptedError:
+                require("external_stop_latched",True)
+            else:
+                require("external_stop_latched",False)
         report["fixture_delivery_verified"]=bool(args.authorize_input)
         report["status"] = "passed"
     except Exception as exc:
-        report["error"] = str(exc)
+        report["failure"] = failure(exc,stage="interactive_fixture")
     finally:
         try:
             if env is not None:
                 env.close()
         except Exception as exc:
             report["status"] = "failed"
-            report["cleanup_error"] = str(exc)
+            report["cleanup_failure"] = failure(exc,stage="fixture_cleanup")
         root.destroy()
         print(json.dumps(report, indent=2))
     return 0 if report["status"] == "passed" else 1
