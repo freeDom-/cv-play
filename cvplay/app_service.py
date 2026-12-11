@@ -76,7 +76,12 @@ class JobQueue:
                     final=dict(state="failed",error=type(exc).__name__)
                     from .models import ModelRequestError
                     cause=exc if isinstance(exc,ModelRequestError) else exc.__cause__
-                    if isinstance(cause,ModelRequestError):
+                    if kind.startswith(("native-","offline-")):
+                        from .live_diagnostics import failure
+                        diagnostic=getattr(exc,"_cvplay_session_failure",None) or failure(exc)
+                        final["failure"]=diagnostic
+                        final["error_detail"]=diagnostic["diagnostic"]
+                    elif isinstance(cause,ModelRequestError):
                         final["error_detail"]="Model request failed"+(f" (HTTP {cause.status})" if type(cause.status) is int else "")
                 finally:
                     with self.lock:

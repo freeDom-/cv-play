@@ -8,6 +8,7 @@ from .hybrid import run_hybrid
 from .reactive import freeze
 from .storage import Recording
 from .watchdog import Watchdog
+from .live_diagnostics import context,record_failure
 
 
 def supported():
@@ -19,7 +20,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -59,8 +60,17 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     profile.check_environment("windows")
     profile.bind_environment("windows")
     from .windows import WindowsGame
-    recording = Recording(profile.root)
+    recording = Recording(profile.root,terminal_reserve=8192)
+    env=None
+    stage="native_setup"
+    metadata=None
     try:
+        identity=expected_identity
+        metadata=context(environment="windows",workflow=workflow,
+            mode=session_mode or ("preview" if preview_only else "explore" if local_policy is not None else "model" if model is not None else "play"),
+            network_authorized=authorize_model,window=dict(hwnd=str(hwnd),tid=identity[0] if identity else None,
+            pid=identity[1] if identity else None),model=model)
+        recording.event("session_context",**metadata)
         with Watchdog(timeout_ms=watchdog_ms) as monitor:
             monitor.pulse()
             extra={}
@@ -72,6 +82,16 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 extra["capture_only"]=True
             env = WindowsGame(hwnd,caps.keys,extended=caps.extended,buttons=caps.buttons,
                               stop_file=monitor.stop_file,**extra)
+            # The backend has revalidated the identity on the owner thread.
+            # Include the observed PID/TID even for CLI sessions without an explicit expected identity.
+            actual=getattr(env,"_window_identity",None)
+            if actual is not None:
+                try:
+                    metadata["target_window"].update(tid=actual[0],pid=actual[1])
+                    recording.event("native_target",target_window=metadata["target_window"])
+                except BaseException:
+                    env.close()
+                    raise
             last = 0.
             def cancelled():
                 nonlocal last
@@ -102,17 +122,19 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                     preview.capture_status(diagnostics)
                 if preview is not None:
                     preview(obs,actions)
+            stage="native_scheduler"
             report = run_hybrid(env,frozen,decide,seconds=seconds,interval_ms=interval_ms,
                                 max_age_ms=max_age_ms,max_actions=max_actions,
                                 max_requests=max_requests if model is not None else 0,
                                 cancelled=cancelled,expected_capabilities=caps,
                                 recording=recording,objective=objective,preview=capture_preview if preview is not None else None,local_policy=local_policy,
                                 max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status)
+            stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()
         capture=getattr(env,"capture_diagnostics",lambda:None)()
         if capture is not None:
             report["capture"]=capture
-        report.update(session=recording.id,watchdog_stop=watchdog_stopped,
+        report.update(schema_version=metadata["schema_version"],session=recording.id,watchdog_stop=watchdog_stopped,
                       network_authorized=authorize_model,
                       http_requests=getattr(model,"calls",0) if model is not None else 0,
                       native_delivery_verified=False,game_learning_verified=False)
@@ -122,8 +144,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
         return report
     except BaseException as exc:
-        try:
-            recording.event("session_error",error_type=type(exc).__name__)
-        except Exception:
-            pass
+        record_failure(recording,exc,stage=stage,context=metadata,
+            capture=getattr(env,"capture_diagnostics",lambda:None)(),
+            dispatch=getattr(env,"dispatch_diagnostics",lambda:None)())
         raise

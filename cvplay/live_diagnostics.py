@@ -1,0 +1,105 @@
+"""Versioned, bounded Live Play diagnostics without exception payloads or secrets."""
+import re
+import sys
+import platform
+import math
+from . import __version__
+
+SCHEMA_VERSION=2
+# Only exact, application-authored messages may leave the exception boundary.
+KNOWN={
+    "Native capture is suspect blank; use capture-only preview and verify the target":("capture_blank","Capture appears blank or near-uniform. Use capture-only preview and verify the target."),
+    "Cannot verify client capture obstruction":("capture_obstruction_unknown","Cannot verify that the authorized client is unobstructed."),
+    "Client capture area may be obstructed":("capture_obstructed","Client area may be obstructed. Uncover the authorized window."),
+    "Authorized game is not the visible foreground window":("focus_lost","The authorized game is no longer the visible foreground window."),
+    "Authorized window identity changed":("identity_changed","The selected window identity changed. Select and authorize it again."),
+    "Client geometry changed during capture":("geometry_changed","The client geometry changed during capture."),
+    "Client geometry changed since observation":("geometry_changed","The client geometry changed since observation."),
+    "Client area is not entirely within the virtual desktop":("geometry_offscreen","Move the whole game client onto the visible desktop."),
+    "Cannot determine client area":("geometry_unavailable","Cannot determine the authorized client area."),
+    "Per-monitor DPI awareness unavailable":("dpi_unavailable","Per-monitor DPI awareness is unavailable."),
+    "Windows rejected input event (SendInput)":("input_rejected","Windows rejected the input event. Check focus and process permissions; do not bypass input protection."),
+    "Native observation is stale before dispatch":("stale_capture","The native observation expired before dispatch."),
+    "Physical modifier held; stopping":("physical_modifier","A physical modifier is held; release it before restarting."),
+    "Key already held; stopping":("physical_key","An authorized key is already held."),
+    "Mouse button already held; stopping":("physical_button","A mouse button is already held."),
+    "Pointer target is not in the authorized game":("pointer_target","The pointer target is outside the authorized game."),
+    "Cursor or pointer target changed during mouse action":("pointer_changed","Cursor or target changed during the mouse action."),
+    "Pointer target changed":("pointer_changed","The pointer target changed."),
+    "Another cv-play input session is active":("input_busy","Another native input session is active."),
+    "F12 stop requested":("stopped","F12 emergency stop requested."),
+    "External stop requested":("stopped","External stop requested."),
+    "Input session stopped":("stopped","Input session stopped."),
+    "Recorded proposal cancelled or stale before dispatch":("stale_or_cancelled","The recorded proposal was stale or cancelled before dispatch."),
+    "Reasoning callback still running; no input authority":("reasoning_timeout","The reasoning worker did not finish within its shutdown budget."),
+    "Session recording quota exceeded":("recording_quota","Session recording quota exceeded."),
+    "Cannot restore thread DPI awareness":("dpi_cleanup","Thread DPI restoration failed."),
+}
+
+
+def context(*,environment,workflow,mode,network_authorized,window=None,model=None):
+    if workflow not in ("dashboard","cli") or mode not in ("preview","play","model","explore","hybrid","continuous"):
+        raise ValueError("Invalid live diagnostic context")
+    row=dict(schema_version=SCHEMA_VERSION,app_version=__version__,build_revision=None,
+             python=platform.python_version(),platform=sys.platform,environment=environment,
+             workflow=workflow,mode=mode,network_authorized=network_authorized)
+    if window is not None:
+        row["target_window"]=window
+    if model is not None:
+        # Never serialize endpoint URLs, credentials, raw provider output or model IDs.
+        from .models import REASONING_EFFORTS,REASONING_BACKENDS
+        effort=getattr(model,"reasoning_effort","auto")
+        backend=getattr(model,"reasoning_backend","auto")
+        def bounded(name,limit):
+            value=getattr(model,name,None)
+            return value if type(value) in (int,float) and math.isfinite(value) and 0<value<=limit else None
+        row["reasoning_config"]=dict(effort=effort if type(effort) is str and effort in REASONING_EFFORTS else "unknown",
+            backend=backend if type(backend) is str and backend in REASONING_BACKENDS else "unknown",
+            max_requests=bounded("max_calls",10000),timeout=bounded("timeout",300),deadline=bounded("deadline",600))
+    return row
+
+
+def failure(exc,stage="live_setup"):
+    from .models import ModelRequestError
+    primary=exc
+    if isinstance(exc.__cause__,ModelRequestError):
+        primary=exc.__cause__
+    if isinstance(primary,ModelRequestError):
+        status=primary.status if type(primary.status) is int and 100<=primary.status<=599 else None
+        code,message="model_request","Model request failed"+(f" (HTTP {status})" if status else "")
+    else:
+        code,message=KNOWN.get(str(primary),("unexpected_failure","Live operation failed. See the stage and diagnostic code."))
+    frames=[]
+    tb=exc.__traceback__
+    while tb is not None:
+        module=tb.tb_frame.f_globals.get("__name__","")
+        name=tb.tb_frame.f_code.co_name
+        if re.fullmatch(r"cvplay(?:\.[a-zA-Z0-9_]+)+",module) and re.fullmatch(r"[a-zA-Z0-9_<>]{1,80}",name):
+            frames.append(dict(module=module,function=name,line=tb.tb_lineno))
+        tb=tb.tb_next
+    row=dict(error_type=type(exc).__name__,error_code=code,diagnostic=message,
+             stage=stage,traceback_frames=frames[-12:])
+    details=getattr(exc,"_cvplay_live_progress",None)
+    if isinstance(details,dict):
+        row.update(details)
+    return row
+
+
+def record_failure(recording,exc,*,stage,context=None,capture=None,dispatch=None):
+    row=failure(exc,stage)
+    row.update(schema_version=SCHEMA_VERSION,session=recording.id,recording_complete=False,
+               stop="interrupted" if isinstance(exc,InterruptedError) else "error",
+               native_delivery_verified=False,game_learning_verified=False)
+    if context is not None:
+        row["context"]=context
+    if capture is not None:
+        row["capture"]=capture
+    if dispatch is not None:
+        row["last_native_dispatch"]=dispatch
+    try:
+        row["terminal_record_written"]=True
+        recording.event("session_error",**row)
+    except Exception:
+        row["terminal_record_written"]=False
+    exc._cvplay_session_failure=row
+    return row

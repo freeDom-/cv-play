@@ -232,7 +232,10 @@ class Profile:
 
 
 class Recording:
-    def __init__(self, root: Path, max_bytes: int = 64 * 1024 * 1024):
+    def __init__(self, root: Path, max_bytes: int = 64 * 1024 * 1024, *, terminal_reserve=0):
+        if type(terminal_reserve) is not int or not 0<=terminal_reserve<max_bytes:
+            raise ValueError("Invalid terminal recording reserve")
+        self.terminal_reserve=terminal_reserve
         self.id = uuid.uuid4().hex
         self.path = root / "sessions" / self.id
         self.path.mkdir(parents=True)
@@ -241,14 +244,15 @@ class Recording:
         self.started = time.monotonic()
         self.event("session_start", utc=time.time())
 
-    def _charge(self, n: int):
-        if self.used + n > self.max_bytes:
+    def _charge(self, n: int, *, terminal=False):
+        limit=self.max_bytes if terminal else self.max_bytes-self.terminal_reserve
+        if self.used + n > limit:
             raise RuntimeError("Session recording quota exceeded")
         self.used += n
 
     def event(self, kind: str, **fields):
         data = (canonical({"event": kind, "elapsed": time.monotonic() - self.started, **fields}) + "\n").encode()
-        self._charge(len(data))
+        self._charge(len(data),terminal=kind in ("session_end","session_error"))
         with (self.path / "events.jsonl").open("ab") as fp:
             fp.write(data)
 

@@ -694,9 +694,9 @@ paired native terminal outcomes and actual auxiliary/optimizer costs.
 #130–134 are merged with reviewed green PR/push CI and identical tested trees. [v0.19.0 measured release notes](releases/v0.19.0.md) record mixed native learning results. #135 retains the exact reviewed release CI and publication gate.
 
 
-## Live Play usability and native Windows qualification (#136–144, v0.20.0 target)
+## Live Play usability and native Windows qualification (#136–147, v0.20.0 target)
 
-This supersedes the earlier learning-first and Windows-only sequencing. Prioritize user-reported Live Play problems before expanding neural algorithms. Use existing dashboard styles and API conventions. The current dashboard's Play mode is frozen catalog only: `app_live.py` starts with zero model requests, and library model metadata is not used by it. Preserve this local-only behavior; add a separate explicitly authorized model-assisted mode rather than silently sending screenshots.
+This supersedes the earlier learning-first and Windows-only sequencing. Prioritize user-reported Live Play problems before expanding neural algorithms. Use existing dashboard styles and API conventions. Reviewed catalog Play remains frozen and network-free; model-assisted play is separate and explicitly authorized. Preserve these separate authorizations.
 
 | PR | Scope | Acceptance |
 |---|---|---|
@@ -707,8 +707,11 @@ This supersedes the earlier learning-first and Windows-only sequencing. Prioriti
 | #140 | Thinking control and model-assisted Live Play | Auto/off/low/medium/high via existing reasoning configuration, preserve CLI settings and old profiles, optional backend selector; explicit separate network/image authorization and model-assisted mode, bounded requests, timeout, token and stop handling; freeze settings per session |
 | #141 | Remove dashboard profile | Clear confirmation naming profile; prefer recoverable archive/removal with safe UUID-scoped storage, reject active/claimed jobs and unsafe paths, consistent list/selection refresh; no arbitrary recursive deletion or external profile changes |
 | #142 | Phase 1 integration and diagnostics | Explicit synthetic vision test, execution and request telemetry, browser coverage of catalog, model discovery/assisted play, archive and restore; exact static-frame revalidation |
-| #143 | Integrated native reliability and end-to-end testing | Real interactive fixture and dashboard smoke; checked input delivery, cancellation, focus and geometry guards, DPI/multi-monitor capture, animated-frame policy only with safe freshness checks; separately authorized real endpoint testing |
-| #144 | Release v0.20.0 | Reviewed green PR/push CI and exact publication; document actual Windows and endpoint results and remaining unverified behavior |
+| #143 | Phase 2 capture reliability | DPI-aware client capture, blank/obstruction detection, preview-only diagnostics, revalidate old keyboard catalogs |
+| #144 | Phase 2 native input admission | Checked SendInput, event counts, release/stop guards, separate fixture delivery and unknown game outcomes |
+| #145 | Phase 2 session diagnostics | Versioned live context, stage-specific sanitized failure records, preview and input metrics; preserve incomplete trajectory rejection |
+| #146 | Interactive native qualification | Run supervised real fixture, DPI/monitor and dashboard tests; collect actual endpoint results only with explicit authorization |
+| #147 | Release v0.20.0 | Reviewed green PR/push CI and exact publication; document actual results and remaining unverified behavior |
 
 ### Known investigation points
 
@@ -717,4 +720,4 @@ This supersedes the earlier learning-first and Windows-only sequencing. Prioriti
 - #139–140 expose bounded explicit discovery, reasoning effort/backend and separately authorized model-assisted play. Model decisions may use a bounded older proposal only if freshly recaptured exact pixels, geometry and generation agree; animated native screens remain unqualified.
 - #141 archives profile metadata transactionally without deleting or moving files; restore is explicit. Active or claimed jobs prevent removal.
 
-The December 11 dashboard test archive found zero model requests, idle sessions, unusable capture and no native delivery evidence. The apparent F04 profile/window mismatch was an intentional user test, not a confirmed defect; explicit window identity guards remain mandatory. Phase 1 is #137–142. All changes require dedicated review and seven green CI jobs. Interactive Windows runs must be reported separately from mocked Windows CI. No unattended input, hidden authorization expansion, game protection bypass or policy promotion from visual proxy rewards.
+The December 11 dashboard test archive found zero model requests, idle sessions, unusable capture and no native delivery evidence. The apparent F04 profile/window mismatch was an intentional user test, not a confirmed defect; explicit window identity guards remain mandatory. Phase 1 (#137–142) is merged and CI-qualified. Phase 2 (#143–145) implements capture reliability, checked input admission and diagnostics. Actual interactive qualification remains #146. Animated-state reasoning and adaptive stagnation recovery are Phase 3 work. All changes require dedicated review and seven green CI jobs. Interactive Windows runs must be reported separately from mocked Windows CI. No unattended input, hidden authorization expansion, game protection bypass or policy promotion from visual proxy rewards.

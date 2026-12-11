@@ -14,6 +14,7 @@ from .native_hybrid import run_native_hybrid,supported
 from .reactive import freeze
 from .storage import Recording
 from .windows import list_windows,window_identity
+from .live_diagnostics import context,record_failure
 
 FOCUS_DELAY=5
 MAX_PREVIEW_BYTES=128*1024
@@ -177,7 +178,7 @@ class LiveDashboard:
                     preview=Preview(lambda **values:progress(episode=current["episode"],**values))
                     return run(profile,info["game"],authorize=True,seconds=seconds,
                                episodes=body["episodes"],actions=body["actions"],
-                               skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress)
+                               skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress,workflow="dashboard")
                 if mode=="explore":
                     from .visual_exploration import VisualExplorer
                     extra["local_policy"]=VisualExplorer(caps)
@@ -192,14 +193,14 @@ class LiveDashboard:
                             authorize=True,seconds=seconds,max_requests=max_requests,max_actions=32,
                             model=model,authorize_model=assisted,
                             preview_only=mode=="preview",stop_event=stop,preview=preview,
-                            expected_identity=identity,**extra)
+                            expected_identity=identity,workflow="dashboard",session_mode=mode,**extra)
                         if assisted:
                             report.update(model=model.model,reasoning_effort=model.reasoning_effort,
                                           reasoning_backend=model.reasoning_backend)
                         return catalog_report(mode,report)
-                    except InterruptedError:
-                        return dict(stop="interrupted",actions=None,recording_complete=False,
-                                    native_delivery_verified=False)
+                    except InterruptedError as exc:
+                        return getattr(exc,"_cvplay_session_failure",dict(stop="interrupted",actions=None,
+                                    recording_complete=False,native_delivery_verified=False))
                 if stop.is_set():
                     return dict(stop="cancelled before capture",actions=0)
                 env=environments()[info["game"]]()
@@ -209,11 +210,16 @@ class LiveDashboard:
                     env.close()
                     raise
                 try:
-                    recording=Recording(profile.root)
+                    recording=Recording(profile.root,terminal_reserve=8192)
                 except BaseException:
                     env.close()
                     raise
+                metadata=None
+                handed_off=False
                 try:
+                    metadata=context(environment=info["game"],workflow="dashboard",mode=mode,network_authorized=assisted,model=model)
+                    recording.event("session_context",**metadata)
+                    handed_off=True
                     report=run_hybrid(env,skills,decide,seconds=seconds,max_requests=max_requests,
                                       max_actions=32,max_age_ms=500,cancelled=stop.is_set,
                                       expected_capabilities=caps,preview=preview,recording=recording,**extra)
@@ -221,12 +227,16 @@ class LiveDashboard:
                         report.update(network_authorized=True,http_requests=model.calls,
                                       model=model.model,reasoning_effort=model.reasoning_effort,
                                       reasoning_backend=model.reasoning_backend)
+                    report.update(schema_version=metadata["schema_version"],network_authorized=assisted,
+                                  http_requests=model.calls if assisted else 0,native_delivery_verified=False,game_learning_verified=False)
                     recording.event("session_end",steps=report["actions"],**report)
                     return catalog_report(mode,dict(report,session=recording.id))
                 except BaseException as exc:
-                    try:
-                        recording.event("session_error",error_type=type(exc).__name__)
-                    except Exception:
-                        pass
+                    if not handed_off:
+                        try:
+                            env.close()
+                        except Exception as cleanup:
+                            exc._cvplay_live_progress={"cleanup_errors":[{"stage":"environment_cleanup","error_type":type(cleanup).__name__}]}
+                    record_failure(recording,exc,stage="offline_scheduler",context=metadata)
                     raise
             return self.jobs.start("native-"+mode if native else "offline-"+mode,task)
