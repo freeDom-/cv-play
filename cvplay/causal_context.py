@@ -230,8 +230,10 @@ def scope(game,episodes,steps,updates,seed):
     return spec
 
 
-def _evaluate(spec,policies,split,root):
-    if split not in ("development","holdout") or set(policies)!=set(ARMS)-{"random"}:
+def _evaluate(spec,policies,split,root,*,arms=ARMS):
+    if (split not in ("development","holdout") or type(arms) is not tuple
+            or len(set(arms))!=len(arms) or "random" not in arms
+            or set(policies)!=set(arms)-{"random"}):
         raise ValueError("Invalid causal evaluation scope")
     from .actions import capabilities_for
     factory,goal=GAMES[spec["game"]]
@@ -239,9 +241,9 @@ def _evaluate(spec,policies,split,root):
     if caps.describe()!=spec["capabilities"] or any(p.keys!=caps.keys for p in policies.values()):
         raise ValueError("Causal evaluation capabilities differ")
     before={a:state_digest(p) for a,p in policies.items()}
-    rows={a:[] for a in ARMS}
+    rows={a:[] for a in arms}
     for i,seed in enumerate(spec["seeds"][split]):
-        for arm in ARMS[i%len(ARMS):]+ARMS[:i%len(ARMS)]:
+        for arm in arms[i%len(arms):]+arms[:i%len(arms)]:
             model=RandomBaseline(seed) if arm=="random" else policies[arm].episode()
             row,_,audit=_run(factory,goal,Profile(root/f"{i}-{arm}"),seed,
                               spec["steps"],model=model)
