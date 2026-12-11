@@ -113,7 +113,7 @@ def test_catalog_preflight_and_local_only(tmp_path):
     with running(tmp_path) as server:
         profile=call(server,"POST","profiles",{"label":"Demo","game":"stages","capabilities":None})
         body={"profile":profile["id"],"mode":"play","seconds":1,"window":None,"authorize":True,"catalog":[]}
-        status,error=request(server,"POST","/api/v1/live/start",body)
+        status,error,_=request(server,"POST","/api/v1/live/start",body)
         assert status==400
         assert "No reviewed catalog or champion" in str(error)
         skill={"x":0.5,"y":0.5,"rgb":[1,2,3],"tolerance":0,"key":"s"}
