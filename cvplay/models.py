@@ -321,6 +321,24 @@ class OpenAIModel:
             headers["Authorization"] = "Bearer " + self.api_key
         return headers
 
+    def list_models(self):
+        """One bounded metadata-only GET; never send image data."""
+        req = Request(self.url.rsplit("/", 1)[0] + "/models", headers=self._headers())
+        try:
+            listing = _json_decoder().decode(self._request(req).decode("utf-8"))
+            if not isinstance(listing,dict) or not isinstance(listing.get("data"),list):
+                raise ValueError("Invalid listing schema")
+            ids = set()
+            for item in listing["data"]:
+                ident = item.get("id") if isinstance(item,dict) else None
+                if (isinstance(ident,str) and 1 <= len(ident) <= 256 and ident.strip()==ident
+                        and all(c.isprintable() for c in ident)
+                        and not (self.api_key and self.api_key in ident)):
+                    ids.add(ident)
+            return sorted(ids)[:256]
+        except (ValueError,TypeError,RecursionError):
+            raise ModelRequestError("Invalid model listing response") from None
+
     def check(self, *, include_timings=False, include_action_probe=False):
         """Probe authentication/model listing and synthetic vision; optional wall-clock timings."""
         if type(include_timings) is not bool or type(include_action_probe) is not bool:
