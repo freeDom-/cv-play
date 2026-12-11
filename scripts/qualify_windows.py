@@ -1,0 +1,144 @@
+"""Supervised real Windows qualification against a disposable local Tk window.
+
+No model, game process, network, or profile is used. Capture is the default;
+global input requires --authorize-input and an explicit click on our fixture.
+"""
+import argparse
+import ctypes
+from ctypes import wintypes
+import json
+import os
+import sys
+import time
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--authorize-input", action="store_true",
+                        help="Allow bounded input to the disposable test window only")
+    args = parser.parse_args()
+    if sys.platform != "win32":
+        parser.error("Native Windows Python is required")
+    import tkinter as tk
+    from cvplay.actions import ExtendedAction
+    from cvplay.core import Action
+    from cvplay.windows import WindowsGame, window_identity
+
+    root = tk.Tk()
+    root.title("cv-play native qualification")
+    root.geometry("480x320")
+    root.resizable(False, False)
+    canvas = tk.Canvas(root, bg="#286498", highlightthickness=0)
+    canvas.pack(fill="both", expand=True)
+    canvas.create_text(240, 40, text="Click Start, then keep this window focused",
+                       fill="white")
+    events = []
+    started = False
+    closed = False
+
+    def start():
+        nonlocal started
+        started = True
+        canvas.focus_set()
+        button.place_forget()
+
+    def cancel():
+        nonlocal closed
+        closed = True
+
+    root.protocol("WM_DELETE_WINDOW", cancel)
+    button = tk.Button(root, text="Start qualification", command=start)
+    button.place(relx=.5, rely=.85, anchor="center")
+    for sequence, name in (("<KeyPress>", "key_down"), ("<KeyRelease>", "key_up"),
+                           ("<ButtonPress-1>", "mouse_down"),
+                           ("<ButtonRelease-1>", "mouse_up"),
+                           ("<MouseWheel>", "wheel")):
+        canvas.bind(sequence, lambda event, name=name: events.append(
+            (name, event.keysym if name.startswith("key") else
+             event.delta if name == "wheel" else event.num)))
+    env = None
+    report = {"schema": 1, "platform": sys.platform, "input_authorized": args.authorize_input,
+              "checks": {}, "status": "failed"}
+
+    def pump():
+        root.update()
+        if closed:
+            raise InterruptedError("Fixture closed")
+
+    def require(name, condition):
+        report["checks"][name] = bool(condition)
+        if not condition:
+            raise RuntimeError("Qualification check failed: " + name)
+
+    def await_events(expected, timeout=1.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            pump()
+            if all(item in events for item in expected):
+                return True
+            time.sleep(.01)
+        return False
+
+    try:
+        deadline = time.monotonic() + 30
+        while not started:
+            pump()
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Operator did not start the fixture")
+            time.sleep(.02)
+        pump()
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        user.GetAncestor.restype = wintypes.HWND
+        hwnd = user.GetAncestor(root.winfo_id(), 2)
+        identity = window_identity(hwnd)
+        require("own_process_window", identity[1] == os.getpid())
+        env = WindowsGame(hwnd, ("a", "s"), extended=("hold", "chord", "move", "click", "scroll", "drag"),
+                          buttons=("left",), expected_identity=identity)
+        begin = time.monotonic()
+        obs = env.observe()
+        report["capture_ms"] = round((time.monotonic() - begin) * 1000, 2)
+        require("client_geometry", obs.geometry is not None and
+                obs.geometry[2] > obs.geometry[0] and obs.geometry[3] > obs.geometry[1])
+        require("fixture_pixels", all(abs(a-b) <= 8 for a,b in
+                zip(obs.pixel(.5, .5), (40,100,152))))
+        if args.authorize_input:
+            cases = [
+                ("tap", Action("a"), [("key_down","a"), ("key_up","a")]),
+                ("hold", ExtendedAction("hold", keys=("a",), duration_ms=80),
+                 [("key_down","a"), ("key_up","a")]),
+                ("chord", ExtendedAction("chord", keys=("a","s"), duration_ms=80),
+                 [("key_down","a"), ("key_down","s"), ("key_up","a"), ("key_up","s")]),
+                ("click", ExtendedAction("click", point=(.5,.5), button="left"),
+                 [("mouse_down",1), ("mouse_up",1)]),
+                ("scroll", ExtendedAction("scroll", point=(.5,.5), ticks=1),
+                 [("wheel",120)]),
+                ("drag", ExtendedAction("drag", point=(.4,.5), end=(.6,.5),
+                                       button="left", duration_ms=100),
+                 [("mouse_down",1), ("mouse_up",1)]),
+            ]
+            for name, action, expected in cases:
+                pump()
+                events.clear()
+                env.observe()
+                env.act(action)
+                require(name, await_events(expected))
+            require("keys_released", not any(env.user.GetAsyncKeyState(vk) & 0x8000
+                    for vk in (ord("A"), ord("S"), 1)))
+        report["status"] = "passed"
+    except Exception as exc:
+        report["error"] = str(exc)
+    finally:
+        try:
+            if env is not None:
+                env.close()
+        except Exception as exc:
+            report["status"] = "failed"
+            report["cleanup_error"] = str(exc)
+        root.destroy()
+        print(json.dumps(report, indent=2))
+    return 0 if report["status"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
