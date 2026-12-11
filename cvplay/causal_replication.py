@@ -77,6 +77,8 @@ def _holdout(record,policies,root):
     train_frames={r["initial_frame"] for r in record["training"]}
     stages=[]
     controls=None
+    if len(record["stages"])!=len(policies) or [s["updates"] for s in record["stages"]]!=spec["checkpoints"]:
+        raise ValueError("Causal replication checkpoint scope differs")
     for stage,frozen in zip(record["stages"],policies):
         holdout=ctx._evaluate(spec,frozen,"holdout",root/f"holdout-{stage['updates']}")
         rows=holdout["results"]
@@ -90,15 +92,20 @@ def _holdout(record,policies,root):
                 for a in ctx.LEARNERS if a!="single"}
         own_initial={a:[x["reward"]-y["reward"] for x,y in zip(rows[a],rows["initial-"+a])]
                      for a in ctx.LEARNERS}
+        success=lambda r:int(r["terminal"] and r["reward"]>0)
+        own_success={a:[success(x)-success(y) for x,y in zip(rows[a],rows["initial-"+a])]
+                     for a in ctx.LEARNERS}
         frames={r["initial_frame"] for r in rows["random"]}
         dev={r["initial_frame"] for r in stage["development"]["results"]["random"]}
         stages.append(dict(stage,holdout=holdout,paired_reward_delta=paired,
-                           own_initial_delta=own_initial,train_overlap=len(frames&train_frames),
+                           own_initial_delta=own_initial,own_initial_success_delta=own_success,train_overlap=len(frames&train_frames),
                            development_overlap=len(frames&dev)))
     return dict(record,stages=stages)
 
 
 def _aggregate(records):
+    if not records or any([s["updates"] for s in r["stages"]]!=[s["updates"] for s in records[0]["stages"]] for r in records):
+        raise ValueError("Causal aggregate checkpoint scope differs")
     stages=[]
     for index,s in enumerate(records[0]["stages"]):
         arms={}
@@ -148,6 +155,7 @@ def summary(report):
                          per_seed={a:[{k:r[k] for k in ("seed","reward","terminal","steps")}
                                       for r in rows] for a,rows in s["holdout"]["results"].items()},
                          paired_reward_delta=s["paired_reward_delta"],own_initial_delta=s["own_initial_delta"],
+                         own_initial_success_delta=s["own_initial_success_delta"],
                          train_overlap=s["train_overlap"],development_overlap=s["development_overlap"])
                     for s in p["stages"]]))
     return dict(scope=report["scope"],repetitions=records,aggregate=report["aggregate"],
