@@ -12,6 +12,12 @@ import sys
 import time
 
 
+def ordered_events(events, expected):
+    """Check delivery order, not merely membership (e.g. reverse chord release)."""
+    remaining = iter(events)
+    return all(any(actual == wanted for actual in remaining) for wanted in expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--authorize-input", action="store_true",
@@ -74,7 +80,7 @@ def main():
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             pump()
-            if all(item in events for item in expected):
+            if ordered_events(events, expected):
                 return True
             time.sleep(.01)
         return False
@@ -93,8 +99,9 @@ def main():
         hwnd = user.GetAncestor(root.winfo_id(), 2)
         identity = window_identity(hwnd)
         require("own_process_window", identity[1] == os.getpid())
-        env = WindowsGame(hwnd, ("a", "s"), extended=("hold", "chord", "move", "click", "scroll", "drag"),
-                          buttons=("left",), expected_identity=identity)
+        env = WindowsGame(hwnd, ("a", "s") if args.authorize_input else (),
+                          extended=("hold", "chord", "move", "click", "scroll", "drag") if args.authorize_input else ("move",),
+                          buttons=("left",) if args.authorize_input else (), expected_identity=identity)
         begin = time.monotonic()
         obs = env.observe()
         report["capture_ms"] = round((time.monotonic() - begin) * 1000, 2)
@@ -108,7 +115,7 @@ def main():
                 ("hold", ExtendedAction("hold", keys=("a",), duration_ms=80),
                  [("key_down","a"), ("key_up","a")]),
                 ("chord", ExtendedAction("chord", keys=("a","s"), duration_ms=80),
-                 [("key_down","a"), ("key_down","s"), ("key_up","a"), ("key_up","s")]),
+                 [("key_down","a"), ("key_down","s"), ("key_up","s"), ("key_up","a")]),
                 ("click", ExtendedAction("click", point=(.5,.5), button="left"),
                  [("mouse_down",1), ("mouse_up",1)]),
                 ("scroll", ExtendedAction("scroll", point=(.5,.5), ticks=1),
@@ -117,12 +124,21 @@ def main():
                                        button="left", duration_ms=100),
                  [("mouse_down",1), ("mouse_up",1)]),
             ]
+            # Verify physical cursor placement separately from queued Tk messages.
+            pump()
+            observed = env.observe()
+            env.act(ExtendedAction("move", point=(.25,.5)))
+            x, y, right, bottom = observed.geometry
+            require("move", env._cursor() == (x + round(.25*(right-x-1)), y + round(.5*(bottom-y-1))))
             for name, action, expected in cases:
                 pump()
                 events.clear()
                 env.observe()
                 env.act(action)
                 require(name, await_events(expected))
+                if name == "drag":
+                    x, y, right, bottom = env._geometry
+                    require("drag_end", env._cursor() == (x + round(.6*(right-x-1)), y + round(.5*(bottom-y-1))))
             require("keys_released", not any(env.user.GetAsyncKeyState(vk) & 0x8000
                     for vk in (ord("A"), ord("S"), 1)))
         report["status"] = "passed"

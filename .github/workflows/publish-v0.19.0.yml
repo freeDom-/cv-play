@@ -50,11 +50,11 @@ jobs:
               .head.repo.full_name == $repo
             ' <<< "$feature" >/dev/null
           done <<'FEATURES'
-          130 a8d72436a7609bae0b07cec84966e6fd10f382da PENDING
-          131 a6f782c16aabf74046d8df853a0942b3e54d71cd PENDING
-          132 f71519ca45344ff7e682f3925c918201e0b95a73 PENDING
-          133 72b6f2a5b076c99502af379496fa69c6b76c990e PENDING
-          134 6d59b4f638a782ee857ddf14981a01057e2a6c7b PENDING
+          130 a8d72436a7609bae0b07cec84966e6fd10f382da e84ff2f1bae56f1d7a4917d290f0763b0718b1cc
+          131 a6f782c16aabf74046d8df853a0942b3e54d71cd 05b8bf01ff46b172b0fcb3cec4c4689f20fa95bc
+          132 f71519ca45344ff7e682f3925c918201e0b95a73 9a22faaeb3fe35ebf53a5d7f621511663001515b
+          133 72b6f2a5b076c99502af379496fa69c6b76c990e 8039d557209709657e3de12bd69c4ad9492af673
+          134 6d59b4f638a782ee857ddf14981a01057e2a6c7b 9c2e6b3490bbdd83dddc8d75d34630d663378bc8
           FEATURES
           run="$(gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN")"
           jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
