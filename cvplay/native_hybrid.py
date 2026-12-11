@@ -31,6 +31,11 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         raise ValueError("Explicit window and model authorizations required")
     if type(hwnd) is not int or hwnd <= 0 or type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
         raise ValueError("Invalid native window or capabilities")
+    left_click="click" in caps.extended and "left" in caps.buttons
+    if model_intent=="menu" and not (caps.keys or left_click):
+        raise ValueError("Menu navigation requires authorized keys or left click")
+    if revalidation=="guarded_menu_edges" and not left_click:
+        raise ValueError("Guarded menu revalidation requires authorized left click")
     if revalidation!="exact" and model_intent!="menu":
         raise ValueError("Guarded revalidation is menu-only")
     if model_intent not in ("play","menu") or (model_intent=="menu" and (model is None or skills or not model_history)):

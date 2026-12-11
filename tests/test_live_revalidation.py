@@ -44,3 +44,51 @@ def test_explicit_wait_budget_does_not_start_late_request(tmp_path):
                       request_window_ms=1000,recording=Recording(tmp_path))
     assert report["stop"]=="insufficient time for model request"
     assert report["reasoning_requests"]==0 and report["insufficient_time"]==1
+
+
+import pytest
+
+@pytest.mark.parametrize("policy,changed_point,expected",[
+    ("exact",(1,1),0),
+    ("guarded_menu_edges",(1,1),1),
+    ("guarded_menu_edges",(100,50),0),
+])
+def test_scheduler_guarded_menu_dispatch_uses_fresh_recapture(tmp_path,policy,changed_point,expected):
+    import time
+    from cvplay.actions import ActionCapabilities
+    from cvplay.core import Outcome
+    from cvplay.hybrid import run_hybrid
+    from cvplay.storage import Recording
+    class Animating:
+        allowed_keys=()
+        action_capabilities=ActionCapabilities((),("click",),("left",))
+        def __init__(self):
+            self.captures=0
+            self.actions=[]
+        def observe(self):
+            self.captures+=1
+            image=Image.new("RGB",(200,100),"navy")
+            ImageDraw.Draw(image).rectangle((60,30,140,70),fill="green")
+            if self.captures>1:
+                image.putpixel(changed_point,(255,255,255))
+            return Observation.from_image(image)
+        def act(self,action):
+            self.actions.append(action)
+            return Outcome()
+        def close(self):
+            pass
+    env=Animating()
+    click=ExtendedAction("click",point=(.5,.5),button="left")
+    def decide(obs,history):
+        time.sleep(.08)
+        return click
+    report=run_hybrid(env,(),decide,seconds=2,interval_ms=10,max_actions=1,max_requests=1,
+        max_age_ms=1000,max_reasoning_age_ms=1000,model_history=True,stop_on_abstain=True,
+        revalidation=policy,recording=Recording(tmp_path))
+    assert report["reasoning_actions"]==expected and len(env.actions)==expected
+    if expected:
+        assert report["revalidated"]=={"guarded_edge_drift":1}
+        assert env.captures>=3
+    else:
+        assert report["stale_reasons"]["visual_change"]>=1
+        assert not report["revalidated"]

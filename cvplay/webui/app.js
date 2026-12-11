@@ -841,7 +841,7 @@ async function pollLive(){
         }
         if(progress.execution){
             const e=progress.execution;
-            if(e.stale_reasons)$("live-reasoning").textContent+=" · stale: "+JSON.stringify(e.stale_reasons)+" · verified: "+JSON.stringify(e.revalidated);
+            if(e.stale_reasons)$("live-reasoning").textContent+=" · stale: "+JSON.stringify(e.stale_reasons)+" · revalidated: "+JSON.stringify(e.revalidated);
             if(e.native_dispatch)$("live-input").textContent="OS events accepted: "+e.native_dispatch.accepted_events+"/"+e.native_dispatch.attempted_events+" · game delivery unverified";
             if(e.elapsed_seconds!==undefined)$("live-execution").textContent=e.elapsed_seconds+" s · local "+e.local_actions+" · model "+e.reasoning_actions+" · stale "+e.stale_skips+" · reward "+(e.reward??"unknown")+" · last "+(e.last_action?e.last_action.source+" "+JSON.stringify(e.last_action.action):"none")+" · no automatic promotion";
         }
@@ -856,7 +856,7 @@ async function pollLive(){
             $("live-frame").src=url;$("live-frame").hidden=false;$("live-placeholder").hidden=true;
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
-        if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions;
+        if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions+(row.result.stale_reasons?" · stale: "+JSON.stringify(row.result.stale_reasons)+" · revalidated: "+JSON.stringify(row.result.revalidated):"");
         const finalCapture=row.failure?.capture||row.result?.capture;
         if(finalCapture?.quality?.suspect)$("live-capture").textContent="SUSPECT: "+finalCapture.quality.reason+" · "+finalCapture.backend;
         const dispatch=row.failure?.native_dispatch||row.result?.native_dispatch;

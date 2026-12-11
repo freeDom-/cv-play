@@ -35,8 +35,8 @@ def catalog_report(mode,report):
         report["diagnostic"]="No catalog action was dispatched. Check that the visible game state matches a reviewed skill and remains fresh."
     if mode=="model" and report.get("stop")=="model abstained":
         report["diagnostic"]="Model abstained; the visible goal may be reached or the next action uncertain. Gameplay entry is not independently verified."
-    if mode=="model" and report.get("actions")==0 and report.get("stop") in ("deadline","reasoning budget"):
-        report["diagnostic"]="No model or catalog action was dispatched. Check model response status, request budget and frame freshness."
+    if mode=="model" and report.get("actions")==0 and report.get("stop") in ("deadline","reasoning budget","insufficient time for model request"):
+        report["diagnostic"]="No model or catalog action was dispatched. Check model response status, request budget, remaining session time and frame freshness."
     return report
 
 
@@ -152,6 +152,11 @@ class LiveDashboard:
         with self.jobs.idle():
             info,profile=self.profiles.open(body["profile"])
             caps=parse_caps({key:info["capabilities"][key] for key in ("keys","extended","buttons")})
+            left_click="click" in caps.extended and "left" in caps.buttons
+            if intent=="menu" and not (caps.keys or left_click):
+                raise ValueError("Menu navigation requires authorized keys or left click")
+            if revalidation=="guarded_menu_edges" and not left_click:
+                raise ValueError("Guarded menu revalidation requires authorized left click")
             native=info["game"]=="windows"
             if "exploration_options" in body and (not native or mode!="explore" or type(options) is not dict or
                     set(options)!={"stagnation_limit","settle_ms"} or type(options["stagnation_limit"]) is not int or
