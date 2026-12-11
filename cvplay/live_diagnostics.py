@@ -18,6 +18,7 @@ KNOWN={
     "Cannot determine client area":("geometry_unavailable","Cannot determine the authorized client area."),
     "Per-monitor DPI awareness unavailable":("dpi_unavailable","Per-monitor DPI awareness is unavailable."),
     "Windows rejected input event (SendInput)":("input_rejected","Windows rejected the input event. Check focus and process permissions; do not bypass input protection."),
+    "Native observation is stale before dispatch":("stale_capture","The native observation expired before dispatch."),
     "Physical modifier held; stopping":("physical_modifier","A physical modifier is held; release it before restarting."),
     "Key already held; stopping":("physical_key","An authorized key is already held."),
     "Mouse button already held; stopping":("physical_button","A mouse button is already held."),

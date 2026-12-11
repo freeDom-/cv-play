@@ -46,3 +46,25 @@ def test_successful_sendinput_not_game_delivery():
     row=env.dispatch_diagnostics()
     assert row["completed"] and row["accepted_events"]==2
     assert not row["game_delivery_verified"]
+
+
+def test_stale_native_capture_refuses_before_input():
+    import time
+    env=fake_windows()
+    env._observed_at=time.monotonic()-2
+    with pytest.raises(RuntimeError,match="stale"):
+        env.act(Action("a"))
+    env.user.keybd_event.assert_not_called()
+    assert env.dispatch_diagnostics()["attempted_events"]==0
+
+
+def test_keyboard_geometry_guard_releases_on_move():
+    from cvplay.actions import ExtendedAction
+    env=fake_windows()
+    def move_during_wait(*args,guard=None):
+        env._client_geometry.return_value=(0,0,200,100)
+        guard()
+    env._wait.side_effect=move_during_wait
+    with pytest.raises(RuntimeError,match="geometry changed"):
+        env.act(ExtendedAction("hold",keys=("a",),duration_ms=80))
+    assert [c.args for c in env.user.keybd_event.call_args_list]==[(65,0,0,0),(65,0,2,0)]

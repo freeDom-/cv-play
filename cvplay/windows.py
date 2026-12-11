@@ -35,6 +35,7 @@ class WindowsGame:
         self._capture_diagnostics = None
         self._dispatch_diagnostics = None
         self._geometry = None
+        self._observed_at = None
         self._dpi_previous = None
         self._owner_thread = threading.get_ident()
         self.user = ctypes.WinDLL("user32", use_last_error=True)
@@ -188,6 +189,7 @@ class WindowsGame:
 
     def observe(self):
         self._geometry=None
+        self._observed_at=None
         self._capture_diagnostics=dict(backend="pillow-client-desktop",geometry=None,
                                        occlusion_check="higher-Z-order rectangles and nine client samples",quality=None)
         self._check()
@@ -204,8 +206,10 @@ class WindowsGame:
         self._capture_diagnostics["quality"]=quality
         if quality["suspect"] and not getattr(self,"_capture_only",False):
             raise RuntimeError("Native capture is suspect blank; use capture-only preview and verify the target")
+        obs=replace(Observation.from_image(image),geometry=geometry,captured_at=captured_at)
         self._geometry=geometry
-        return replace(Observation.from_image(image),geometry=geometry,captured_at=captured_at)
+        self._observed_at=captured_at
+        return obs
 
     def _wait(self, seconds, *, guard=None):
         deadline = time.monotonic() + seconds
@@ -239,6 +243,10 @@ class WindowsGame:
     def _mouse_event(self,flags,dx,dy,data,extra):
         self._send(win_input.mouse(flags,data))
 
+    def _guard_geometry(self):
+        if self._geometry is None or self._client_geometry()!=self._geometry:
+            raise RuntimeError("Client geometry changed since observation")
+
     def _keyboard(self, keys, duration):
         codes = [(SPECIAL[k] if k in SPECIAL else ord(k.upper()), int(k in ("up", "down", "left", "right"))) for k in keys]
         pressed = []
@@ -248,12 +256,13 @@ class WindowsGame:
         try:
             for vk, flags in codes:
                 self._check()
+                self._guard_geometry()
                 if self.user.GetAsyncKeyState(vk) & 0x8000:
                     raise RuntimeError("Key already held; stopping")
                 # Record intent before injection, so an interruption still releases it.
                 pressed.append((vk, flags))
                 self._key_event(vk, 0, flags, 0)
-            self._wait(duration)
+            self._wait(duration,guard=self._guard_geometry)
         finally:
             failure = None
             for vk, flags in reversed(pressed):
@@ -348,10 +357,13 @@ class WindowsGame:
             raise RuntimeError("Capture-only session cannot dispatch input")
         self.action_capabilities.authorize(action)
         self._check()
-        if self._geometry is None or self._client_geometry()!=self._geometry:
-            raise RuntimeError("Client geometry changed since observation")
-        # Recheck sampled target ownership before the first OS input.
+        self._guard_geometry()
+        # Recheck target ownership and age after the final expensive guard.
         self._check_capture_area(self._geometry)
+        self._check()
+        observed_at=getattr(self,"_observed_at",None)
+        if observed_at is not None and not 0<=time.monotonic()-observed_at<=1:
+            raise RuntimeError("Native observation is stale before dispatch")
         if isinstance(action, Action):
             self._keyboard((action.key,), .025)
         elif action.kind in ("hold", "chord"):
