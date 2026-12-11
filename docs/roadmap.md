@@ -682,3 +682,7 @@ empty-success behavior and authorized reconstructed holdout.
 #132 adds [independent causal replication](causal-replication.md), using
 fresh seeds and the existing factorial architecture, all-run reconstruction,
 paired representation-specific initial controls and measured native costs.
+
+#133 adds [hybrid success conversion](hybrid-conversion.md), a fixed auxiliary
+successful-action loss on top of original native Bellman targets, matched
+primary and auxiliary sample transcripts, and exact DQN fallback.
