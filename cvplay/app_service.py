@@ -15,6 +15,9 @@ import uuid
 from . import __version__
 from .storage import canonical
 
+# Expose only fixed, reviewed validation messages; never echo arbitrary input or provider bodies.
+PUBLIC_VALIDATION_ERRORS=frozenset(["No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.","Play requires an explicitly supplied catalog or existing champion","Save model settings in Game library before starting model-assisted play","Explicit screenshot/model authorization and a request budget of 1–16 required","Invalid model-assisted session fields","Explicit model discovery authorization required","Invalid API endpoint","Invalid reasoning configuration","Thinking toggle supports off or high (enabled), not graded effort","Refusing to send credentials over non-local HTTP","Credentials must not be embedded in the endpoint","Credentials must not be embedded in the endpoint or model","Invalid model listing response","Model listing request failed","Model settings changed; refresh the profile and authorize again","Invalid action scope","Action scope must not be empty","Invalid action capabilities","Invalid authorized window","Authorized window identity changed","Native Windows supervision is not enabled","Invalid skill fields","Invalid reactive skill count","Action outside environment allowlist","Action capability not authorized","At least one input capability is required"])
+
 MAX_BODY=32768
 MAX_RESPONSE=2*1024*1024
 MAX_JOBS=64
@@ -488,8 +491,9 @@ class Handler(BaseHTTPRequestHandler):
             path=self.path[len("/api/v1/"):].split("/")
             result=self.server.app.api(method,path,body)
             self.reply(200,result)
-        except (ValueError,TypeError,RecursionError):
-            self.reply(400,{"error":"Invalid request"})
+        except (ValueError,TypeError,RecursionError) as exc:
+            message=str(exc) if type(exc) is ValueError else ""
+            self.reply(400,{"error":message if message in PUBLIC_VALIDATION_ERRORS else "Invalid request"})
         except KeyError:
             self.reply(404,{"error":"Not found"})
         except Busy:
