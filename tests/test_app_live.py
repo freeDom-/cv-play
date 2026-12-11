@@ -107,3 +107,18 @@ def test_continuous_offline_dashboard_scope(tmp_path):
         native=call(server,"POST","profiles",{"label":"Windows","game":"windows",
                      "capabilities":{"keys":["a"],"extended":[],"buttons":[]}})
         assert request(server,"POST","/api/v1/live/start",body|{"profile":native["id"]})[0]==400
+
+
+def test_catalog_preflight_and_local_only(tmp_path):
+    with running(tmp_path) as server:
+        profile=call(server,"POST","profiles",{"label":"Demo","game":"stages","capabilities":None})
+        body={"profile":profile["id"],"mode":"play","seconds":1,"window":None,"authorize":True,"catalog":[]}
+        status,error=request(server,"POST","/api/v1/live/start",body)
+        assert status==400
+        assert "No reviewed catalog or champion" in str(error)
+        skill={"x":0.5,"y":0.5,"rgb":[1,2,3],"tolerance":0,"key":"s"}
+        job=call(server,"POST","live/start",body|{"catalog":[skill]})
+        row=wait(server,job["id"])
+        assert row["state"]=="complete",row
+        assert row["result"]["actions"]==0 and row["result"]["reasoning_requests"]==0
+        assert "No catalog action" in row["result"]["diagnostic"]
