@@ -97,6 +97,7 @@ async function selectProfile(id){
     $("profile-detail").hidden=false;$("profile-title").textContent=row.label;
     $("profile-game").textContent=row.game;$("profile-scope").textContent=JSON.stringify(row.capabilities,null,2);
     $("endpoint").value=row.model?.endpoint||"";$("model").value=row.model?.model||"";
+    $("reasoning-effort").value=row.model?.reasoning_effort||"auto";$("reasoning-backend").value=row.model?.reasoning_backend||"auto";
 }
 $("refresh").addEventListener("click",guard(loadProfiles));
 $("create-profile").addEventListener("submit",guard(async()=>{
@@ -107,14 +108,15 @@ $("create-profile").addEventListener("submit",guard(async()=>{
 $("model-form").addEventListener("submit",guard(async()=>{
     if(!selected)return;
     const id=selected.id;
-    const row=await api("profiles/"+id+"/model",{model:{endpoint:$("endpoint").value,model:$("model").value}});
+    const row=await api("profiles/"+id+"/model",{model:{endpoint:$("endpoint").value,model:$("model").value,reasoning_effort:$("reasoning-effort").value,reasoning_backend:$("reasoning-backend").value}});
     if(selected?.id===id)selected=row;
+    await loadProfiles();
     notice("Model settings saved; no network request sent");
 }));
 $("clear-model").addEventListener("click",guard(async()=>{
     if(!selected)return;
     const id=selected.id;await api("profiles/"+id+"/model",{model:null});
-    if(selected?.id===id)await selectProfile(id);notice("Model settings cleared");
+    await loadProfiles();if(selected?.id===id)await selectProfile(id);notice("Model settings cleared");
 }));
 $("capture").addEventListener("click",guard(async()=>{
     const row=await api("diagnostics/capture",{frames:20,interval_ms:50});
@@ -680,7 +682,11 @@ function liveProfileChanged(){
 }
 function liveModeChanged(){
     const mode=$("live-mode").value,continuous=mode==="continuous";
-    $("catalog-options").hidden=mode!=="play"&&!continuous;
+    $("catalog-options").hidden=mode!=="play"&&mode!=="model"&&!continuous;
+    $("model-live-options").hidden=mode!=="model";
+    const model=managedProfiles.find(p=>p.id===$("live-profile").value)?.model;
+    $("live-model-summary").textContent=model?model.model+" · "+model.endpoint+" · thinking: "+model.reasoning_effort:"Save model settings in Game library first.";
+    $("live-authorize-model").checked=false;
     $("continuous-options").hidden=!continuous;
     $("exploration-options").hidden=mode!=="explore";
     $("live-seconds").max=continuous?120:30;
@@ -697,7 +703,7 @@ async function refreshLive(){
     if(liveJob){await pollLive();return;}
     if(status.active_job){
         const row=await api("jobs/"+status.active_job);
-        if(["native-preview","native-play","native-explore","offline-preview","offline-play","offline-explore","offline-continuous"].includes(row.kind)){
+        if(["native-preview","native-play","native-explore","native-model","offline-preview","offline-play","offline-explore","offline-continuous","offline-model"].includes(row.kind)){
             liveJob=row.id;liveSequence=0;await pollLive();
         }
     }
@@ -708,24 +714,29 @@ $("live-mode").addEventListener("change",liveModeChanged);
 $("list-windows").addEventListener("click",guard(async()=>{
     liveWindows=await api("live/windows");$("window").replaceChildren();
     for(const row of liveWindows){const option=document.createElement("option");option.value=row.hwnd;option.textContent=row.title+" · "+row.hwnd;$("window").append(option);}
-    $("live-authorize").checked=false;
+    $("live-authorize").checked=false;$("live-authorize-model").checked=false;
 }));
-$("window").addEventListener("change",()=>{$("live-authorize").checked=false;});
+$("window").addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
 $("live-form").addEventListener("submit",guard(async()=>{
     if(liveStarting||liveJob)return;
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);if(!profile)return;
     const mode=$("live-mode").value;
     const selectedWindow=liveWindows.find(w=>w.hwnd===$("window").value);
     const window=profile.game==="windows"&&selectedWindow?{hwnd:selectedWindow.hwnd,tid:selectedWindow.tid,pid:selectedWindow.pid}:null;
-    const catalog=(mode==="play"||mode==="continuous")&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
+    const catalog=(mode==="play"||mode==="continuous"||mode==="model")&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
     if(profile.game==="windows"&&!window)throw Error("Select an authorized window first");
     const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:$("live-authorize").checked};
+    if(mode==="model"){
+        if(!profile.model)throw Error("Save model settings first.");
+        if(!$("live-authorize-model").checked)throw Error("Authorize screenshot/model requests separately.");
+        body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);body.model_target=profile.model;
+    }
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
-    $("live-state").textContent="Starting session…";$("live-report").textContent="";
+    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";
     try{
         const row=await api("live/start",body);
-        $("live-authorize").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
+        $("live-authorize").checked=false;$("live-authorize-model").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
         $("live-state").textContent="Session "+row.id+" started";
         await pollLive();
     }catch(error){
@@ -745,6 +756,7 @@ async function pollLive(){
         const row=await api("jobs/"+id);
         if(generation!==liveGeneration||id!==liveJob)return;
         const progress=row.progress||{};
+        if(progress.reasoning)$("live-reasoning").textContent="Model requests: "+progress.reasoning.http_requests+"/"+progress.reasoning.budget+" · decisions: "+progress.reasoning.decisions;
         $("live-start").disabled=row.state==="running";$("live-stop").disabled=row.state!=="running"||row.cancel_requested;
         $("live-profile").disabled=row.state==="running";$("live-mode").disabled=row.state==="running";
         $("live-state").textContent=row.cancel_requested&&row.state==="running"?"Stop requested":progress.stage==="focus-countdown"&&row.state==="running"?"Focus the authorized window now (5 seconds)":row.state+" · "+(progress.actions??0)+" actions"+(progress.episode?" · episode "+progress.episode:"");
@@ -756,7 +768,8 @@ async function pollLive(){
             $("live-frame").src=url;$("live-frame").hidden=false;$("live-placeholder").hidden=true;
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
-        $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error},null,2);
+        if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions;
+        $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error,error_detail:row.error_detail},null,2);
         $("live-state").textContent=row.state+" · session ended";
         if(row.result?.diagnostic)notice(row.result.diagnostic);
         clearPreview();

@@ -19,7 +19,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -87,7 +87,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                     last = now
                 return False
             def decide(obs):
-                if model is None:
+                if model is None or (max_reasoning_age_ms is not None and model.calls>=model.max_calls):
                     return None
                 if caps.extended:
                     decision = model.decide_action(obs,caps,[],goal)
@@ -98,12 +98,16 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 max_age_ms=max_age_ms,max_actions=max_actions,
                                 max_requests=max_requests if model is not None else 0,
                                 cancelled=cancelled,expected_capabilities=caps,
-                                recording=recording,objective=objective,preview=preview,local_policy=local_policy)
+                                recording=recording,objective=objective,preview=preview,local_policy=local_policy,
+                                max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout)
             watchdog_stopped = monitor.stopped()
         report.update(session=recording.id,watchdog_stop=watchdog_stopped,
                       network_authorized=authorize_model,
                       http_requests=getattr(model,"calls",0) if model is not None else 0,
                       native_delivery_verified=False,game_learning_verified=False)
+        if max_reasoning_age_ms is not None and model is not None:
+            report.update(model=model.model,reasoning_effort=model.reasoning_effort,
+                          reasoning_backend=model.reasoning_backend)
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
         return report
     except BaseException as exc:

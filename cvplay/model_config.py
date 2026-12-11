@@ -39,7 +39,7 @@ def register_model(profile, args):
     return config
 
 
-def _build(config, max_calls):
+def _build(config, max_calls, *, read_key=True):
     if (not isinstance(config,dict) or not BASE_FIELDS <= set(config) or
             set(config) - BASE_FIELDS - set(MODEL_OPTION_DEFAULTS)):
         raise ValueError("Invalid stored model configuration")
@@ -48,7 +48,7 @@ def _build(config, max_calls):
         raise ValueError("Invalid credential environment variable name")
     if not isinstance(config["endpoint"],str) or not isinstance(config["model"],str):
         raise ValueError("Invalid stored model configuration")
-    key = os.environ.get(config["key_env"], "")
+    key = os.environ.get(config["key_env"], "") if read_key else ""
     if key and (key in config["endpoint"] or key in config["model"]):
         raise ValueError("Credentials must not be embedded in the endpoint or model")
     return OpenAIModel(config["endpoint"], config["model"], key,

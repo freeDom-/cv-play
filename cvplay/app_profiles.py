@@ -11,6 +11,7 @@ import uuid
 from .actions import ActionCapabilities,capabilities_for
 from .knowledge_library import environments
 from .models import OpenAIModel, ModelRequestError
+from .model_config import _build, MODEL_OPTION_DEFAULTS
 from .storage import Profile,canonical
 
 IDENT=re.compile(r"[a-f0-9]{32}")
@@ -40,15 +41,25 @@ def parse_caps(raw):
     return caps
 
 
-def model_config(raw):
+def model_config(raw,existing=None):
     if raw is None:
         return None
-    if (type(raw) is not dict or set(raw)!={"endpoint","model"} or
+    required={"endpoint","model"}
+    optional={"reasoning_effort","reasoning_backend"}
+    if (type(raw) is not dict or not required<=set(raw) or set(raw)-required-optional or
             any(type(v) is not str or len(v)>512 for v in raw.values())):
-        raise ValueError("Expected endpoint and model, without credentials")
-    # Validate syntax only. No outbound connection or environment secret lookup.
-    OpenAIModel(raw["endpoint"],raw["model"],max_calls=1)
-    return dict(raw,key_env="CV_PLAY_API_KEY",timeout=30,deadline=35,retries=0,structured_json=False)
+        raise ValueError("Expected endpoint, model and optional reasoning settings, without credentials")
+    config=dict(key_env="CV_PLAY_API_KEY",timeout=30,deadline=35,retries=0,structured_json=False,
+                **MODEL_OPTION_DEFAULTS)
+    if existing is not None:
+        _build(existing,1,read_key=False)
+        config.update(existing)
+        if existing["endpoint"]!=raw["endpoint"]:
+            # Do not silently carry a custom credential binding to a new endpoint.
+            config["key_env"]="CV_PLAY_API_KEY"
+    config.update(raw)
+    _build(config,1,read_key=False)
+    return config
 
 
 class ManagedProfiles:
@@ -143,8 +154,9 @@ class ManagedProfiles:
                 raise ValueError("Stored model metadata exceeds limits")
             raw=json.loads(config[0])
             if raw is not None:
+                _build(raw,1,read_key=False)
                 model={key:raw[key] for key in ("endpoint","model")}
-                model_config(model)
+                model.update({key:raw.get(key,"auto") for key in ("reasoning_effort","reasoning_backend")})
         return dict(id=ident,label=name,game=game,capabilities=scope,created=created,model=model)
 
     def list(self):
@@ -183,7 +195,7 @@ class ManagedProfiles:
             raise ValueError(message) from None
 
     def configure(self,ident,raw):
-        config=model_config(raw)
         info,profile=self.open(ident)
+        config=model_config(raw,profile.setting("model_config"))
         profile.set_setting("model_config",config)
         return self.get(ident)
