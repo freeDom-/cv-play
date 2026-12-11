@@ -21,6 +21,7 @@ def test_quality_distinguishes_blank_and_static_content():
 def setup_capture(monkeypatch,blank=False,preview=False):
     from cvplay import windows
     env=fake_windows()
+    env.user.GetWindow.return_value=None
     env._capture_only=preview
     env._capture_diagnostics=None
     im=Image.new("RGB",(200,100),"black")
@@ -71,3 +72,21 @@ def test_keyboard_geometry_rechecked_before_dispatch():
     with pytest.raises(RuntimeError,match="geometry changed"):
         env.act(Action("a"))
     env.user.keybd_event.assert_not_called()
+
+
+def test_small_topmost_overlap_not_missed_by_sample_grid(monkeypatch):
+    import ctypes
+    from ctypes import wintypes
+    env,grab=setup_capture(monkeypatch)
+    env.user.GetWindow.side_effect=[99,None]
+    env.user.IsWindowVisible.return_value=True
+    env.user.IsIconic.return_value=False
+    def rect(hwnd,ptr):
+        r=ctypes.cast(ptr,ctypes.POINTER(wintypes.RECT)).contents
+        r.left,r.top,r.right,r.bottom=-90,60,-80,70
+        return True
+    env.user.GetWindowRect.side_effect=rect
+    with pytest.raises(RuntimeError,match="obstructed"):
+        env.observe()
+    grab.assert_not_called()
+    assert env._geometry is None
