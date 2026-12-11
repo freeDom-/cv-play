@@ -59,3 +59,24 @@ def test_unchanged_catalog_falls_back_to_explicit_reasoner(tmp_path):
     assert game.actions==["a","a","s"]
     assert report["fallback_requests"]==1 and report["reasoning_actions"]==1
     assert len(seen)==2 and all(not row["frame_changed"] for row in seen)
+
+
+def test_repeated_unchanged_menu_click_refused(tmp_path):
+    class Unchanged(MenuGame):
+        def observe(self):
+            image=Image.new("RGB",(100,80),"navy")
+            ImageDraw.Draw(image).rectangle((30,30,70,50),fill="green")
+            return Observation.from_image(image)
+    game=Unchanged()
+    click=ExtendedAction("click",point=(.5,.5),button="left")
+    report=run_hybrid(game,(),lambda obs,history:click,seconds=2,interval_ms=10,max_age_ms=1000,
+                      max_requests=3,recording=Recording(tmp_path),model_history=True,stop_on_abstain=True)
+    assert game.actions==[click]
+    assert report["stop"]=="repeated unchanged model action" and report["repeat_refusals"]==1
+
+
+def test_menu_intent_abstains_from_nonleft_click(monkeypatch):
+    model=OpenAIModel("http://127.0.0.1:8080/v1","test")
+    caps=ActionCapabilities((),("click",),("left","right"))
+    monkeypatch.setattr(model,"_chat",lambda *args,**kwargs:{"action":{"kind":"click","point":[.5,.5],"button":"right"},"skill":None})
+    assert model.decide_menu(MenuGame().observe(),caps,[]).action is None

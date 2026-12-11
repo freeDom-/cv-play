@@ -526,7 +526,7 @@ class OpenAIModel:
         system=action_system(capabilities)+(
             " This session has the operator-selected menu navigation intent. Identify a visible "
             "Play, Start, Continue or equivalent control that enters ordinary offline gameplay. "
-            "Use only an authorized key or click on a clearly visible control; never guess "
+            "Use only an authorized key or left-click on a clearly visible control; never guess "
             "coordinates, open external links, alter settings, purchase, log in or delete anything. "
             "If already in gameplay, if the visible target is ambiguous, or if no permitted "
             "action is appropriate, return null. Do not retry an unchanged action at the same state. "
@@ -537,7 +537,7 @@ class OpenAIModel:
         raw=self._chat(obs,context,system,1000)
         decision=capabilities.parse_decision(raw,obs)
         from .actions import ExtendedAction
-        if isinstance(decision.action,ExtendedAction) and decision.action.kind!="click":
+        if isinstance(decision.action,ExtendedAction) and (decision.action.kind!="click" or decision.action.button!="left"):
             return Decision(None,"Menu intent abstained from non-click pointer action")
         return Decision(decision.action)
 
