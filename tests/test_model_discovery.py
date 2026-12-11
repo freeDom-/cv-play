@@ -5,8 +5,9 @@ from test_app_service import running, request
 from test_app_training import call
 
 
-def test_model_list_metadata_only(monkeypatch):
-    model=OpenAIModel("http://127.0.0.1:8080/v1","discovery","secret",max_calls=1)
+@pytest.mark.parametrize("base_url",["http://127.0.0.1:8080/v1","http://127.0.0.1:8080/v1/"])
+def test_model_list_metadata_only(monkeypatch,base_url):
+    model=OpenAIModel(base_url,"discovery","secret",max_calls=1)
     def respond(req):
         assert req.get_method()=="GET" and req.data is None
         assert req.full_url=="http://127.0.0.1:8080/v1/models"
@@ -38,3 +39,19 @@ def test_dashboard_discovery_requires_explicit_authorization(tmp_path,monkeypatc
         assert call(server,"POST",path,body)=={"models":["one","two"]}
         assert calls==["http://127.0.0.1:8080/v1/chat/completions"]
         assert call(server,"GET","profiles/"+profile["id"])["model"] is None
+
+
+def test_model_check_uses_same_listing_endpoint(monkeypatch):
+    model=OpenAIModel("http://127.0.0.1:8080/gateway/v1/","test",max_calls=3)
+    seen=[]
+    def respond(req):
+        seen.append((req.get_method(),req.full_url))
+        assert req.data is None
+        return b'{"data":[{"id":"test"}]}'
+    colors=iter(("red","blue"))
+    monkeypatch.setattr(model,"_request",respond)
+    monkeypatch.setattr(model,"_chat",lambda *args,**kwargs:{"color":next(colors)})
+    report=model.check()
+    assert report["listed"] is True and report["vision_probe_passed"] is True
+    assert seen==[("GET","http://127.0.0.1:8080/gateway/v1/models")]
+    assert model.url=="http://127.0.0.1:8080/gateway/v1/chat/completions"

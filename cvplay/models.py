@@ -235,7 +235,9 @@ class OpenAIModel:
         self.completions_with_usage = 0
         self.completions_with_reasoning_usage = 0
         self.last_completion = None
-        self.url = base_url.rstrip("/") + "/chat/completions"
+        base_url = base_url.rstrip("/")
+        self.url = base_url + "/chat/completions"
+        self.models_url = base_url + "/models"
         self.model, self.api_key, self.timeout, self.max_calls = model, api_key, timeout, max_calls
         self.calls = 0  # Physical HTTP attempts, including retries.
         self.decisions = 0
@@ -323,7 +325,7 @@ class OpenAIModel:
 
     def list_models(self):
         """One bounded metadata-only GET; never send image data."""
-        req = Request(self.url.rsplit("/", 1)[0] + "/models", headers=self._headers())
+        req = Request(self.models_url, headers=self._headers())
         try:
             listing = _json_decoder().decode(self._request(req).decode("utf-8"))
             if not isinstance(listing,dict) or not isinstance(listing.get("data"),list):
@@ -347,7 +349,7 @@ class OpenAIModel:
         started = time.monotonic()
         listed = None
         listing_error = None
-        req = Request(self.url.rsplit("/", 1)[0] + "/models", headers=self._headers())
+        req = Request(self.models_url, headers=self._headers())
         try:
             listing = _json_decoder().decode(self._request(req).decode("utf-8").strip())
             if not isinstance(listing,dict) or not isinstance(listing.get("data"),list):
