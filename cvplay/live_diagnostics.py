@@ -8,6 +8,7 @@ SCHEMA_VERSION=2
 # Only exact, application-authored messages may leave the exception boundary.
 KNOWN={
     "Native capture is suspect blank; use capture-only preview and verify the target":("capture_blank","Capture appears blank or near-uniform. Use capture-only preview and verify the target."),
+    "Cannot verify client capture obstruction":("capture_obstruction_unknown","Cannot verify that the authorized client is unobstructed."),
     "Client capture area may be obstructed":("capture_obstructed","Client area may be obstructed. Uncover the authorized window."),
     "Authorized game is not the visible foreground window":("focus_lost","The authorized game is no longer the visible foreground window."),
     "Authorized window identity changed":("identity_changed","The selected window identity changed. Select and authorize it again."),
@@ -35,7 +36,7 @@ KNOWN={
 
 
 def context(*,environment,workflow,mode,network_authorized,window=None,model=None):
-    if workflow not in ("dashboard","cli") or mode not in ("preview","play","model","explore","hybrid"):
+    if workflow not in ("dashboard","cli") or mode not in ("preview","play","model","explore","hybrid","continuous"):
         raise ValueError("Invalid live diagnostic context")
     row=dict(schema_version=SCHEMA_VERSION,app_version=__version__,build_revision=None,
              python=platform.python_version(),platform=sys.platform,environment=environment,
@@ -69,7 +70,7 @@ def failure(exc,stage="live_setup"):
             frames.append(dict(module=module,function=name,line=tb.tb_lineno))
         tb=tb.tb_next
     row=dict(error_type=type(exc).__name__,error_code=code,diagnostic=message,
-             stage=stage,frames=frames[-12:])
+             stage=stage,traceback_frames=frames[-12:])
     details=getattr(exc,"_cvplay_live_progress",None)
     if isinstance(details,dict):
         row.update(details)
@@ -88,8 +89,8 @@ def record_failure(recording,exc,*,stage,context=None,capture=None,dispatch=None
     if dispatch is not None:
         row["last_native_dispatch"]=dispatch
     try:
-        recording.event("session_error",**row)
         row["terminal_record_written"]=True
+        recording.event("session_error",**row)
     except Exception:
         row["terminal_record_written"]=False
     exc._cvplay_session_failure=row

@@ -178,7 +178,7 @@ class LiveDashboard:
                     preview=Preview(lambda **values:progress(episode=current["episode"],**values))
                     return run(profile,info["game"],authorize=True,seconds=seconds,
                                episodes=body["episodes"],actions=body["actions"],
-                               skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress)
+                               skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress,workflow="dashboard")
                 if mode=="explore":
                     from .visual_exploration import VisualExplorer
                     extra["local_policy"]=VisualExplorer(caps)
@@ -210,13 +210,16 @@ class LiveDashboard:
                     env.close()
                     raise
                 try:
-                    recording=Recording(profile.root)
+                    recording=Recording(profile.root,terminal_reserve=8192)
                 except BaseException:
                     env.close()
                     raise
-                metadata=context(environment=info["game"],workflow="dashboard",mode=mode,network_authorized=assisted,model=model)
+                metadata=None
+                handed_off=False
                 try:
+                    metadata=context(environment=info["game"],workflow="dashboard",mode=mode,network_authorized=assisted,model=model)
                     recording.event("session_context",**metadata)
+                    handed_off=True
                     report=run_hybrid(env,skills,decide,seconds=seconds,max_requests=max_requests,
                                       max_actions=32,max_age_ms=500,cancelled=stop.is_set,
                                       expected_capabilities=caps,preview=preview,recording=recording,**extra)
@@ -229,6 +232,11 @@ class LiveDashboard:
                     recording.event("session_end",steps=report["actions"],**report)
                     return catalog_report(mode,dict(report,session=recording.id))
                 except BaseException as exc:
+                    if not handed_off:
+                        try:
+                            env.close()
+                        except Exception as cleanup:
+                            exc._cvplay_live_progress={"cleanup_errors":[{"stage":"environment_cleanup","error_type":type(cleanup).__name__}]}
                     record_failure(recording,exc,stage="offline_scheduler",context=metadata)
                     raise
             return self.jobs.start("native-"+mode if native else "offline-"+mode,task)

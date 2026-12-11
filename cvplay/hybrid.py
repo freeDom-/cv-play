@@ -1,6 +1,7 @@
 """Bounded hybrid proposals with owner-thread capture and action dispatch."""
 from dataclasses import dataclass
 import threading
+import sys
 import time
 
 from .actions import capabilities_for, action_dict
@@ -312,9 +313,28 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             native_dispatch=native_dispatch)
         raise
     finally:
-        mailbox.close()
-        try:
-            env.close()
-        finally:
-            if worker is not None:
-                worker.stop(timeout=reasoning_join_timeout)
+        # Preserve the primary failure if cleanup also fails. Attempt every
+        # cleanup independently and never replace the action/capture diagnosis
+        # with a secondary worker shutdown error.
+        primary=sys.exc_info()[1]
+        cleanup=[]
+        operations=[("mailbox_cleanup",mailbox.close),("environment_cleanup",env.close)]
+        if worker is not None:
+            operations.append(("reasoner_cleanup",lambda:worker.stop(timeout=reasoning_join_timeout)))
+        for cleanup_stage,operation in operations:
+            try:
+                operation()
+            except BaseException as exc:
+                cleanup.append((cleanup_stage,exc))
+        if cleanup:
+            target=primary if primary is not None else cleanup[0][1]
+            progress=getattr(target,"_cvplay_live_progress",None)
+            if progress is None:
+                progress=dict(stage=cleanup[0][0],actions=generation,ticks=ticks,
+                              local_actions=local_actions,reasoning_actions=reasoning_actions,
+                              reasoning_requests=worker.requests if worker is not None else 0,
+                              native_dispatch=native_dispatch)
+                target._cvplay_live_progress=progress
+            progress["cleanup_errors"]=[dict(stage=name,error_type=type(exc).__name__) for name,exc in cleanup]
+            if primary is None:
+                raise target

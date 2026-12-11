@@ -44,3 +44,30 @@ def test_native_capture_failure_preserves_terminal_diagnostics(tmp_path,mocked_n
     events=[json.loads(line) for line in (tmp_path/"sessions"/row["session"]/"events.jsonl").read_text().splitlines()]
     assert events[1]["event"]=="session_context" and events[1]["schema_version"]==2
     assert events[-1]["event"]=="session_error" and not events[-1]["recording_complete"]
+
+
+def test_terminal_error_reserve(tmp_path):
+    import pytest
+    recording=Recording(tmp_path,max_bytes=1200,terminal_reserve=800)
+    with pytest.raises(RuntimeError,match="quota"):
+        recording.event("large",payload="x"*500)
+    row=record_failure(recording,RuntimeError("Session recording quota exceeded"),stage="recording")
+    assert row["terminal_record_written"] and row["error_code"]=="recording_quota"
+    assert recording.used<=recording.max_bytes
+
+
+def test_cleanup_preserves_primary_failure():
+    import pytest
+    from cvplay.hybrid import run_hybrid
+    from test_hybrid import Game as HybridGame
+    class Broken(HybridGame):
+        def observe(self):
+            raise RuntimeError("Client capture area may be obstructed")
+        def close(self):
+            raise OSError("private cleanup payload")
+    with pytest.raises(RuntimeError,match="obstructed") as error:
+        run_hybrid(Broken(),[],lambda obs:None,seconds=1)
+    row=failure(error.value)
+    assert row["stage"]=="capture" and row["error_code"]=="capture_obstructed"
+    assert row["cleanup_errors"]==[{"stage":"environment_cleanup","error_type":"OSError"}]
+    assert "private cleanup payload" not in json.dumps(row)

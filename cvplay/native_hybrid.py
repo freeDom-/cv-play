@@ -60,7 +60,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     profile.check_environment("windows")
     profile.bind_environment("windows")
     from .windows import WindowsGame
-    recording = Recording(profile.root)
+    recording = Recording(profile.root,terminal_reserve=8192)
     env=None
     stage="native_setup"
     metadata=None
@@ -82,6 +82,16 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 extra["capture_only"]=True
             env = WindowsGame(hwnd,caps.keys,extended=caps.extended,buttons=caps.buttons,
                               stop_file=monitor.stop_file,**extra)
+            # The backend has revalidated the identity on the owner thread.
+            # Include the observed PID/TID even for CLI sessions without an explicit expected identity.
+            actual=getattr(env,"_window_identity",None)
+            if actual is not None:
+                try:
+                    metadata["target_window"].update(tid=actual[0],pid=actual[1])
+                    recording.event("native_target",target_window=metadata["target_window"])
+                except BaseException:
+                    env.close()
+                    raise
             last = 0.
             def cancelled():
                 nonlocal last

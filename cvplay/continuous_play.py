@@ -8,6 +8,7 @@ from pathlib import Path
 import json
 import math
 import time
+import uuid
 
 from .actions import capabilities_for
 from .hybrid import run_hybrid
@@ -16,6 +17,7 @@ from .reactive import freeze
 from .replay import _read
 from .storage import Recording
 from .visual_exploration import VisualExplorer
+from .live_diagnostics import context,record_failure
 
 MAX_EPISODES=8
 MAX_SECONDS=120
@@ -47,7 +49,7 @@ def _native_terminal(recording,report):
 
 
 def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
-        skills=(),cancelled=None,preview=None,progress=None):
+        skills=(),cancelled=None,preview=None,progress=None,workflow="cli"):
     if authorize is not True:
         raise ValueError("Explicit continuous offline authorization required")
     validate_limits(seconds,episodes,actions)
@@ -65,6 +67,8 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
     root=Path(profile.root)
     if root.is_symlink() or (root/"sessions").is_symlink():
         raise ValueError("Continuous recording path must be local")
+    metadata=context(environment=game,workflow=workflow,mode="continuous",network_authorized=False)
+    batch=uuid.uuid4().hex
     start=time.monotonic()
     deadline=start+seconds
     reports=[]
@@ -104,7 +108,8 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
             if stopping() or remaining<.1:
                 stop="cancelled" if latched else "deadline"
                 break
-            recording=Recording(root)
+            recording=Recording(root,terminal_reserve=8192)
+            recording.event("session_context",**metadata,batch_id=batch,episode=index+1,seed=seed)
             policy=None if catalog else VisualExplorer(caps)
             handed_off=True
         finally:
@@ -119,9 +124,11 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
                 max_requests=0,max_age_ms=500,cancelled=stopping,
                 expected_capabilities=caps,recording=recording,preview=show,
                 local_policy=policy)
+            report.update(schema_version=metadata["schema_version"],network_authorized=False,http_requests=0,
+                          native_delivery_verified=False,game_learning_verified=False)
             recording.event("session_end",steps=report["actions"],**report)
-        except InterruptedError:
-            recording.event("session_error",error_type="InterruptedError")
+        except InterruptedError as exc:
+            record_failure(recording,exc,stage="continuous_scheduler",context=metadata)
             # A request without an outcome is not complete evidence; do not
             # guess its action count or permit a subsequent reset.
             return dict(game=game,episodes=reports,actions=None,
@@ -129,7 +136,7 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
                         incomplete_session=recording.id,recording_complete=False,
                         native_desktop=False,automatic_promotion=False)
         except BaseException as exc:
-            recording.event("session_error",error_type=type(exc).__name__)
+            record_failure(recording,exc,stage="continuous_scheduler",context=metadata)
             raise
         total+=report["actions"]
         verified_terminal=_native_terminal(recording,report)
@@ -146,7 +153,7 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
         if not verified_terminal:
             stop="nonterminal or uncertain episode stop"
             break
-    return dict(game=game,episodes=reports,actions=total,stop=stop,
+    return dict(game=game,episodes=reports,actions=total,stop=stop,batch_id=batch,
                 recording_complete=True,native_desktop=False,
                 automatic_promotion=False,holdout_evaluated=False,
                 elapsed_seconds=time.monotonic()-start)
