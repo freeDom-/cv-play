@@ -1,4 +1,4 @@
-"""Bounded local gameplay supervision; no browser action injection or network calls."""
+"""Bounded supervised gameplay; network reasoning requires separate authorization."""
 import base64
 from io import BytesIO
 import re
@@ -13,6 +13,7 @@ from .knowledge_library import environments
 from .native_hybrid import run_native_hybrid,supported
 from .reactive import freeze
 from .storage import Recording
+from .model_config import _build
 from .windows import list_windows,window_identity
 
 FOCUS_DELAY=5
@@ -37,8 +38,9 @@ def catalog_report(mode,report):
 
 class Preview:
     """A throttled, derived JPEG for human inspection only."""
-    def __init__(self,progress):
+    def __init__(self,progress,model=None):
         self.progress=progress
+        self.model=model
         self.last=float("-inf")
         self.sequence=0
 
@@ -58,7 +60,9 @@ class Preview:
         self.sequence+=1
         self.progress(stage="observing",sequence=self.sequence,actions=actions,
                       capture_age_ms=round((time.monotonic()-obs.captured_at)*1000,1),
-                      preview_jpeg=base64.b64encode(data).decode("ascii"))
+                      preview_jpeg=base64.b64encode(data).decode("ascii"),
+                      **({"reasoning":{"http_requests":self.model.calls,"budget":self.model.max_calls,
+                                        "decisions":self.model.decisions}} if self.model is not None else {}))
 
 
 class LiveDashboard:
@@ -88,14 +92,21 @@ class LiveDashboard:
 
     def start(self,body):
         required={"profile","mode","seconds","window","authorize","catalog"}
-        if type(body) is not dict or set(body) not in (required,required|{"episodes","actions"}):
+        model_fields={"authorize_model","max_requests"}
+        if type(body) is not dict or set(body) not in (required,required|{"episodes","actions"},required|model_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
         continuous=mode=="continuous"
+        assisted=mode=="model"
+        if assisted!=(set(body)==required|model_fields):
+            raise ValueError("Invalid model-assisted session fields")
+        if assisted and (body["authorize_model"] is not True or type(body["max_requests"]) is not int
+                         or not 1<=body["max_requests"]<=16):
+            raise ValueError("Explicit screenshot/model authorization and a request budget of 1–16 required")
         if continuous!=(set(body)==required|{"episodes","actions"}):
             raise ValueError("Invalid continuous session fields")
         seconds=body["seconds"]
-        if (type(mode) is not str or mode not in ("preview","play","explore","continuous") or
+        if (type(mode) is not str or mode not in ("preview","play","explore","continuous","model") or
                 type(seconds) is not int or not 1<=seconds<=(120 if continuous else 30) or
                 type(body["authorize"]) is not bool or not body["authorize"] or
                 type(body["catalog"]) is not list or len(body["catalog"])>32):
@@ -117,6 +128,13 @@ class LiveDashboard:
                     raise ValueError("Authorized window identity changed")
             elif body["window"] is not None:
                 raise ValueError("Offline sessions do not accept native windows")
+            model=None
+            if assisted:
+                config=profile.setting("model_config")
+                if not config:
+                    raise ValueError("Save model settings in Game library before starting model-assisted play")
+                config=dict(config,timeout=8,deadline=10,retries=0,adaptive_tokens=False)
+                model=_build(config,body["max_requests"])
             skills=()
             if mode in ("preview","explore"):
                 if body["catalog"]:
@@ -128,14 +146,22 @@ class LiveDashboard:
                     skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
                 elif not continuous:
                     champion=profile.champion()[1]
-                    if not champion:
+                    if not champion and not assisted:
                         raise ValueError("No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.")
-                    skills=freeze(champion,caps)
-                if not skills and not continuous:
+                    skills=freeze(champion,caps) if champion else ()
+                if not skills and not continuous and not assisted:
                     raise ValueError("Play requires an explicitly supplied catalog or existing champion")
             def task(stop,progress):
-                preview=Preview(progress)
+                preview=Preview(progress,model)
                 extra={}
+                max_requests=body["max_requests"] if assisted else 0
+                if assisted:
+                    extra.update(max_reasoning_age_ms=12000,reasoning_join_timeout=12)
+                def decide(obs):
+                    if model is None:
+                        return None
+                    return (model.decide_action(obs,caps,[],GOALS[info["game"]]) if caps.extended else
+                            model.decide(obs,caps.keys,[],GOALS[info["game"]])).action
                 if continuous:
                     from .continuous_play import run
                     current={"episode":1}
@@ -157,9 +183,13 @@ class LiveDashboard:
                         raise ValueError("Authorized window identity changed")
                     try:
                         report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
-                            authorize=True,seconds=seconds,max_requests=0,max_actions=32,
+                            authorize=True,seconds=seconds,max_requests=max_requests,max_actions=32,
+                            model=model,authorize_model=assisted,
                             preview_only=mode=="preview",stop_event=stop,preview=preview,
                             expected_identity=identity,**extra)
+                        if assisted:
+                            report.update(model=model.model,reasoning_effort=model.reasoning_effort,
+                                          reasoning_backend=model.reasoning_backend)
                         return catalog_report(mode,report)
                     except InterruptedError:
                         return dict(stop="interrupted",actions=None,recording_complete=False,
@@ -178,9 +208,13 @@ class LiveDashboard:
                     env.close()
                     raise
                 try:
-                    report=run_hybrid(env,skills,lambda obs:None,seconds=seconds,max_requests=0,
+                    report=run_hybrid(env,skills,decide,seconds=seconds,max_requests=max_requests,
                                       max_actions=32,max_age_ms=500,cancelled=stop.is_set,
                                       expected_capabilities=caps,preview=preview,recording=recording,**extra)
+                    if assisted:
+                        report.update(network_authorized=True,http_requests=model.calls,
+                                      model=model.model,reasoning_effort=model.reasoning_effort,
+                                      reasoning_backend=model.reasoning_backend)
                     recording.event("session_end",steps=report["actions"],**report)
                     return catalog_report(mode,dict(report,session=recording.id))
                 except BaseException as exc:
