@@ -15,7 +15,7 @@ positive total native return. A positive truncated return is not a success.
 Actions are observed behavior, not optimal-action labels.
 
 The report compares majority-label agreement ceilings and ambiguous groups
-for resized RGB, preceding actions, and preceding frame/action context.
+for resized RGB, three-frame stacks, preceding actions, and combined frame/action context. Padding matches the causal neural input.
 Only preceding transitions enter contexts; the current action is a label,
 never part of the current context. An empty successful subset is explicit.
 A higher empirical ceiling may simply reflect smaller groups; it is not
