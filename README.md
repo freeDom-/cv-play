@@ -419,6 +419,10 @@ Run `python scripts/verify_distribution.py` to build twice with fixed source epo
 
 `cv-play resource-plan --episodes 8 --workers auto` reports CPU slots, available memory and a conservative allocation. Add `--device cuda --gpu-mib 512` for an explicitly requested PyTorch CUDA probe. CUDA requests never silently fall back to CPU. `--workers auto` is supported by parallel, batched, iterative and tuning CLI workflows; existing numeric worker settings retain their original bounds. Automatic planning reserves one CPU slot where possible and 512 MiB of known available memory, estimates 256 MiB per worker, and limits the pool to four workers. These are admission estimates, not process memory caps; external allocations and GPU memory can change. Linux discovery considers affinity and cgroup v2 limits visible at the standard mount; Windows uses available physical memory. Unknown memory permits one automatic worker. The dashboard exposes CPU/memory diagnostics only.
 
+## Remove or restore dashboard profiles
+
+Game library → Remove profile hides the selected managed profile through an atomic local metadata transaction. Its UUID directory, recordings, model settings and knowledge are retained; restore it from Removed profiles. Removal is blocked while an application job is active or a profile-local durable training/experiment claim is outstanding. Stop external CLI writers first. Archived profiles count toward the workspace profile limit; older dashboard versions do not recognize the archive marker. Back up before any manual filesystem maintenance.
+
 ## Workspace storage maintenance
 
 Stop the service and all external CLI writers before maintenance. Commands:
