@@ -796,7 +796,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
-    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";
+    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";
     try{
         const row=await api("live/start",body);
         $("live-authorize").checked=false;$("live-authorize-model").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
@@ -826,6 +826,7 @@ async function pollLive(){
         }
         if(progress.execution){
             const e=progress.execution;
+            if(e.native_dispatch)$("live-input").textContent="OS events accepted: "+e.native_dispatch.accepted_events+"/"+e.native_dispatch.attempted_events+" · game delivery unverified";
             if(e.elapsed_seconds!==undefined)$("live-execution").textContent=e.elapsed_seconds+" s · local "+e.local_actions+" · model "+e.reasoning_actions+" · stale "+e.stale_skips+" · reward "+(e.reward??"unknown")+" · last "+(e.last_action?e.last_action.source+" "+JSON.stringify(e.last_action.action):"none")+" · no automatic promotion";
         }
         $("live-start").disabled=row.state==="running";$("live-stop").disabled=row.state!=="running"||row.cancel_requested;
@@ -840,7 +841,12 @@ async function pollLive(){
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
         if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions;
-        $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error,error_detail:row.error_detail},null,2);
+        const finalCapture=row.failure?.capture||row.result?.capture;
+        if(finalCapture?.quality?.suspect)$("live-capture").textContent="SUSPECT: "+finalCapture.quality.reason+" · "+finalCapture.backend;
+        const dispatch=row.failure?.native_dispatch||row.result?.native_dispatch;
+        if(dispatch)$("live-input").textContent="OS events accepted: "+dispatch.accepted_events+"/"+dispatch.attempted_events+" · game delivery unverified";
+        $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error,error_detail:row.error_detail,failure:row.failure},null,2);
+        if(row.failure?.diagnostic)notice(row.failure.diagnostic);
         $("live-state").textContent=row.state+" · session ended";
         if(row.result?.stop)$("live-execution").textContent="Stop: "+row.result.stop+" · actions "+(row.result.actions??"unknown")+" · reward "+(row.result.reward??"unknown")+" · no automatic promotion";
         if(row.result?.diagnostic)notice(row.result.diagnostic);

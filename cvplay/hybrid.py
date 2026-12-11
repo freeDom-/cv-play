@@ -100,6 +100,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
     and visual proxy diagnostics are owner-thread only.
     """
     worker = None
+    stage="scheduler_setup"
+    generation=ticks=local_actions=reasoning_actions=0
+    native_dispatch=None
     mailbox = LatestFrame()
     try:
         if (type(seconds) not in (int,float) or not .1 <= seconds <= 120 or
@@ -165,6 +168,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         while ticks < MAX_TICKS and not stopping() and generation < max_actions:
             tick_start = time.monotonic()
             ticks += 1
+            stage="capture"
             frame = mailbox.publish(env.observe())
             if status is not None:
                 status(elapsed_seconds=round(time.monotonic()-start,3),ticks=ticks,actions=generation,
@@ -178,6 +182,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             if ticks == 1 and recording is not None:
                 recording.event("initial_observation",frame=recording.frame(frame.observation),
                                 geometry=frame.observation.geometry,terminal=False,terminal_source="unknown")
+            stage="decision"
             result = worker.poll()
             candidate = None
             local = propose(frame.observation,skills,caps) if skills and fresh(frame) else None
@@ -206,6 +211,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 worker.submit(frame,generation)
             if candidate is not None:
                 if not stopping():
+                    stage="recapture"
                     check = mailbox.publish(env.observe())
                     if (candidate.frame.digest != check.digest or
                             candidate.frame.observation.geometry != check.observation.geometry or
@@ -228,6 +234,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             dispatch_ages.append((now-(check.observation.captured_at if max_reasoning_age_ms is not None else candidate.frame.observation.captured_at))*1000)
                             if local is None and max_reasoning_age_ms is not None:
                                 proposal_ages.append((now-candidate.frame.observation.captured_at)*1000)
+                            stage="dispatch"
                             try:
                                 outcome = env.act(candidate.action)
                             finally:
@@ -252,6 +259,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                 reward += outcome.reward
                             terminal = outcome.terminal
                             if recording is not None:
+                                stage="post_capture"
                                 after = mailbox.publish(env.observe()).observation
                                 recording.event("action_result",step=generation-1,
                                                 after=recording.frame(after),reward=outcome.reward,
@@ -298,6 +306,11 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     **({"model_proposal_age_ms":None if not proposal_ages else dict(mean=sum(proposal_ages)/len(proposal_ages),maximum=max(proposal_ages))} if max_reasoning_age_ms is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
                         mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
+    except BaseException as exc:
+        exc._cvplay_live_progress=dict(stage=stage,actions=generation,ticks=ticks,local_actions=local_actions,
+            reasoning_actions=reasoning_actions,reasoning_requests=worker.requests if worker is not None else 0,
+            native_dispatch=native_dispatch)
+        raise
     finally:
         mailbox.close()
         try:
