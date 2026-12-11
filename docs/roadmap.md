@@ -686,3 +686,7 @@ paired representation-specific initial controls and measured native costs.
 #133 adds [hybrid success conversion](hybrid-conversion.md), a fixed auxiliary
 successful-action loss on top of original native Bellman targets, matched
 primary and auxiliary sample transcripts, and exact DQN fallback.
+
+#134 adds [independent success conversion and dashboard](conversion-validation.md),
+fresh model and environment seeds, all-run reconstruction before holdout,
+paired native terminal outcomes and actual auxiliary/optimizer costs.
