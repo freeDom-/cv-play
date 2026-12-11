@@ -142,6 +142,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         stop = "deadline"
         latched = False
         dispatch_ages = []
+        proposal_ages = []
         last_action = None
         if recording is not None:
             recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
@@ -221,7 +222,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
                         if not stopping() and fresh(candidate.frame,reasoning=local is None) and fresh(check):
-                            dispatch_ages.append((time.monotonic()-candidate.frame.observation.captured_at)*1000)
+                            now=time.monotonic()
+                            dispatch_ages.append((now-(check.observation.captured_at if max_reasoning_age_ms is not None else candidate.frame.observation.captured_at))*1000)
+                            if local is None and max_reasoning_age_ms is not None:
+                                proposal_ages.append((now-candidate.frame.observation.captured_at)*1000)
                             outcome = env.act(candidate.action)
                             generation += 1
                             last_action=dict(action=action_dict(candidate.action),
@@ -277,6 +281,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     reward=reward if known else None,stop=stop,
                     elapsed_seconds=time.monotonic()-start,promotion=False,
                     **({"exploration":local_policy.report()} if local_policy is not None else {}),
+                    **({"model_proposal_age_ms":None if not proposal_ages else dict(mean=sum(proposal_ages)/len(proposal_ages),maximum=max(proposal_ages))} if max_reasoning_age_ms is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
                         mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
     finally:

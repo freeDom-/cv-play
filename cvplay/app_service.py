@@ -183,10 +183,12 @@ class Application:
             from .app_profiles import games
             return games()
         if method=="GET" and path==["profiles","archived"]:
-            return self.profiles.list_archived()
+            with self.jobs.lock:
+                return self.profiles.list_archived()
         if path==["profiles"]:
             if method=="GET":
-                return self.profiles.list()
+                with self.jobs.lock:
+                    return self.profiles.list()
             if method=="POST":
                 with self.jobs.idle():
                     return self.profiles.create(body)

@@ -7,7 +7,7 @@ try {
     token=supplied||sessionStorage.getItem("cvplay-token")||"";
 } catch (_) { token=supplied||""; }
 if(location.hash)history.replaceState(null,"",location.pathname);
-let games=[],selected=null,diagnostic=null,selectionGeneration=0,managedProfiles=[];
+let games=[],selected=null,diagnostic=null,selectionGeneration=0,profilesGeneration=0,managedProfiles=[];
 const notice=text=>{$("notice").textContent=text;};
 async function api(path,body){
     const headers={"Authorization":"Bearer "+token};
@@ -36,7 +36,9 @@ function gameChanged(){
 }
 $("game").addEventListener("change",gameChanged);
 async function loadProfiles(){
+    const generation=++profilesGeneration;
     const [rows,archived]=await Promise.all([api("profiles"),api("profiles/archived")]);
+    if(generation!==profilesGeneration)return;
     managedProfiles=rows;
     if(selected&&!rows.some(row=>row.id===selected.id)){
         selected=null;selectionGeneration++;resetDiscovery();$("profile-detail").hidden=true;
@@ -108,13 +110,13 @@ $("discover-models").addEventListener("click",guard(async()=>{
 }));
 async function selectProfile(id){
     const generation=++selectionGeneration;
-    resetDiscovery();
+    resetDiscovery();selected=null;$("profile-detail").hidden=true;probeStatus();
     const row=await api("profiles/"+id);if(generation!==selectionGeneration)return;selected=row;
     $("profile-detail").hidden=false;$("profile-title").textContent=row.label;
     $("profile-game").textContent=row.game;$("profile-scope").textContent=JSON.stringify(row.capabilities,null,2);
     $("endpoint").value=row.model?.endpoint||"";$("model").value=row.model?.model||"";
     $("reasoning-effort").value=row.model?.reasoning_effort||"auto";$("reasoning-backend").value=row.model?.reasoning_backend||"auto";
-    $("model-probe-result").textContent="";probeStatus();
+    $("model-probe-result").textContent="";$("model-probe-status").textContent="Tests send synthetic color images only, never game screenshots.";probeStatus();
 }
 $("refresh").addEventListener("click",guard(loadProfiles));
 $("archive-profile").addEventListener("click",guard(async()=>{
@@ -158,7 +160,7 @@ $("test-model").addEventListener("click",guard(async()=>{
                 $("model-probe-status").textContent=row.state==="complete"?"Synthetic model check complete":"Synthetic model check failed";
                 $("model-probe-result").textContent=JSON.stringify({result:row.result,error:row.error,error_detail:row.error_detail},null,2);
             }catch(error){
-                $("model-probe-status").textContent="Model check status unavailable";
+                if(selected?.id===id)$("model-probe-status").textContent="Model check status unavailable";
                 setTimeout(poll,1000);
             }
         }
@@ -755,7 +757,8 @@ function clearPreview(){
 }
 async function refreshLive(){
     if(liveStarting)return;
-    $("refresh-live").disabled=true;
+    if($("refresh-live").disabled)return;
+    $("refresh-live").disabled=true;$("live-start").disabled=true;
     try{
         const status=await api("status");liveEnabled=status.native_enabled;
         await loadProfiles();liveProfileChanged();
@@ -766,7 +769,7 @@ async function refreshLive(){
                 liveJob=row.id;liveSequence=0;await pollLive();
             }
         }
-    }finally{$("refresh-live").disabled=false;}
+    }finally{$("refresh-live").disabled=false;if(!liveJob&&!liveStarting){const p=managedProfiles.find(p=>p.id===$("live-profile").value);$("live-start").disabled=!p||(p.game==="windows"&&!liveEnabled);}}
 }
 $("refresh-live").addEventListener("click",guard(refreshLive));
 $("live-profile").addEventListener("change",liveProfileChanged);
