@@ -55,3 +55,24 @@ def test_all_run_reconstruction_and_native_costs(tmp_path,monkeypatch):
     monkeypatch.setattr(hc,"_holdout",forbidden)
     with pytest.raises(ValueError,match="Unknown"):
         cv.evaluate(root,invalid,authorize=True)
+
+
+def test_aggregate_distinguishes_untrained_and_auxiliary_fallback():
+    spec=cv.scope(**(BODY|dict(games=["stages","platformer"])))
+    rows=[]
+    for game,values in (("stages",[1.,3.]),("platformer",[-1.,-3.])):
+        for index,value in enumerate(values):
+            metrics={a:dict(updates=0 if a=="clone-success" and index==0 else 1)
+                     for a in hc.LEARNERS}
+            metrics["hybrid"]["aux_sampled"]=16 if index else 0
+            holdout={a:dict(mean_reward=value,positive_terminals=0,episodes=4) for a in hc.ARMS}
+            rows.append(dict(game=game,stages=[dict(updates=1,metrics=metrics,holdout=holdout)]))
+    result=cv._aggregate(spec,rows)
+    for game,mean in (("stages",2.),("platformer",-2.)):
+        arms=result[game][0]["arms"]
+        assert arms["dqn"]["mean_of_repetition_means"]==mean
+        assert arms["clone-success"]["trained_repetitions"]==1
+        assert arms["hybrid"]["trained_repetitions"]==2
+        assert arms["hybrid"]["auxiliary_repetitions"]==1
+    with pytest.raises(ValueError,match="scope"):
+        cv._aggregate(spec,rows[:-1])
