@@ -694,7 +694,7 @@ paired native terminal outcomes and actual auxiliary/optimizer costs.
 #130–134 are merged with reviewed green PR/push CI and identical tested trees. [v0.19.0 measured release notes](releases/v0.19.0.md) record mixed native learning results. #135 retains the exact reviewed release CI and publication gate.
 
 
-## Live Play usability and native Windows qualification (#136–147, v0.20.0 target)
+## Live Play usability and native Windows qualification (#136–150, v0.20.0 target)
 
 This supersedes the earlier learning-first and Windows-only sequencing. Prioritize user-reported Live Play problems before expanding neural algorithms. Use existing dashboard styles and API conventions. Reviewed catalog Play remains frozen and network-free; model-assisted play is separate and explicitly authorized. Preserve these separate authorizations.
 
@@ -711,13 +711,16 @@ This supersedes the earlier learning-first and Windows-only sequencing. Prioriti
 | #144 | Phase 2 native input admission | Checked SendInput, event counts, release/stop guards, separate fixture delivery and unknown game outcomes |
 | #145 | Phase 2 session diagnostics | Versioned live context, stage-specific sanitized failure records, preview and input metrics; preserve incomplete trajectory rejection |
 | #146 | Interactive native qualification harness | Extend supervised fixture with keyboard-only capture, pointer-only input, uniform preview, geometry refusal and cancellation; document DPI/monitor/dashboard/endpoint acceptance runs. Actual Windows results must be collected separately |
-| #147 | Release v0.20.0 | Reviewed green PR/push CI and exact publication; document actual results and remaining unverified behavior |
+| #147 | Phase 3 adaptive exploration | Try scoped taps before stagnation, optional authorized holds, configurable post-action settling |
+| #148 | Phase 3 menu intent and model recovery | Authorized one-action visual menu navigation, bounded action history, model fallback on unchanged catalog state |
+| #149 | Phase 3 delayed reasoning | Exact default revalidation, optional tightly bounded peripheral-drift menu clicks, explicit wait budget and stale diagnostics |
+| #150 | Release v0.20.0 | Reviewed green PR/push CI and exact publication; document actual results and remaining unverified behavior |
 
 ### Known investigation points
 
 - Catalog startup: `app_live.py` rejects missing or empty catalog/champion before scheduling. `app.js` resets catalog and authorization during refresh/profile changes; distinguish these cases and unmatched/abstaining playback from a failed start. Actual user's failure is not reproduced yet.
-- Pointer-only scopes are accepted by `ActionCapabilities` and managed profiles; #138 makes keyboard keys optional for native CLI playback. Native random visual exploration remains intentionally key-only.
+- Pointer-only scopes are accepted by `ActionCapabilities` and managed profiles; #138 makes keyboard keys optional for native CLI playback. Native random visual exploration remains restricted to keys and explicitly authorized holds; pointer navigation requires a reviewed catalog or model authorization.
 - #139–140 expose bounded explicit discovery, reasoning effort/backend and separately authorized model-assisted play. Model decisions may use a bounded older proposal only if freshly recaptured exact pixels, geometry and generation agree; animated native screens remain unqualified.
 - #141 archives profile metadata transactionally without deleting or moving files; restore is explicit. Active or claimed jobs prevent removal.
 
-The December 11 dashboard test archive found zero model requests, idle sessions, unusable capture and no native delivery evidence. The apparent F04 profile/window mismatch was an intentional user test, not a confirmed defect; explicit window identity guards remain mandatory. Phase 1 (#137–142) is merged and CI-qualified. Phase 2 (#143–145) implements capture reliability, checked input admission and diagnostics. Actual interactive qualification remains #146. Animated-state reasoning and adaptive stagnation recovery are Phase 3 work. All changes require dedicated review and seven green CI jobs. Interactive Windows runs must be reported separately from mocked Windows CI. No unattended input, hidden authorization expansion, game protection bypass or policy promotion from visual proxy rewards.
+The December 11 dashboard test archive found zero model requests, idle sessions, unusable capture and no native delivery evidence. The apparent F04 profile/window mismatch was an intentional user test, not a confirmed defect; explicit window identity guards remain mandatory. Phase 1 (#137–142) is merged and CI-qualified. Phase 2 (#143–146) is merged and CI-qualified; actual interactive qualification remains outstanding. Phase 3 (#147–149) adds bounded recovery, menu intent and opt-in peripheral-only menu revalidation. General animated gameplay remains exact-only and unqualified. All changes require dedicated review and seven green CI jobs. Interactive Windows runs must be reported separately from mocked Windows CI. No unattended input, hidden authorization expansion, game protection bypass or policy promotion from visual proxy rewards.

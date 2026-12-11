@@ -221,14 +221,16 @@ class ManagedProfiles:
         profile.check_environment(info["game"])
         return info,profile
 
-    def authorized_model(self,ident,target,max_calls):
+    def authorized_model(self,ident,target,max_calls,*,request_timeout=8):
         info,profile=self.open(ident)
         config=profile.setting("model_config")
         if not config:
             raise ValueError("Save model settings in Game library before starting model-assisted play")
         if target!=info["model"]:
             raise ValueError("Model settings changed; refresh the profile and authorize again")
-        config=dict(config,timeout=8,deadline=10,retries=1 if config.get("structured_json_mode")=="auto" else 0,
+        if type(request_timeout) is not int or not 5<=request_timeout<=15:
+            raise ValueError("Invalid live model timeout")
+        config=dict(config,timeout=request_timeout,deadline=request_timeout+2,retries=1 if config.get("structured_json_mode")=="auto" else 0,
                     adaptive_tokens=False,max_tokens=config.get("max_tokens") or min(4096,config.get("max_retry_tokens") or 4096))
         return _build(config,max_calls)
 

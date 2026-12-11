@@ -1,6 +1,6 @@
 """Bounded hybrid proposals with owner-thread capture and action dispatch."""
 from dataclasses import dataclass
-from collections import deque
+from collections import deque,Counter
 from copy import deepcopy
 import threading
 import time
@@ -8,6 +8,7 @@ import time
 from .actions import capabilities_for, action_dict
 from .capture_stream import LatestFrame
 from .reactive import freeze, propose, MAX_TICKS
+from .live_revalidation import match_observation
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -120,6 +121,11 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 type(settle_ms) is not int or not 0<=settle_ms<=1000 or
                 type(model_history) is not bool or type(stop_on_abstain) is not bool or
                 type(fallback_after) is not int or not 0<=fallback_after<=8 or
+                (fallback_after and not model_history) or
+                revalidation not in ("exact","guarded_menu_edges") or
+                (revalidation!="exact" and (not model_history or not stop_on_abstain or skills or local_policy is not None)) or
+                type(request_window_ms) is not int or not 0<=request_window_ms<=18000 or
+                (request_window_ms and not max_requests) or
                 ((model_history or stop_on_abstain or fallback_after) and (not max_requests or recording is None)) or
                 (max_reasoning_age_ms is not None and (type(max_reasoning_age_ms) is not int or
                  not max_age_ms <= max_reasoning_age_ms <= 30000)) or
@@ -149,6 +155,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         fallback_state=None
         fallback_requests=0
         abstentions=0
+        stale_reasons=Counter()
+        revalidated=Counter()
+        insufficient_time=0
         start = time.monotonic()
         deadline = start+seconds
         generation = ticks = local_actions = reasoning_actions = stale = conflicts = 0
@@ -168,7 +177,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             **({"max_reasoning_age_ms":max_reasoning_age_ms} if max_reasoning_age_ms is not None else {}),
                             **({"exploration":"adaptive-native-v2" if local_policy.adaptive else "visual-novelty-v1"} if local_policy is not None else {}),
                             **({"settle_ms":settle_ms} if settle_ms else {}),
-                            **({"model_history_limit":8,"stop_on_abstain":stop_on_abstain,"fallback_after":fallback_after} if model_history else {}))
+                            **({"model_history_limit":8,"stop_on_abstain":stop_on_abstain,"fallback_after":fallback_after,
+                                "revalidation":revalidation,"request_window_ms":request_window_ms} if model_history else {}))
 
         def stopping():
             nonlocal latched
@@ -179,6 +189,19 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             age = time.monotonic()-frame.observation.captured_at
             limit = max_reasoning_age_ms if reasoning and max_reasoning_age_ms is not None else max_age_ms
             return 0 <= age <= limit/1000
+
+        def mismatch(proposal, current, *, reasoning, allow_guard=False):
+            if proposal.generation!=generation:
+                return "generation",None
+            if not fresh(proposal.frame,reasoning=reasoning):
+                return "proposal_age",None
+            if not fresh(current):
+                return "capture_age",None
+            if proposal.frame.observation.geometry!=current.observation.geometry:
+                return "geometry",None
+            matched=match_observation(proposal.frame.observation,current.observation,proposal.action,
+                                      guarded=allow_guard and revalidation=="guarded_menu_edges")
+            return (None,matched) if matched else ("visual_change",None)
 
         while ticks < MAX_TICKS and not stopping() and generation < max_actions:
             tick_start = time.monotonic()
@@ -191,7 +214,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                        reasoning_requests=worker.requests,request_budget=max_requests,
                        stale_skips=stale,conflicts=conflicts,reward=reward if known else None,
                        last_action=last_action,automatic_promotion=False,
-                       **({"model_abstentions":abstentions,"fallback_requests":fallback_requests} if model_history else {}),
+                       **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,
+                           "stale_reasons":dict(stale_reasons),"revalidated":dict(revalidated),
+                           "insufficient_time":insufficient_time} if model_history else {}),
                        **({"native_dispatch":dict(native_dispatch)} if native_dispatch is not None else {}))
             if preview is not None:
                 preview(frame.observation,generation)
@@ -216,10 +241,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     stop = local_policy.reason or "exploration abstained"
                     break
             if result is not None:
-                if (result.generation != generation or not fresh(result.frame,reasoning=True) or not fresh(frame) or
-                        result.frame.digest != frame.digest or
-                        result.frame.observation.geometry != frame.observation.geometry):
+                reason,_=mismatch(result,frame,reasoning=True,allow_guard=True)
+                if reason:
                     stale += 1
+                    stale_reasons[reason]+=1
                 elif result.action is not None:
                     caps.authorize(result.action)
                     candidate = result
@@ -237,16 +262,27 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 else:
                     candidate = Proposal(frame,local,generation)
             if candidate is None and local is None and worker.requests < max_requests and fresh(frame):
-                if worker.submit(frame,generation,history) and fallback_active:
+                if request_window_ms and (deadline-time.monotonic())*1000<request_window_ms:
+                    if worker.idle():
+                        insufficient_time+=1
+                        stop="insufficient time for model request"
+                        break
+                elif worker.submit(frame,generation,history) and fallback_active:
                     fallback_requests+=1
             if candidate is not None:
                 if not stopping():
                     stage="recapture"
                     check = mailbox.publish(env.observe())
-                    if (candidate.frame.digest != check.digest or
-                            candidate.frame.observation.geometry != check.observation.geometry or
-                            not fresh(candidate.frame,reasoning=local is None) or not fresh(check)):
+                    reason,validation=mismatch(candidate,check,reasoning=local is None,allow_guard=local is None)
+                    if reason is None and local is None and revalidation=="guarded_menu_edges":
+                        intermediate=match_observation(frame.observation,check.observation,candidate.action,guarded=True)
+                        if intermediate is None:
+                            reason="visual_change"
+                        elif intermediate!="exact":
+                            validation=intermediate
+                    if reason:
                         stale += 1
+                        stale_reasons[reason]+=1
                     else:
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
@@ -256,7 +292,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                             before=recording.frame(check.observation),
                                             key=candidate.action.key,action=action_dict(candidate.action),
                                             source="exploration" if local_policy is not None else "skill" if local is not None else "model",
-                                            geometry=check.observation.geometry)
+                                            geometry=check.observation.geometry,
+                                            **({"model_revalidation":validation} if local is None and model_history else {}))
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
                         if not stopping() and fresh(candidate.frame,reasoning=local is None) and fresh(check):
@@ -278,6 +315,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                     if recording is not None:
                                         recording.event("native_dispatch",step=generation,**dispatch)
                             generation += 1
+                            if local is None and model_history:
+                                revalidated[validation]+=1
                             last_action=dict(action=action_dict(candidate.action),
                                 source="exploration" if local_policy is not None else "skill" if local is not None else "model")
                             if local is not None:

@@ -20,7 +20,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -31,6 +31,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         raise ValueError("Explicit window and model authorizations required")
     if type(hwnd) is not int or hwnd <= 0 or type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
         raise ValueError("Invalid native window or capabilities")
+    if revalidation!="exact" and model_intent!="menu":
+        raise ValueError("Guarded revalidation is menu-only")
     if model_intent not in ("play","menu") or (model_intent=="menu" and (model is None or skills or not model_history)):
         raise ValueError("Invalid native model intent")
     if not isinstance(goal,str) or not goal.strip() or len(goal)>1000:
@@ -74,6 +76,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             pid=identity[1] if identity else None),model=model)
         if model is not None:
             metadata["model_intent"]=model_intent
+            metadata["revalidation"]=revalidation
+            metadata["request_window_ms"]=request_window_ms
         recording.event("session_context",**metadata)
         with Watchdog(timeout_ms=watchdog_ms) as monitor:
             monitor.pulse()
@@ -135,7 +139,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 cancelled=cancelled,expected_capabilities=caps,
                                 recording=recording,objective=objective,preview=capture_preview if preview is not None else None,local_policy=local_policy,
                                 max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status,settle_ms=settle_ms,model_history=model_history,
-                                stop_on_abstain=model_intent=="menu",fallback_after=fallback_after)
+                                stop_on_abstain=model_intent=="menu",fallback_after=fallback_after,
+                                revalidation=revalidation,request_window_ms=request_window_ms)
             stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()
         capture=getattr(env,"capture_diagnostics",lambda:None)()
