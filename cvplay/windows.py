@@ -136,6 +136,11 @@ class WindowsGame:
         user.WindowFromPoint.restype = wintypes.HWND
         user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
         user.GetAncestor.restype = wintypes.HWND
+        user.GetWindow.argtypes = [wintypes.HWND,wintypes.UINT]
+        user.GetWindow.restype = wintypes.HWND
+        user.GetWindowRect.argtypes = [wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+        user.GetWindowRect.restype = wintypes.BOOL
+
     def _init_pointer(self):
         user = self.user
         user.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
@@ -156,10 +161,22 @@ class WindowsGame:
         return x, y, x+w, y+h
 
     def _check_capture_area(self,geometry):
-        # Foreground is not sufficient: an always-on-top window may cover
-        # part of the target. Sample client points before and after capture.
-        # This is a conservative check, not proof that every pixel is owned.
+        # Check visible higher-Z-order window rectangles as well as sampled
+        # client ownership. Fail conservatively on uncertainty or overlap.
         x,y,right,bottom=geometry
+        seen={self.hwnd}
+        above=self.user.GetWindow(self.hwnd,3)  # GW_HWNDPREV
+        while above:
+            if above in seen or len(seen)>=256:
+                raise RuntimeError("Cannot verify client capture obstruction")
+            seen.add(above)
+            if self.user.IsWindowVisible(above) and not self.user.IsIconic(above):
+                rect=wintypes.RECT()
+                if not self.user.GetWindowRect(above,ctypes.byref(rect)):
+                    raise RuntimeError("Cannot verify client capture obstruction")
+                if max(x,rect.left)<min(right,rect.right) and max(y,rect.top)<min(bottom,rect.bottom):
+                    raise RuntimeError("Client capture area may be obstructed")
+            above=self.user.GetWindow(above,3)
         for fx in (.05,.5,.95):
             for fy in (.05,.5,.95):
                 point=wintypes.POINT(x+round(fx*(right-x-1)),y+round(fy*(bottom-y-1)))
@@ -170,11 +187,12 @@ class WindowsGame:
         return getattr(self,"_capture_diagnostics",None)
 
     def observe(self):
+        self._geometry=None
+        self._capture_diagnostics=dict(backend="pillow-client-desktop",geometry=None,
+                                       occlusion_check="higher-Z-order rectangles and nine client samples",quality=None)
         self._check()
         geometry=self._client_geometry()
-        self._geometry=None
-        self._capture_diagnostics=dict(backend="pillow-client-desktop",geometry=geometry,
-                                       occlusion_check="nine client samples",quality=None)
+        self._capture_diagnostics["geometry"]=geometry
         self._check_capture_area(geometry)
         captured_at=time.monotonic()
         image=ImageGrab.grab(bbox=geometry,all_screens=True)

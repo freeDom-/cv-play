@@ -99,7 +99,7 @@ def capture_probe(hwnd: int, key: str | None = None):
     from io import BytesIO
 
     action = Action(key) if key is not None else None
-    env = WindowsGame(hwnd, (key,) if action else ("a",))
+    env = WindowsGame(hwnd, (key,) if action else ("a",),capture_only=action is None)
     try:
         before = env.observe()
         with Image.open(BytesIO(before.png)) as frame:
@@ -108,7 +108,9 @@ def capture_probe(hwnd: int, key: str | None = None):
         if action:
             env.act(action)
             changed = env.observe().digest != before.digest
-        return dict(capture_passed=True, dimensions=size, tap_sent=action is not None,
+        diagnostics=getattr(env,"capture_diagnostics",lambda:None)()
+        return dict(capture_passed=not bool(diagnostics and diagnostics["quality"]["suspect"]),capture=diagnostics,
+                    dimensions=size, tap_sent=action is not None,
                     immediate_frame_changed=changed)
     finally:
         env.close()
