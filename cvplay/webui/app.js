@@ -422,7 +422,7 @@ async function refreshTraining(){
             const head=document.createElement("strong");head.textContent=game+" · across repetitions";line.append(head);
             for(const stage of stages){
                 const detail=document.createElement("small");
-                detail.textContent=stage.updates+" requested updates: "+Object.entries(stage.arms).map(([arm,m])=>arm+" "+m.mean_of_repetition_means.toFixed(2)+" ["+m.min_mean.toFixed(2)+", "+m.max_mean.toFixed(2)+"] ("+m.positive_terminals+"/"+m.episodes+" positive)").join(" · ");line.append(detail);
+                detail.textContent=stage.updates+" requested updates: "+Object.entries(stage.arms).map(([arm,m])=>arm+" "+m.mean_of_repetition_means.toFixed(2)+" ["+m.min_mean.toFixed(2)+", "+m.max_mean.toFixed(2)+"] ("+m.positive_terminals+"/"+m.episodes+" positive)"+(m.trained_repetitions!==undefined?", "+m.trained_repetitions+" trained reps":"")+(m.auxiliary_repetitions!==undefined?", "+m.auxiliary_repetitions+" with auxiliary labels":"")).join(" · ");line.append(detail);
             }
             aggregate.append(line);
         }
