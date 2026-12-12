@@ -49,3 +49,19 @@ def test_cancel_at_evidence_commit_does_not_persist_episode(tmp_path,monkeypatch
     assert result["stop"]=="cancelled" and result["learning_after"]["trials"]==0
     assert len(result["episodes"])==1 and not result["episodes"][0]["committed"]
     assert result["recording_complete"]
+
+
+def test_storage_refusal_preserves_first_committed_learning_episode(tmp_path):
+    p=Profile(tmp_path)
+    counts=[]
+    def admission(remaining):
+        counts.append(remaining)
+        if remaining==1:
+            raise ValueError("Insufficient free space for Live Play recording budget and reserve")
+    with pytest.raises(ValueError,match="Insufficient free space") as error:
+        run(p,"moving",authorize=True,authorize_learning=True,seconds=10,episodes=2,actions=64,admission=admission)
+    assert counts==[2,1]
+    details=error.value._cvplay_live_progress
+    assert details["recording_complete"] and len(details["completed_sessions"])==1
+    assert LearningLedger(p,"moving",MovingPuzzle.action_capabilities).summary()["trials"]==details["actions"]>0
+    assert len(list((tmp_path/"sessions").iterdir()))==1
