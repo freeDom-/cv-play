@@ -35,7 +35,7 @@ def fingerprint(path, info):
         # OWNER | GROUP | DACL | SACL. Do not enable SeSecurityPrivilege.
         security_information = 0xF
         needed = wintypes.DWORD()
-        name = os.fspath(path.resolve())
+        name = os.fspath(path.absolute())
         if get_security(name, security_information, None, 0, ctypes.byref(needed)):
             refuse()
         if ctypes.get_last_error() != 122 or not 1 <= needed.value <= 256 * 1024:
