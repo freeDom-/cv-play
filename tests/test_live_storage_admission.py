@@ -148,3 +148,49 @@ def test_quota_rejects_nonframe_hardlink(tmp_path, monkeypatch):
             policy.check(root, "preview")
     finally:
         app.close()
+
+
+def test_managed_learning_rechecks_actual_remaining_space(tmp_path,monkeypatch):
+    import time
+    app=Application(tmp_path,live_min_free_mib=0)
+    try:
+        info,root=profile(app)
+        calls=[]
+        def disk_usage(path):
+            calls.append(path)
+            return SimpleNamespace(free=1024*MIB if len(calls)<=3 else 0)
+        monkeypatch.setattr(live_storage_admission.shutil,"disk_usage",disk_usage)
+        body={"profile":info["id"],"mode":"learn","seconds":15,"window":None,
+              "authorize":True,"catalog":[],"episodes":2,"actions":64,"authorize_learning":True}
+        job=app.live.start(body)
+        deadline=time.monotonic()+10
+        while app.jobs.get(job["id"])["state"]=="running" and time.monotonic()<deadline:
+            time.sleep(.01)
+        row=app.jobs.get(job["id"])
+        assert row["state"]=="failed",row
+        failure=row["failure"]
+        assert failure["stage"]=="recording_admission"
+        assert failure["error_code"]=="recording_admission_space"
+        assert failure["remaining_recordings"]==1 and failure["actions"]>0
+        assert failure["recording_complete"] and len(failure["completed_sessions"])==1
+        assert len(calls)==4
+        assert {p.name for p in (root/"sessions").iterdir()}==set(failure["completed_sessions"])
+    finally:
+        app.close()
+
+
+def test_exact_remaining_recordings_allows_odd_arm_count(tmp_path,monkeypatch):
+    app=Application(tmp_path)
+    try:
+        _,root=profile(app)
+        policy=LiveRecordingAdmission(tmp_path,min_free_mib=10)
+        monkeypatch.setattr(live_storage_admission.shutil,"disk_usage",
+                            lambda path:SimpleNamespace(free=202*MIB))
+        assert policy.check_recordings(root,3)["requested_recording_budget_bytes"]==192*MIB
+        with pytest.raises(ValueError,match="Insufficient free space"):
+            policy.check_recordings(root,4)
+        for count in (True,0,17):
+            with pytest.raises(ValueError,match="remaining recording count"):
+                policy.check_recordings(root,count)
+    finally:
+        app.close()
