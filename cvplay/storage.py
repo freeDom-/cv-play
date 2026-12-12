@@ -231,8 +231,11 @@ class Profile:
             return cursor.lastrowid
 
 
+DEFAULT_RECORDING_BYTES = 64 * 1024 * 1024
+
+
 class Recording:
-    def __init__(self, root: Path, max_bytes: int = 64 * 1024 * 1024, *, terminal_reserve=0):
+    def __init__(self, root: Path, max_bytes: int = DEFAULT_RECORDING_BYTES, *, terminal_reserve=0):
         if type(terminal_reserve) is not int or not 0<=terminal_reserve<max_bytes:
             raise ValueError("Invalid terminal recording reserve")
         self.terminal_reserve=terminal_reserve

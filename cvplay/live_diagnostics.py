@@ -32,6 +32,9 @@ KNOWN={
     "Input session stopped":("stopped","Input session stopped."),
     "Recorded proposal cancelled or stale before dispatch":("stale_or_cancelled","The recorded proposal was stale or cancelled before dispatch."),
     "Reasoning callback still running; no input authority":("reasoning_timeout","The reasoning worker did not finish within its shutdown budget."),
+    "Live Play recording quota would be exceeded; reduce episode count or review storage":("recording_admission_quota","Live Play recording quota would be exceeded; reduce episode count or review storage."),
+    "Insufficient free space for Live Play recording budget and reserve":("recording_admission_space","Insufficient free space for the recording budget and reserve."),
+    "Cannot verify Live Play storage":("recording_admission_unknown","Cannot verify Live Play storage."),
     "Session recording quota exceeded":("recording_quota","Session recording quota exceeded."),
     "Cannot restore thread DPI awareness":("dpi_cleanup","Thread DPI restoration failed."),
 }
