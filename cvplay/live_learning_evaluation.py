@@ -88,11 +88,17 @@ def _trace(recording,report,caps):
 
 
 def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
-             progress=None,workflow="cli",admission=None):
+             progress=None,workflow="cli",admission=None,holdout_seeds=None):
     if authorize is not True:
         raise ValueError("Explicit frozen holdout authorization required")
     if type(episodes) is not int or not 1<=episodes<=len(HOLDOUT_SEEDS) or type(steps) is not int or not 1<=steps<=MAX_STEPS:
         raise ValueError("Invalid live holdout budget")
+    if holdout_seeds is None:
+        holdout_seeds=HOLDOUT_SEEDS[:episodes]
+    elif (type(holdout_seeds) is not tuple or len(holdout_seeds)!=episodes or
+            any(type(seed) is not int or not 710000000<=seed<720000000 for seed in holdout_seeds) or
+            len(set(holdout_seeds))!=episodes):
+        raise ValueError("Invalid independent holdout seeds")
     if any(fn is not None and not callable(fn) for fn in (cancelled,progress,admission)):
         raise ValueError("Invalid holdout callbacks")
     factory=environments().get(game)
@@ -112,7 +118,7 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
         return latched
     arms={"exploration":[],"frozen":[]}
     start=time.monotonic()
-    for i,seed in enumerate(HOLDOUT_SEEDS[:episodes]):
+    for i,seed in enumerate(holdout_seeds):
         pair={}
         for arm in arms:
             completed=[row for results in arms.values() for row in results]+list(pair.values())
@@ -188,7 +194,7 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
             and unseen["frozen"]["by_kind"].get("click",{}).get("positive_rate",0)>=.95
             and unseen["frozen"]["by_kind"].get("drag",{}).get("positive_rate",0)>=.9)
     return dict(schema_version=1,game=game,learning_snapshot=snapshot,training=before,
-                requested_pairs=episodes,completed_pairs=len(arms["frozen"]),holdout_seeds=list(HOLDOUT_SEEDS[:episodes]),
+                requested_pairs=episodes,completed_pairs=len(arms["frozen"]),holdout_seeds=list(holdout_seeds),
                 holdout_evaluated=complete,cancelled=latched,metrics=metrics,results=arms,
                 training_frame_overlap=overlap,unseen_action_metrics=unseen,
                 paired_reward_deltas=[b["reward"]-a["reward"] for a,b in zip(arms["exploration"],arms["frozen"])],
