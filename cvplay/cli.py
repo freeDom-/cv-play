@@ -117,6 +117,9 @@ def _main(argv=None):
     explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on native Windows")
     explore_live.add_argument("--hwnd",type=int,required=True)
     explore_live.add_argument("--keys",required=True)
+    explore_live.add_argument("--allow-holds",action="store_true",help="Explicitly authorize bounded 125/250/500 ms holds")
+    explore_live.add_argument("--stagnation-limit",type=int,default=4,help="Maximum consecutive visually unchanged authorized holds after scoped taps")
+    explore_live.add_argument("--settle-ms",type=int,default=150)
     explore_live.add_argument("--authorize",action="store_true",required=True)
     explore_live.add_argument("--seconds",type=int,default=10)
     explore_live.add_argument("--max-actions",type=int,default=12)
@@ -946,19 +949,23 @@ def _main(argv=None):
         try:
             if not 1<=args.seconds<=30 or not 1<=args.max_actions<=32 or args.hwnd<=0:
                 raise ValueError("Invalid supervised exploration limits")
-            caps=ActionCapabilities(tuple(k.strip().lower() for k in args.keys.split(",") if k.strip()))
+            caps=ActionCapabilities(tuple(k.strip().lower() for k in args.keys.split(",") if k.strip()),
+                                    ("hold",) if args.allow_holds else ())
+            if not 1<=args.stagnation_limit<=32 or not 0<=args.settle_ms<=1000:
+                raise ValueError("Invalid adaptive exploration settings")
             if not caps.keys or "f12" in caps.keys:
                 raise ValueError("Explicit key allowlist required; F12 is reserved")
             identity=window_identity(args.hwnd)
             profile=Profile(args.profile)
             profile.check_environment("windows")
-            print("Focus the authorized offline game window now. Exploratory key taps may be sent; F12 stops input.",flush=True)
+            print("Focus the authorized offline game window now. Exploratory key taps and explicitly authorized holds may be sent; F12 stops input.",flush=True)
             time.sleep(5)
             if window_identity(args.hwnd)!=identity:
                 raise ValueError("Authorized window identity changed")
             report=run_native_hybrid(profile,args.hwnd,caps,(),goal="Explore visible changes",
                     authorize=args.authorize,seconds=args.seconds,max_actions=args.max_actions,
-                    max_requests=0,expected_identity=identity,local_policy=VisualExplorer(caps))
+                    max_requests=0,expected_identity=identity,local_policy=VisualExplorer(caps,adaptive=True,
+                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))

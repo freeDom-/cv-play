@@ -747,6 +747,9 @@ function liveModeChanged(){
     $("continuous-options").hidden=!continuous;
     $("live-episodes").disabled=!continuous;$("live-actions").disabled=!continuous;
     $("exploration-options").hidden=mode!=="explore";
+    const nativeExplore=mode==="explore"&&managedProfiles.find(p=>p.id===$("live-profile").value)?.game==="windows";
+    $("native-exploration-options").hidden=!nativeExplore;
+    $("live-stagnation").disabled=!nativeExplore;$("live-settle").disabled=!nativeExplore;
     $("live-seconds").max=continuous?120:30;
     if(!continuous&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
     $("live-authorize").checked=false;
@@ -794,6 +797,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
         if(!$("live-authorize-model").checked)throw Error("Authorize screenshot/model requests separately.");
         body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);body.model_target=profile.model;
     }
+    if(mode==="explore"&&profile.game==="windows")body.exploration_options={stagnation_limit:Number($("live-stagnation").value),settle_ms:Number($("live-settle").value)};
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
     $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";

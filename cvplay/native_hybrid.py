@@ -20,7 +20,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -33,7 +33,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         raise ValueError("Invalid native window or capabilities")
     if not isinstance(goal,str) or not goal.strip() or len(goal)>1000:
         raise ValueError("Invalid native gameplay goal")
-    if (type(seconds) not in (int,float) or not .1 <= seconds <= 120 or
+    if (type(settle_ms) is not int or not 0<=settle_ms<=1000 or
+            type(seconds) not in (int,float) or not .1 <= seconds <= 120 or
             type(interval_ms) is not int or not 10 <= interval_ms <= 1000 or
             type(max_age_ms) is not int or not 10 <= max_age_ms <= 1000 or
             type(max_actions) is not int or not 1 <= max_actions <= 256 or
@@ -47,12 +48,12 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     if local_policy is not None:
         from .visual_exploration import VisualExplorer, MAX_SECONDS, MAX_ACTIONS
         if (type(local_policy) is not VisualExplorer or local_policy.caps != caps or
-                caps.extended or caps.buttons or not caps.keys or "f12" in caps.keys or
+                (set(caps.extended)-{"hold"} if local_policy.adaptive else caps.extended) or caps.buttons or not caps.keys or "f12" in caps.keys or
                 local_policy.started or local_policy.actions or local_policy.hints is not None or frozen or model is not None or preview_only or
                 objective is not None or max_requests or seconds > MAX_SECONDS or max_actions > MAX_ACTIONS
                 or type(expected_identity) is not tuple or len(expected_identity)!=2
                 or any(type(v) is not int or not 1<=v<=2**32-1 for v in expected_identity)):
-            raise ValueError("Native exploration requires an exact window identity and key-only scope")
+            raise ValueError("Native exploration requires an exact window identity and key-only scope (optional authorized holds in adaptive mode)")
     if not preview_only and not frozen and local_policy is None and (model is None or max_requests == 0):
         raise ValueError("A local catalog or authorized model is required")
     if not supported():
@@ -128,7 +129,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 max_requests=max_requests if model is not None else 0,
                                 cancelled=cancelled,expected_capabilities=caps,
                                 recording=recording,objective=objective,preview=capture_preview if preview is not None else None,local_policy=local_policy,
-                                max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status)
+                                max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status,settle_ms=settle_ms)
             stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()
         capture=getattr(env,"capture_diagnostics",lambda:None)()
