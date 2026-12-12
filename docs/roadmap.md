@@ -748,3 +748,21 @@ Moving fixture historical dashboard archive: 32/300 positive actions (10.67%), m
 | #158 | Managed Live Play recording admission | Explicit free-space floor, optional profile logical recording quota, worst-case batch admission before capture/input/model submission; no automatic deletion or global filesystem reservation |
 
 #153's measured holdout passed every MovingPuzzle threshold (100% positive actions, 8/8 terminals and zero exact training-frame overlap). See [actual results](live-learning.md). This is not a native Windows qualification.
+
+
+Phase 5 integration (2026-12-12): #156–158 reviewed and merged into main, exact-head PR CI 21/21 jobs successful across Linux/Windows Python 3.11/3.13, external games, neural CPU and Docker. Merge tip d62df4dbbf8b5c75e82c98171d5102129d0cc8db; main push CI was in progress at review. Independent local clone failed DNS resolution; no new interactive native or real endpoint result is claimed.
+
+## Phase 6 — Native qualification and operational reliability
+
+Prioritize actual supervised Windows testing over additional learning algorithms. Proposed target v0.21.0 after the existing release history is verified and all release gates are satisfied; do not claim native qualification from mocked CI.
+
+| Priority | Finding / work package | Acceptance |
+|---|---|---|
+| P0 | Native capture and delivery evidence remains outstanding | Run the interactive fixture and dashboard against authorized real windows at 100%, 125%, 150% scaling and multiple monitors; record capture validity, coordinates, checked delivery, focus loss and stop behavior. Retest Marble Age capture as a deliberate cross-window test, not a confirmed profile mismatch defect. |
+| P0 | Real model endpoint and reviewed catalog startup remain unverified | Explicit model discovery, selectable model, thinking settings, mouse-only scope, model-assisted menu/play and reviewed catalog/champion start; capture sanitized request counts, first action, timeout, stale proposal and cancellation results. Distinguish no matching skill from failed job start. Never send screenshots without explicit authorization. |
+| P1 | F19: storage inspection and quota admission scalability (source-confirmed) | Existing scan caps 20,000 entries and 16 GiB logical bytes; quota admission walks unrelated profiles and hashes linked frames. Separate bounded profile-local accounting from strict backup/dedup verification; report specific limit/unsupported-member diagnostics, test unrelated profile isolation and large workspaces; preserve fail-closed behavior and no automatic deletion. |
+| P1 | F20: batch free-space drift (source-confirmed coverage gap) | Recheck remaining recording budget at each continuous/learning/evaluation episode or arm boundary; handle ENOSPC safely during recording and ledger writes; preserve completed evidence, mark incomplete recordings, stop without extra input. Test space loss after first episode and cancellation precedence. No filesystem reservation claim. |
+| P1 | F21: NTFS hardlink metadata and realistic storage performance (unverified risk) | Measure actual dedup savings and scan/apply/backup/restore duration on representative copied workspace; verify Windows ACL policy or reject uncertain metadata explicitly; exercise interruption and recovery. No raw evidence deletion. |
+| P2 | Broaden offline learning validation | Repeat frozen matched evaluations on independent pointer environments and multiple seeds, report per-action and terminal metrics, generalization failures, training costs and exact-frame overlap; retain separate holdout and learning ledgers. |
+
+Release gates: dedicated review per PR, seven green exact-head CI jobs, green main push CI, clean install and browser smoke; interactive Windows and real endpoint results reported separately with reproducible commands, sanitized evidence, and limitations. Do not equate visual change or input submission with game success. No unattended desktop input or implicit authorization. If interactive testing is unavailable, document it as outstanding rather than treating it as passed.
