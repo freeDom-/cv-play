@@ -241,11 +241,16 @@ class LearningLedger:
         path=self.profile.root/"sessions"/session
         events=[json.loads(line) for line in _read(path/"events.jsonl",MAX_LOG_BYTES).splitlines()]
         contexts=[e for e in events if e.get("event")=="session_context"]
+        configs=[e for e in events if e.get("event")=="configuration"]
         if (not events or events[-1].get("event")!="session_end" or len(contexts)!=1
                 or contexts[0].get("environment")!=self.game or contexts[0].get("seed")!=seed
-                or contexts[0].get("learning_authorized") is not True
+                or contexts[0].get("learning_authorized") is not True or contexts[0].get("mode")!="learn"
+                or len(configs)!=1 or configs[0].get("exploration")!="relative-reward-v1"
+                or configs[0].get("learning") is not True or configs[0].get("action_capabilities")!=self.caps.describe()
+                or configs[0].get("max_requests")!=0
                 or any(e.get("event") in ("session_error","action_skipped") for e in events)
-                or events[-1].get("steps")!=policy.actions):
+                or events[-1].get("steps")!=policy.actions or events[-1].get("reward")!=sum(r[6] for r in policy.pending)
+                or events[-1].get("terminal") is not bool(policy.pending[-1][-1])):
             raise ValueError("Live learning recording is incomplete")
         pairs=[e for e in events if e.get("event") in ("action_request","action_result")]
         if len(pairs)!=2*policy.actions:

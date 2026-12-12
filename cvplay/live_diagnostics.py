@@ -38,7 +38,7 @@ KNOWN={
 
 
 def context(*,environment,workflow,mode,network_authorized,window=None,model=None):
-    if workflow not in ("dashboard","cli") or mode not in ("preview","play","model","explore","hybrid","continuous"):
+    if workflow not in ("dashboard","cli") or mode not in ("preview","play","model","explore","hybrid","continuous","learn","evaluate"):
         raise ValueError("Invalid live diagnostic context")
     row=dict(schema_version=SCHEMA_VERSION,app_version=__version__,build_revision=None,
              python=platform.python_version(),platform=sys.platform,environment=environment,

@@ -95,7 +95,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -150,6 +150,16 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 if type(env) is not factory or caps != approved:
                     raise ValueError("Operator hints require the exact registered offline environment")
             local_policy.start()
+        if reward_policy is not None:
+            from .live_learning import RegionLearner,MAX_EPISODE_ACTIONS
+            from .knowledge_library import environments
+            if (type(reward_policy) is not RegionLearner or reward_policy.caps!=caps or reward_policy.started or
+                    reward_policy.actions or type(env) not in tuple(environments().values()) or
+                    local_policy is not None or skills or max_requests or objective is not None or
+                    recording is None or max_actions>MAX_EPISODE_ACTIONS or seconds>30):
+                raise ValueError("Invalid offline reward learning scope or budget")
+            reward_policy.start()
+            local_policy=reward_policy
         worker = Reasoner(decide,with_history=model_history)
         history=deque(maxlen=8)
         unchanged_local=0
@@ -177,7 +187,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
                             max_requests=max_requests,objective=objective.describe() if objective else None,
                             **({"max_reasoning_age_ms":max_reasoning_age_ms} if max_reasoning_age_ms is not None else {}),
-                            **({"exploration":"adaptive-native-v2" if local_policy.adaptive else "visual-novelty-v1"} if local_policy is not None else {}),
+                            **({"exploration":"relative-reward-v1","learning":not reward_policy.frozen} if reward_policy is not None else
+                               {"exploration":"adaptive-native-v2" if local_policy.adaptive else "visual-novelty-v1"} if local_policy is not None else {}),
                             **({"settle_ms":settle_ms} if settle_ms else {}),
                             **({"model_history_limit":8,"stop_on_abstain":stop_on_abstain,"fallback_after":fallback_after,
                                 "revalidation":revalidation,"request_window_ms":request_window_ms} if model_history else {}))
@@ -368,7 +379,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                             unchanged_local=0
                                             fallback_state=None
                                 if local_policy is not None:
-                                    effect = local_policy.observe(check.observation,candidate.action,after)
+                                    effect = (reward_policy.observe(check.observation,candidate.action,after,outcome) if reward_policy is not None else
+                                              local_policy.observe(check.observation,candidate.action,after))
                                     recording.event("visual_effect",step=generation-1,**effect)
                                 if objective is not None and outcome.reward is None and not outcome.terminal:
                                     proxy = objective.assess(check.observation,after,outcome)
@@ -407,7 +419,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,"repeat_refusals":repeat_refusals,
                         "stale_reasons":dict(stale_reasons),"revalidated":dict(revalidated),
                         "insufficient_time":insufficient_time} if model_history else {}),
-                    **({"exploration":local_policy.report()} if local_policy is not None else {}),
+                    **({"learning":reward_policy.report()} if reward_policy is not None else
+                       {"exploration":local_policy.report()} if local_policy is not None else {}),
                     **({"model_proposal_age_ms":None if not proposal_ages else dict(mean=sum(proposal_ages)/len(proposal_ages),maximum=max(proposal_ages))} if max_reasoning_age_ms is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
                         mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
