@@ -16,6 +16,7 @@ import stat
 import tempfile
 import time
 import uuid
+from collections import defaultdict
 
 from .storage import canonical
 
@@ -80,7 +81,16 @@ def _scan_error(error):
     raise error
 
 
-def _scan(root,*,skip=frozenset()):
+def _managed_frame(name):
+    parts=PurePosixPath(name).parts
+    if (len(parts)==5 and parts[0]=="profiles" and ID.fullmatch(parts[1])
+            and parts[2]=="sessions" and ID.fullmatch(parts[3])
+            and parts[4].endswith(".png") and DIGEST.fullmatch(parts[4][:-4])):
+        return parts[1],parts[4][:-4]
+    return None
+
+
+def _scan(root,*,skip=frozenset(),allow_frame_links=False):
     root=Path(root)
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Invalid storage directory")
@@ -88,6 +98,7 @@ def _scan(root,*,skip=frozenset()):
     total=0
     visited=0
     folded=set()
+    linked=defaultdict(list)
     for current,dirs,names in os.walk(root,followlinks=False,onerror=_scan_error):
         for name in sorted(dirs+names):
             visited+=1
@@ -105,19 +116,29 @@ def _scan(root,*,skip=frozenset()):
             folded.add(key)
             if stat.S_ISDIR(info.st_mode):
                 continue
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Unsupported storage member")
+            if info.st_nlink!=1:
+                scope=_managed_frame(relative)
+                if not allow_frame_links or scope is None or info.st_ino<=0 or relative in skip:
+                    raise ValueError("Unsupported storage member")
+                linked[info.st_dev,info.st_ino].append((relative,scope,info.st_nlink,info.st_size))
             if relative in skip:
                 continue
             total+=info.st_size
             if total>MAX_BYTES:
                 raise ValueError("Storage byte limit exceeded")
             files.append((relative,info.st_size))
+    for group in linked.values():
+        name,scope,links,size=group[0]
+        if (len(group)!=links or any(row[1:]!=(scope,links,size) for row in group)
+                or _hash(root/name)!=(size,scope[1])):
+            raise ValueError("Unverified or external frame hardlink")
     return sorted(files)
 
 
 def usage(root):
-    rows=_scan(root,skip={LOCK})
+    rows=_scan(root,skip={LOCK},allow_frame_links=True)
     groups={}
     for name,size in rows:
         key=name.split("/")[0]

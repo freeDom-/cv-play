@@ -80,10 +80,11 @@ def _main(argv=None):
     status=sub.add_parser("qualification-unified-status",help="Read durable qualification progress")
     status.add_argument("--game",choices=("board","platformer","management","racing","rpg","strategy"))
     storage=sub.add_parser("workspace-storage",help="Offline workspace usage, backup, verification and restore")
-    storage.add_argument("operation",choices=("usage","backup","verify","restore","retention"))
+    storage.add_argument("operation",choices=("usage","backup","verify","restore","retention","frame-dedup-plan","frame-dedup"))
     storage.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
     storage.add_argument("--backup",type=Path)
     storage.add_argument("--keep",type=int,default=3)
+    storage.add_argument("--confirm-plan",help="Exact frame deduplication plan token")
     app=sub.add_parser("serve",help="Start local-only application service")
     app.add_argument("--port",type=int,default=8765)
     app.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
@@ -856,6 +857,9 @@ def _main(argv=None):
             if args.operation=="usage":
                 with lease(args.workspace):
                     report=usage(args.workspace)
+            elif args.operation in ("frame-dedup-plan","frame-dedup"):
+                from .frame_dedup import plan,apply
+                report=plan(args.workspace) if args.operation=="frame-dedup-plan" else apply(args.workspace,confirm=args.confirm_plan)
             elif args.backup is None:
                 parser.error("--backup is required for this operation")
             elif args.operation=="backup":
