@@ -14,7 +14,7 @@ from .live_storage_admission import batch_boundary
 
 
 def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episodes=4,actions=64,
-        cancelled=None,preview=None,progress=None,workflow="cli",admission=None):
+        cancelled=None,preview=None,progress=None,workflow="cli",admission=None,initial_seed=None):
     if authorize is not True or authorize_learning is not True:
         raise ValueError("Explicit offline learning authorization required")
     validate_limits(seconds,episodes,actions)
@@ -33,7 +33,7 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
     before=ledger.summary()
     start=time.monotonic()
     deadline=start+seconds
-    first_seed=ledger.reserve(episodes)
+    first_seed=ledger.reserve(episodes,initial_seed=initial_seed)
     batch=uuid.uuid4().hex
     reports=[]
     total=0
