@@ -16,6 +16,7 @@ import stat
 import tempfile
 import time
 import uuid
+from collections import defaultdict
 
 from .storage import canonical
 
@@ -80,14 +81,35 @@ def _scan_error(error):
     raise error
 
 
-def _scan(root,*,skip=frozenset()):
+def _managed_frame(name):
+    parts=PurePosixPath(name).parts
+    if (len(parts)==5 and parts[0]=="profiles" and ID.fullmatch(parts[1])
+            and parts[2]=="sessions" and ID.fullmatch(parts[3])
+            and parts[4].endswith(".png") and DIGEST.fullmatch(parts[4][:-4])):
+        return parts[1],parts[4][:-4]
+    return None
+
+
+def _dedup_temp(name):
+    parts=PurePosixPath(name).parts
+    if len(parts)!=5:
+        return None
+    match=re.fullmatch(r"\.dedup-([a-f0-9]{64})-[a-f0-9]{32}\.tmp",parts[4])
+    if match is None:
+        return None
+    target=PurePosixPath(*parts[:4],match[1]+".png").as_posix()
+    return target if _managed_frame(target) is not None else None
+
+
+def _scan(root,*,skip=frozenset(),allow_frame_links=False,allow_dedup_temps=False):
     root=Path(root)
-    if root.is_symlink() or not root.is_dir():
+    if root.is_symlink() or not root.is_dir() or getattr(root.lstat(),"st_file_attributes",0)&0x400:
         raise ValueError("Invalid storage directory")
     files=[]
     total=0
     visited=0
     folded=set()
+    linked=defaultdict(list)
     for current,dirs,names in os.walk(root,followlinks=False,onerror=_scan_error):
         for name in sorted(dirs+names):
             visited+=1
@@ -105,19 +127,33 @@ def _scan(root,*,skip=frozenset()):
             folded.add(key)
             if stat.S_ISDIR(info.st_mode):
                 continue
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Unsupported storage member")
+            temp_target=_dedup_temp(relative)
+            if temp_target is not None and (not allow_dedup_temps or info.st_nlink<2):
+                raise ValueError("Interrupted frame deduplication temporary alias; use frame-dedup-recover offline")
+            if info.st_nlink!=1:
+                scope=_managed_frame(temp_target if temp_target is not None else relative)
+                if not allow_frame_links or scope is None or info.st_ino<=0 or relative in skip:
+                    raise ValueError("Unsupported storage member")
+                linked[info.st_dev,info.st_ino].append((relative,scope,info.st_nlink,info.st_size))
             if relative in skip:
                 continue
             total+=info.st_size
             if total>MAX_BYTES:
                 raise ValueError("Storage byte limit exceeded")
             files.append((relative,info.st_size))
+    for group in linked.values():
+        name,scope,links,size=group[0]
+        if (len(group)!=links or any(row[1:]!=(scope,links,size) for row in group)
+                or not any(_managed_frame(row[0])==scope for row in group)
+                or _hash(root/name)!=(size,scope[1])):
+            raise ValueError("Unverified or external frame hardlink")
     return sorted(files)
 
 
 def usage(root):
-    rows=_scan(root,skip={LOCK})
+    rows=_scan(root,skip={LOCK},allow_frame_links=True)
     groups={}
     for name,size in rows:
         key=name.split("/")[0]
@@ -177,7 +213,9 @@ def backup(root,store):
         raise ValueError("Invalid backup store")
     store.mkdir(parents=True,exist_ok=True)
     with lease(root):
-        rows=_scan(root,skip={LOCK})
+        # Admit only verified internal frame aliases in the live source.
+        # Backup verification and restore still reject hardlinks.
+        rows=_scan(root,skip={LOCK},allow_frame_links=True)
         if not (root/"profiles.sqlite3").is_file():
             raise ValueError("Expected managed workspace")
         ident=uuid.uuid4().hex

@@ -535,3 +535,8 @@ See [successful trajectory corpus](docs/success-corpus.md), [native success conv
 ### Persistent offline Live Play learning (Phase 4)
 
 See [offline Live Play learning](docs/live-learning.md) for the explicit learning and frozen evaluation modes, reward provenance, separate evidence ledger, reproducibility, and limits.
+
+
+### Offline recording maintenance
+
+Stop the dashboard service and all external CLI writers before running `cv-play workspace-storage frame-dedup-plan --workspace .cv-play-app`. Inspect the estimate, then explicitly confirm the exact plan token with `cv-play workspace-storage frame-dedup --workspace .cv-play-app --confirm-plan TOKEN`. Only checksum-verified referenced frames in complete recordings of the same managed profile may share an inode. Existing paths and bytes are preserved; never edit these immutable PNGs in place. Unsupported filesystems may refuse hardlinks. Deduplication shares file metadata with the source inode; identical mode/owner fields are required, but platform-specific ACL equivalence is not independently verified. An interrupted operation may leave a temporary alias; `cv-play workspace-storage frame-dedup-recover --workspace .cv-play-app` removes only fully verified temporary aliases. Backups and restored workspaces retain independent copies. No recordings are deleted.
