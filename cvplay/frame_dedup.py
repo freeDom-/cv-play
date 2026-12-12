@@ -12,16 +12,19 @@ from hashlib import sha256
 from pathlib import Path
 import os
 import sqlite3
+import time
 import uuid
 
 from .storage import canonical
 from .workspace_storage import lease,_scan,_hash,_managed_frame,_dedup_temp,LOCK,MAX_FILES
 from .replay import _frame
+from . import windows_storage_metadata as metadata
 
 
 def _identity(path):
     info=path.lstat()
-    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_mode,info.st_uid,info.st_gid)
+    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_mode,info.st_uid,info.st_gid,
+            metadata.fingerprint(path,info))
 
 
 def _plan(root):
@@ -36,6 +39,7 @@ def _plan(root):
         raise ValueError("Managed profile inventory exceeds limit")
     groups=defaultdict(list)
     skipped=0
+    metadata_unverified=0
     complete=0
     verified=0
     for name in sorted(files):
@@ -69,6 +73,10 @@ def _plan(root):
                 if identity[1]<=0 or identity[2]!=len(data):
                     raise ValueError("Frame file identity unavailable")
                 staged.append((scope,relative,identity,frame.stat().st_nlink))
+        except metadata.UnverifiedMetadata:
+            metadata_unverified+=1
+            skipped+=1
+            continue
         except (ValueError,OSError):
             # Corrupt, unrecognized or incomplete recordings stay untouched.
             skipped+=1
@@ -79,6 +87,7 @@ def _plan(root):
             groups[scope].append((name,identity,links))
     replacements=[]
     duplicate_groups=0
+    metadata_mismatch=0
     saved=0
     for scope,members in sorted(groups.items()):
         members.sort()
@@ -92,8 +101,10 @@ def _plan(root):
         if any(any(item[2]!=len(group) for item in group) for group in identities.values()):
             continue
         source,source_id,_=members[0]
-        if (len({item[1][0] for item in members})!=1 or len({item[1][2] for item in members})!=1
-                or len({item[1][4:] for item in members})!=1):
+        if (len({item[1][0] for item in members})!=1 or len({item[1][2] for item in members})!=1):
+            continue
+        if len({item[1][4:] for item in members})!=1:
+            metadata_mismatch+=1
             continue
         targets=[(name,identity) for name,identity,_ in members if identity[:2]!=source_id[:2]]
         duplicate_groups+=1
@@ -102,28 +113,32 @@ def _plan(root):
                                  target_identity=list(identity),digest=scope[1]) for name,identity in targets)
     # Include the exact file identities in the confirmation token, not just
     # aggregate bytes. The entire plan is rebuilt under the lease on apply.
-    payload=dict(version=1,replacements=replacements)
+    payload=dict(version=2,replacements=replacements)
     token=sha256(canonical(payload).encode()).hexdigest()
     return dict(plan=token,complete_sessions=complete,skipped_sessions=skipped,verified_frames=verified,
                 duplicate_groups=duplicate_groups,replacements=len(replacements),
+                metadata_unverified_sessions=metadata_unverified,metadata_mismatch_groups=metadata_mismatch,
                 estimated_unique_file_bytes_saved=saved,automatic=False,deleted_sessions=0),replacements
 
 
 def plan(root):
     root=Path(root)
+    started=time.monotonic()
     with lease(root):
         summary,_=_plan(root)
-    return summary
+    return dict(**summary,elapsed_seconds=time.monotonic()-started)
 
 
 def apply(root,*,confirm):
     root=Path(root)
     if type(confirm) is not str or len(confirm)!=64:
         raise ValueError("Exact frame deduplication plan confirmation required")
+    started=time.monotonic()
     with lease(root):
         summary,rows=_plan(root)
         if summary["plan"]!=confirm:
             raise ValueError("Frame deduplication plan changed; inspect it again")
+        planned=time.monotonic()
         completed=0
         for row in rows:
             src,dst=root/row["source"],root/row["target"]
@@ -144,10 +159,13 @@ def apply(root,*,confirm):
                 if created and temp.exists():
                     temp.unlink()
         # Validate all resulting aliases and digests before claiming success.
+        linked=time.monotonic()
         _scan(root,skip={LOCK},allow_frame_links=True)
         after,_=_plan(root)
         return dict(**summary,applied=True,completed_replacements=completed,
-                    remaining_replacements=after["replacements"],new_plan=after["plan"])
+                    remaining_replacements=after["replacements"],new_plan=after["plan"],
+                    elapsed_seconds=time.monotonic()-started,planning_seconds=planned-started,
+                    replacement_seconds=linked-planned,verification_seconds=time.monotonic()-linked)
 
 
 def recover(root):
