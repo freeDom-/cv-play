@@ -54,7 +54,52 @@ def test_admission_rechecked_before_native_or_offline_execution(tmp_path,monkeyp
         deadline=time.monotonic()+3
         while app.jobs.get(job["id"])["state"]=="running" and time.monotonic()<deadline:
             time.sleep(.01)
-        assert app.jobs.get(job["id"])["state"]=="failed"
+        result=app.jobs.get(job["id"])
+        assert result["state"]=="failed"
+        assert result["failure"]["stage"]=="recording_admission"
+        assert result["failure"]["error_code"]=="recording_admission_space"
         assert not (root/"sessions").exists()
     finally:
         app.close()
+
+
+def test_refusal_precedes_model_configuration_and_native_input(tmp_path,monkeypatch):
+    from cvplay import app_live
+    monkeypatch.setattr(app_live,"supported",lambda:True)
+    monkeypatch.setattr(app_live,"window_identity",lambda hwnd:(12,34))
+    monkeypatch.setattr(app_live,"FOCUS_DELAY",0)
+    app=Application(tmp_path,enable_native=True,live_min_free_mib=0)
+    def forbidden(*args,**kwargs):
+        pytest.fail("No model configuration or native dispatch is allowed")
+    monkeypatch.setattr(app.profiles,"authorized_model",forbidden)
+    monkeypatch.setattr(app_live,"run_native_hybrid",forbidden)
+    try:
+        info,root=profile(app)
+        monkeypatch.setattr(live_storage_admission.shutil,"disk_usage",lambda path:SimpleNamespace(free=0))
+        model={"profile":info["id"],"mode":"model","seconds":10,"window":None,"authorize":True,
+               "catalog":[],"authorize_model":True,"max_requests":1,"model_target":{}}
+        with pytest.raises(ValueError,match="Insufficient free space"):
+            app.live.start(model)
+        assert not app.jobs.list() and not (root/"sessions").exists()
+        native=app.profiles.create({"label":"Native","game":"windows",
+                    "capabilities":{"keys":["a"],"extended":[],"buttons":[]}})
+        values=iter([1024*MIB,1024*MIB,0])
+        monkeypatch.setattr(live_storage_admission.shutil,"disk_usage",lambda path:SimpleNamespace(free=next(values)))
+        body={"profile":native["id"],"mode":"preview","seconds":1,"window":{"hwnd":"5","tid":12,"pid":34},
+              "authorize":True,"catalog":[]}
+        job=app.live.start(body)
+        import time
+        deadline=time.monotonic()+3
+        while app.jobs.get(job["id"])["state"]=="running" and time.monotonic()<deadline:
+            time.sleep(.01)
+        result=app.jobs.get(job["id"])
+        assert result["state"]=="failed" and result["failure"]["error_code"]=="recording_admission_space"
+        assert not (app.profiles._path(native["id"])/"sessions").exists()
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize("quota,reserve",[(True,0),(-1,0),(0,True),(0,16385)])
+def test_invalid_policy_limits(tmp_path,quota,reserve):
+    with pytest.raises(ValueError,match="admission limits"):
+        LiveRecordingAdmission(tmp_path,quota_mib=quota,min_free_mib=reserve)

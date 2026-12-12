@@ -34,15 +34,24 @@ class LiveRecordingAdmission:
                 (mode not in ("continuous","learn","evaluate") and episodes!=1)):
             raise ValueError("Invalid Live Play storage admission request")
         profile_root=Path(profile_root)
-        if profile_root.is_symlink() or profile_root.parent!=self.root/"profiles":
+        if profile_root.parent!=self.root/"profiles":
             raise ValueError("Cannot verify Live Play storage")
         directory=profile_root/"sessions"
-        if directory.is_symlink() or directory.exists() and not directory.is_dir():
-            raise ValueError("Cannot verify Live Play storage")
         sessions=episodes*(2 if mode=="evaluate" else 1)
         budget=sessions*DEFAULT_RECORDING_BYTES
         logical=None
         try:
+            # Refuse symlinks, junctions and non-directory ancestors. Check the
+            # actual existing recording volume, not an unrelated working drive.
+            for path in (self.root,self.root/"profiles",profile_root,directory):
+                try:
+                    info=path.lstat()
+                except FileNotFoundError:
+                    if path==directory:
+                        continue
+                    raise
+                if not stat.S_ISDIR(info.st_mode) or getattr(info,"st_file_attributes",0)&0x400:
+                    raise ValueError("Invalid recording directory")
             if self.quota:
                 prefix=profile_root.relative_to(self.root).as_posix()+"/sessions/"
                 files=_scan(self.root,skip={LOCK},allow_frame_links=True)
