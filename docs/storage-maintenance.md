@@ -23,3 +23,14 @@ cv-play workspace-storage recording-retention-plan --workspace .cv-play-app --ke
 Keep a verified independent backup before maintenance. Frame files are immutable; do not edit linked files in place. If an apply fails or is interrupted, already completed replacements still preserve all bytes and paths; inspect and rebuild the plan before retrying. Explicit recovery removes only a temporary alias with a verified intact original target and at least one same-profile canonical source; unknown or external links fail closed. Do not remove any session file solely because it is old or a duplicate.
 
 Historical dashboard archive: 330 PNG files, 117 distinct hashes and 213 redundant copies across all profiles. The actual savings from the profile-local eligibility rules must be measured by the plan, not inferred from that global count.
+
+
+## Managed Live Play admission
+
+By default, the local service checks free space for the maximum possible recording bytes (64 MiB per recording) plus a 256 MiB reserve, before scheduling and again on the worker before capture. Native focus countdown is followed by another check. Continuous and learning modes count the requested episodes; frozen paired evaluation counts two recordings per episode. Configure the service with `--live-min-free-mib` and optional `--live-recording-quota-mib` (0 disables the profile quota; default). The optional quota counts all logical file bytes beneath that profile's sessions directory, including duplicates and incomplete recordings. The dashboard shows the effective policy. Example:
+
+```bash
+cv-play serve --workspace .cv-play-app --enable-native --live-recording-quota-mib 4096 --live-min-free-mib 512
+```
+
+These are conservative admission checks, not preallocated disk reservations or global quotas. External writers, filesystem overhead, SQLite ledger growth and other training/CLI workflows are not covered. The existing per-session recording cap and terminal reserve still apply. No automatic deletion; reduce the episode count, free space safely or change the service configuration.

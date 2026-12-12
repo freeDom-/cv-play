@@ -79,12 +79,14 @@ class Preview:
 
 
 class LiveDashboard:
-    def __init__(self,profiles,jobs,enabled=False):
+    def __init__(self,profiles,jobs,enabled=False,*,recording_quota_mib=0,min_free_mib=256):
         if type(enabled) is not bool:
             raise ValueError("Invalid native enable flag")
         self.profiles=profiles
         self.jobs=jobs
         self.enabled=enabled
+        from .live_storage_admission import LiveRecordingAdmission
+        self.storage_admission=LiveRecordingAdmission(profiles.root,quota_mib=recording_quota_mib,min_free_mib=min_free_mib)
 
     def native_enabled(self):
         return self.enabled and supported()
@@ -193,6 +195,8 @@ class LiveDashboard:
                     raise ValueError("Authorized window identity changed")
             elif body["window"] is not None:
                 raise ValueError("Offline sessions do not accept native windows")
+            episodes=body["episodes"] if continuous or learning or evaluating else 1
+            self.storage_admission.check(profile.root,mode,episodes)
             model=None
             if assisted:
                 model=self.profiles.authorized_model(body["profile"],body["model_target"],body["max_requests"],request_timeout=timeout)
@@ -213,6 +217,8 @@ class LiveDashboard:
                 if not skills and not continuous and not assisted:
                     raise ValueError("Play requires an explicitly supplied catalog or existing champion")
             def task(stop,progress):
+                admission=self.storage_admission.check(profile.root,mode,episodes)
+                progress(stage="recording-admission",storage_admission=admission,actions=0)
                 preview=Preview(progress,model)
                 extra={"status":preview.status}
                 max_requests=body["max_requests"] if assisted else 0
@@ -265,6 +271,7 @@ class LiveDashboard:
                         return dict(stop="cancelled before capture",actions=0,native_delivery_verified=False)
                     if window_identity(hwnd)!=identity:
                         raise ValueError("Authorized window identity changed")
+                    self.storage_admission.check(profile.root,mode,episodes)
                     try:
                         report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
                             authorize=True,seconds=seconds,max_requests=max_requests,max_actions=32,

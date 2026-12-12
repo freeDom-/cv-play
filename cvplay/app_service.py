@@ -16,7 +16,7 @@ from . import __version__
 from .storage import canonical
 
 # Expose only fixed, reviewed validation messages; never echo arbitrary input or provider bodies.
-PUBLIC_VALIDATION_ERRORS=frozenset(["No committed live learning evidence","Invalid live learning fields","Explicit offline learning authorization required","Explicit frozen holdout authorization required","Learning and holdout do not accept playable catalogs","Live learning requires a registered offline pointer game","Invalid live holdout budget","Menu navigation requires authorized keys or left click","Guarded menu revalidation requires authorized left click","Invalid live reasoning options","Session duration is too short for the selected model wait budget","Invalid live model intent","Menu navigation uses model proposals, not a catalog","Invalid adaptive exploration settings","Explicit synthetic model probe authorization required","Profile has a claimed job; recover or stop it before removal","Confirm the exact profile name before removal","Profile changed; refresh and try again","Cannot verify profile job state","Managed profile contains a symlink","No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.","Play requires an explicitly supplied catalog or existing champion","Save model settings in Game library before starting model-assisted play","Explicit screenshot/model authorization and a request budget of 1–16 required","Invalid model-assisted session fields","Explicit model discovery authorization required","Invalid API endpoint","Invalid reasoning configuration","Thinking toggle supports off or high (enabled), not graded effort","Refusing to send credentials over non-local HTTP","Credentials must not be embedded in the endpoint","Credentials must not be embedded in the endpoint or model","Invalid model listing response","Model listing request failed","Model listing authorization failed; check the configured API key","Model listing endpoint not found; check the API base URL","Model settings changed; refresh the profile and authorize again","Invalid action scope","Action scope must not be empty","Invalid action capabilities","Invalid authorized window","Authorized window identity changed","Native Windows supervision is not enabled","Invalid skill fields","Invalid reactive skill count","Action outside environment allowlist","Action capability not authorized","At least one input capability is required"])
+PUBLIC_VALIDATION_ERRORS=frozenset(["Live Play recording quota would be exceeded; reduce episode count or review storage","Insufficient free space for Live Play recording budget and reserve","Cannot verify Live Play storage","No committed live learning evidence","Invalid live learning fields","Explicit offline learning authorization required","Explicit frozen holdout authorization required","Learning and holdout do not accept playable catalogs","Live learning requires a registered offline pointer game","Invalid live holdout budget","Menu navigation requires authorized keys or left click","Guarded menu revalidation requires authorized left click","Invalid live reasoning options","Session duration is too short for the selected model wait budget","Invalid live model intent","Menu navigation uses model proposals, not a catalog","Invalid adaptive exploration settings","Explicit synthetic model probe authorization required","Profile has a claimed job; recover or stop it before removal","Confirm the exact profile name before removal","Profile changed; refresh and try again","Cannot verify profile job state","Managed profile contains a symlink","No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.","Play requires an explicitly supplied catalog or existing champion","Save model settings in Game library before starting model-assisted play","Explicit screenshot/model authorization and a request budget of 1–16 required","Invalid model-assisted session fields","Explicit model discovery authorization required","Invalid API endpoint","Invalid reasoning configuration","Thinking toggle supports off or high (enabled), not graded effort","Refusing to send credentials over non-local HTTP","Credentials must not be embedded in the endpoint","Credentials must not be embedded in the endpoint or model","Invalid model listing response","Model listing request failed","Model listing authorization failed; check the configured API key","Model listing endpoint not found; check the API base URL","Model settings changed; refresh the profile and authorize again","Invalid action scope","Action scope must not be empty","Invalid action capabilities","Invalid authorized window","Authorized window identity changed","Native Windows supervision is not enabled","Invalid skill fields","Invalid reactive skill count","Action outside environment allowlist","Action capability not authorized","At least one input capability is required"])
 
 MAX_BODY=32768
 MAX_RESPONSE=2*1024*1024
@@ -141,7 +141,7 @@ class JobQueue:
         
 
 class Application:
-    def __init__(self,root,*,enable_native=False):
+    def __init__(self,root,*,enable_native=False,live_recording_quota_mib=0,live_min_free_mib=256):
         self.root=Path(root).resolve()
         self.jobs=JobQueue()
         from .app_profiles import ManagedProfiles
@@ -163,7 +163,7 @@ class Application:
         from .app_conversion_validation import DashboardConversionValidation
         self.conversion_validation=DashboardConversionValidation(self.root,self.jobs)
         from .app_live import LiveDashboard
-        self.live=LiveDashboard(self.profiles,self.jobs,enable_native)
+        self.live=LiveDashboard(self.profiles,self.jobs,enable_native,recording_quota_mib=live_recording_quota_mib,min_free_mib=live_min_free_mib)
         from .app_knowledge import KnowledgeDashboard
         self.knowledge=KnowledgeDashboard(self.profiles)
 
@@ -171,7 +171,8 @@ class Application:
         if method=="GET" and path==["status"]:
             with self.jobs.lock:
                 return dict(api_version=1,version=__version__,local_only=True,
-                            active_job=self.jobs.active,job_limit=MAX_JOBS,native_enabled=self.live.native_enabled())
+                            active_job=self.jobs.active,job_limit=MAX_JOBS,native_enabled=self.live.native_enabled(),
+                            live_storage_admission=self.live.storage_admission.describe())
         if method=="GET" and path==["live","windows"]:
             with self.jobs.idle():
                 return self.live.windows()
@@ -180,7 +181,7 @@ class Application:
         if method=="GET" and path==["storage","usage"]:
             from .workspace_storage import usage
             with self.jobs.idle():
-                return usage(self.root)
+                return dict(usage(self.root),live_storage_admission=self.live.storage_admission.describe())
         if method=="GET" and path==["storage","retention"]:
             from .recording_retention import plan
             with self.jobs.idle():
@@ -578,12 +579,12 @@ class Server(ThreadingHTTPServer):
             self.slots.release()
 
 
-def serve(root,port=8765,*,enable_native=False):
+def serve(root,port=8765,*,enable_native=False,live_recording_quota_mib=0,live_min_free_mib=256):
     from .workspace_storage import lease
     root=Path(root)
     root.mkdir(parents=True,exist_ok=True)
     with lease(root):
-        app=Application(root,enable_native=enable_native)
+        app=Application(root,enable_native=enable_native,live_recording_quota_mib=live_recording_quota_mib,live_min_free_mib=live_min_free_mib)
         try:
             with Server(app,port) as server:
                 print(f"Open {server.origin}/#token={server.token}",flush=True)

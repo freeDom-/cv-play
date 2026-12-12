@@ -776,6 +776,8 @@ async function refreshLive(){
     $("refresh-live").disabled=true;$("live-start").disabled=true;
     try{
         const status=await api("status");liveEnabled=status.native_enabled;
+        const policy=status.live_storage_admission;
+        $("live-storage-policy").textContent=policy?"Recording admission: "+storageSize(policy.max_session_bytes)+" per possible recording · "+storageSize(policy.min_free_bytes)+" free-space reserve · profile quota "+(policy.profile_recording_quota_bytes===null?"disabled":storageSize(policy.profile_recording_quota_bytes))+" · no automatic deletion.":"";
         await loadProfiles();liveProfileChanged();
         if(liveJob){await pollLive();return;}
         if(status.active_job){
