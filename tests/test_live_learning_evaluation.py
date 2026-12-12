@@ -1,4 +1,5 @@
 import json
+import pytest
 from cvplay.live_learning_run import run
 from cvplay.live_learning_evaluation import evaluate,HOLDOUT_SEEDS
 from cvplay.storage import Profile
@@ -32,3 +33,24 @@ def test_cancelled_evaluation_has_no_acceptance_verdict(tmp_path):
     assert result["cancelled"] and not result["holdout_evaluated"]
     assert result["completed_pairs"]==0 and result["moving_acceptance_passed"] is None
     assert not result["learning_mutated"]
+
+
+def test_storage_refusal_between_arms_preserves_completed_pairs_and_unpaired_log(tmp_path):
+    profile=Profile(tmp_path)
+    run(profile,"moving",authorize=True,authorize_learning=True,seconds=10,episodes=2,actions=32)
+    ledger=LearningLedger(profile,"moving",MovingPuzzle.action_capabilities)
+    before=ledger.snapshot()
+    existing=set((tmp_path/"sessions").iterdir())
+    counts=[]
+    def admission(remaining):
+        counts.append(remaining)
+        if remaining==1:
+            raise ValueError("Insufficient free space for Live Play recording budget and reserve")
+    with pytest.raises(ValueError,match="Insufficient free space") as error:
+        evaluate(profile,"moving",authorize=True,episodes=2,steps=16,admission=admission)
+    assert counts==[4,3,2,1]
+    details=error.value._cvplay_live_progress
+    assert details["completed_pairs"]==1 and details["holdout_evaluated"] is False
+    assert len(details["completed_sessions"])==3
+    assert {p.name for p in set((tmp_path/"sessions").iterdir())-existing}==set(details["completed_sessions"])
+    assert ledger.snapshot()==before
