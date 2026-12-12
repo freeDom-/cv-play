@@ -103,3 +103,48 @@ def test_refusal_precedes_model_configuration_and_native_input(tmp_path,monkeypa
 def test_invalid_policy_limits(tmp_path,quota,reserve):
     with pytest.raises(ValueError,match="admission limits"):
         LiveRecordingAdmission(tmp_path,quota_mib=quota,min_free_mib=reserve)
+
+
+def test_quota_ignores_unrelated_profile_and_counts_links(tmp_path, monkeypatch):
+    import os
+    app = Application(tmp_path)
+    try:
+        _, root = profile(app)
+        other = tmp_path / "profiles" / ("f" * 32) / "sessions"
+        other.mkdir(parents=True)
+        for i in range(10):
+            (other / str(i)).touch()
+        monkeypatch.setattr(live_storage_admission, "MAX_FILES", 4)
+        monkeypatch.setattr(live_storage_admission.shutil, "disk_usage",
+                            lambda path: SimpleNamespace(free=1024*MIB))
+        name = "a" * 64 + ".png"
+        first = root / "sessions" / ("b" * 32) / name
+        second = root / "sessions" / ("c" * 32) / name
+        first.parent.mkdir(parents=True)
+        second.parent.mkdir()
+        first.write_bytes(b"abc")
+        os.link(first, second)
+        policy = LiveRecordingAdmission(tmp_path, quota_mib=65, min_free_mib=0)
+        assert policy.check(root, "preview")["profile_recording_logical_bytes"] == 6
+        (first.parent / "extra").touch()
+        with pytest.raises(ValueError, match="inventory entry limit"):
+            policy.check(root, "preview")
+    finally:
+        app.close()
+
+
+def test_quota_rejects_nonframe_hardlink(tmp_path, monkeypatch):
+    import os
+    app = Application(tmp_path)
+    try:
+        _, root = profile(app)
+        directory = root / "sessions"
+        directory.mkdir()
+        original = directory / "events.jsonl"
+        original.touch()
+        os.link(original, directory / "alias")
+        policy = LiveRecordingAdmission(tmp_path, quota_mib=65, min_free_mib=0)
+        with pytest.raises(ValueError, match="Unsupported profile recording member"):
+            policy.check(root, "preview")
+    finally:
+        app.close()
