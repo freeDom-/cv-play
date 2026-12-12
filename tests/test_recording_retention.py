@@ -9,9 +9,9 @@ from test_app_service import running,request
 import json
 
 
-def test_storage_unique_bytes_and_retention_are_read_only(tmp_path):
+def test_storage_unique_bytes_and_retention_are_read_only(tmp_path,monkeypatch):
     root=tmp_path/"workspace"
-    files,incomplete,obs=setup(root)
+    files,incomplete,obs=setup(root,monkeypatch)
     before=usage(root)
     assert before["frame_files"]==4 and before["frame_logical_bytes"]==4*len(obs.png)
     apply(root,confirm=dedup_plan(root)["plan"])
