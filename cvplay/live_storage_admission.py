@@ -66,11 +66,16 @@ class LiveRecordingAdmission:
                 type(episodes) is not int or not 1<=episodes<=8 or
                 (mode not in ("continuous","learn","evaluate") and episodes!=1)):
             raise ValueError("Invalid Live Play storage admission request")
+        return self.check_recordings(profile_root,episodes*(2 if mode=="evaluate" else 1))
+
+    def check_recordings(self,profile_root,sessions):
+        """Check the exact remaining count, including an odd number of paired arms."""
+        if type(sessions) is not int or not 1<=sessions<=16:
+            raise ValueError("Invalid remaining recording count")
         profile_root=Path(profile_root)
         if profile_root.parent!=self.root/"profiles":
             raise ValueError("Cannot verify Live Play storage")
         directory=profile_root/"sessions"
-        sessions=episodes*(2 if mode=="evaluate" else 1)
         budget=sessions*DEFAULT_RECORDING_BYTES
         logical=None
         try:
@@ -99,3 +104,27 @@ class LiveRecordingAdmission:
         return dict(self.describe(),requested_recordings=sessions,
                     requested_recording_budget_bytes=budget,profile_recording_logical_bytes=logical,
                     observed_free_bytes=free)
+
+
+def batch_boundary(admission,remaining,stopping,*,completed_sessions,actions,completed_pairs=None):
+    """Check before a new recording, with cancellation taking precedence.
+
+    A refusal is a failed job, not an incomplete trajectory: no new recording
+    exists. Completed session identifiers remain available for inspection.
+    """
+    if stopping():
+        return False
+    if admission is not None:
+        try:
+            admission(remaining)
+        except ValueError as exc:
+            if stopping():
+                return False
+            exc._cvplay_live_progress=dict(stage="recording_admission",actions=actions,
+                recording_complete=True,native_delivery_verified=False,
+                completed_sessions=list(completed_sessions),remaining_recordings=remaining)
+            if completed_pairs is not None:
+                exc._cvplay_live_progress["completed_pairs"]=completed_pairs
+                exc._cvplay_live_progress["holdout_evaluated"]=False
+            raise
+    return not stopping()
