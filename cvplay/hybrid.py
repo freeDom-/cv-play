@@ -358,6 +358,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                 recording.event("action_result",step=generation-1,
                                                 after=recording.frame(after),reward=outcome.reward,
                                                 reward_source="native",terminal=terminal,
+                                                reward_known=outcome.reward is not None,
+                                                reward_authority="environment_outcome" if outcome.reward is not None else "unknown",
+                                                learning_staged=reward_policy is not None and not reward_policy.frozen and outcome.reward is not None,
                                                 geometry=after.geometry)
                                 if model_history:
                                     changed=check.digest!=after.digest

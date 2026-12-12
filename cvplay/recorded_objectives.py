@@ -146,22 +146,40 @@ def _dataset(root, sessions, *, operator_contexts=None):
                 any(type(e) is not dict or type(e.get("event")) is not str for e in events)
                 or events[0]["event"] != "session_start"
                 or sum(e["event"] == "session_start" for e in events) != 1
-                or events[1]["event"] != "configuration"
                 or sum(e["event"] == "configuration" for e in events) != 1
                 or events[-1]["event"] != "session_end"
                 or sum(e["event"] == "session_end" for e in events) != 1
-                or any(e["event"] == "session_error" for e in events)):
+                or any(e["event"] in ("session_error","action_skipped") for e in events)):
             raise ValueError("Expected complete engine recording")
+        config_index=1
+        if events[1]["event"]=="session_context":
+            context=events[1]
+            if type(context.get("schema_version")) is not int or context["schema_version"]!=2:
+                raise ValueError("Unsupported recording context")
+            config_index+=1
+            if events[config_index]["event"]=="native_target":
+                target=events[config_index].get("target_window")
+                expected=context.get("target_window")
+                if (context.get("environment")!="windows" or type(target) is not dict or type(expected) is not dict
+                        or target.get("hwnd")!=expected.get("hwnd")
+                        or any(expected.get(k) is not None and expected[k]!=target.get(k) for k in ("tid","pid"))):
+                    raise ValueError("Invalid native target recording context")
+                config_index+=1
+        if (config_index>=len(events)-1 or events[config_index]["event"]!="configuration"
+                or sum(e["event"]=="session_context" for e in events)!=(1 if config_index>1 else 0)
+                or sum(e["event"]=="native_target" for e in events)!=(1 if config_index==3 else 0)):
+            raise ValueError("Expected complete engine recording")
+        config=events[config_index]
         times = [_time(event.get("elapsed")) for event in events]
         if any(a > b for a, b in zip(times, times[1:])):
             raise ValueError("Recording timestamps out of order")
-        if operator_contexts is not None and (events[1].get("mode") != "operator-visual-demo"
-                or events[1].get("operator_demonstration") != operator_contexts.get(ident)
-                or events[1].get("learn") is not False or events[1].get("objective") is not None
-                or events[1].get("tool") is not None or events[1].get("skills") != []
-                or events[1].get("temporal_samples") != 0 or events[1].get("plan") is not None):
+        if operator_contexts is not None and (config.get("mode") != "operator-visual-demo"
+                or config.get("operator_demonstration") != operator_contexts.get(ident)
+                or config.get("learn") is not False or config.get("objective") is not None
+                or config.get("tool") is not None or config.get("skills") != []
+                or config.get("temporal_samples") != 0 or config.get("plan") is not None):
             raise ValueError("Recording is not an explicit operator demonstration")
-        caps = _caps(events[1].get("action_capabilities"))
+        caps = _caps(config.get("action_capabilities"))
         if capabilities is None:
             capabilities = caps.describe()
         if caps.describe() != capabilities:
@@ -191,7 +209,7 @@ def _dataset(root, sessions, *, operator_contexts=None):
         initial, pending, last_terminal, step = False, None, False, 0
         passive = 0
         key = None
-        for event in events[2:-1]:
+        for event in events[config_index+1:-1]:
             kind = event["event"]
             if kind == "initial_observation":
                 if initial or pending is not None or step or type(event.get("terminal")) is not bool:
