@@ -40,6 +40,9 @@ jobs:
                       "holdout": row["holdout"]["summary"]}
                       for name, row in result["games"].items()}}, indent=2))
           PY
+      - name: Measured frozen Live Play learning holdout
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        run: python -m pytest -q -s tests/test_live_learning_evaluation.py
       - name: Local system qualification
         if: matrix.python == '3.11'
         run: python -m cvplay.cli system-qualify
