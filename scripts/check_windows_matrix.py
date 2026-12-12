@@ -59,6 +59,21 @@ def check_matrix(reports):
                 or report.get("expected_monitor")!=monitor_name):
             rejected+=1
             continue
+        if scope:
+            dispatch=report.get("dispatch")
+            names=("tap","hold","chord","click","scroll","drag","pointer_only_click","pointer_only_drag")
+            if type(dispatch) is not dict or set(dispatch)!=set(names):
+                rejected+=1
+                continue
+            if any(type(dispatch[n]) is not dict or dispatch[n].get("completed") is not True
+                   or type(dispatch[n].get("accepted_events")) is not int
+                   or dispatch[n]["accepted_events"]<=0 or dispatch[n].get("rejected_events")!=0
+                   or (n.startswith("pointer_only") and dispatch[n]["accepted_events"]!=2) for n in names):
+                rejected+=1
+                continue
+        elif "dispatch" in report:
+            rejected+=1
+            continue
         versions.add(version)
         builds.add(build)
         valid.add((dpi,monitor_name,"input" if scope else "capture"))
