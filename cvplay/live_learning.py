@@ -355,3 +355,18 @@ def read_summary(db,game,caps):
         return None
     scope=canonical(dict(version=1,game=game,capabilities=caps.describe()))
     return _snapshot(db,scope,caps)[1]
+
+
+def read_overview(db,game,caps):
+    """Read-only bounded hypothesis detail, never a playable catalog."""
+    if game=="windows" or not set(caps.extended)&{"click","drag"}:
+        return None,[]
+    scope=canonical(dict(version=1,game=game,capabilities=caps.describe()))
+    rows,summary=_snapshot(db,scope,caps)
+    counts,seeds=_counts(rows)
+    def qualified(key):
+        return len(seeds[key])>=MIN_POSITIVE and not counts[key]["nonpositive"]
+    ordered=sorted(counts,key=lambda k:(not qualified(k),-counts[k]["positive"],-counts[k]["nonpositive"],k))[:32]
+    return summary,[dict(context=json.loads(key[0]),rule=json.loads(key[1]),positive=counts[key]["positive"],
+                nonpositive=counts[key]["nonpositive"],positive_seeds=len(seeds[key]),qualified=qualified(key),
+                authority="offline-hypothesis",promotion=False) for key in ordered]

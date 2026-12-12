@@ -1,0 +1,22 @@
+# Persistent offline Live Play learning
+
+This opt-in workflow is limited to registered resettable offline pointer fixtures. It does not learn from native Windows captures, visual changes alone, unknown rewards, or remote model hypotheses. The original exploration and catalog modes remain unchanged.
+
+## Dashboard
+
+Create a registered pointer profile (Moving Puzzle is the initial benchmark). In Live gameplay select **Learn offline**, choose duration, episode and action budgets, and authorize both the session and persistent learning. Every run reserves new training seeds. The learner observes visual regions, compares relative action hypotheses by recorded reward, and reuses positive nonconflicting hypotheses. A bounded completed episode is committed atomically only after paired recorded frames and native outcomes match. Cancelled or incomplete episodes are not committed. Cancellation before the atomic evidence transaction leaves raw recordings only; already committed episodes remain durable. No champion or reviewed catalog changes.
+
+Select **Evaluate frozen offline learning** separately, choose paired episodes and a per-arm action budget, and authorize evaluation. The original novelty explorer and frozen relative policy receive the same held-out initial states; each arm has a ten-second and action cap. Reports show actual actions, rewards, terminal coverage, abstentions, per-family success and paired deltas. Knowledge & replay shows the separate ledger and raw logs; candidate counts are not promoted skills. The bounded hypothesis inspector shows the region context, rule, reward counts and distinct positive seeds; there is no automatic conversion to a reviewed catalog because that would discard the context guard.
+
+## CLI
+
+```bash
+cv-play --profile data/moving-live learn-live-offline --game moving --authorize --authorize-learning --seconds 60 --episodes 6 --max-actions 96
+cv-play --profile data/moving-live evaluate-live-offline --game moving --authorize --episodes 8 --steps 24
+```
+
+Training seeds start at 300000000 and advance durably within the workflow; held-out seeds are 700000000–700000007. Other independently controlled workflows may use their own seed allocations. Do not select or tune a policy against this holdout and then present repeated evaluation as independent evidence. The snapshot is frozen and evidence changes during evaluation invalidate the report. Exact training-frame overlap is reported separately from seed disjointness; the moving acceptance gate also requires successful click and drag actions on unseen frame hashes.
+
+The learner uses quantized visual-region colors and relative locations, not the fixture's hidden game state, reward labels or fixed coordinates. Ambiguous regions cause abstention. Positive outcomes on at least two distinct training seeds without a nonpositive outcome qualify a rule for frozen testing, not automatic promotion. Unknown reward stops learning. Native reward in this document means a registered fixture's explicit numeric outcome, not verified delivery to arbitrary Windows games. Raw recordings, staged/committed evidence, qualified hypotheses and reviewed champion skills are separate.
+
+Moving fixture provisional targets: positive actions >=90%, click >=95%, drag >=90%, mean reward >=0.80 and terminal rate >=90%. A historical dashboard archive achieved 10.67% positive actions but was not a paired benchmark. Actual measured CI results remain pending.
