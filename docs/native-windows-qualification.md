@@ -63,7 +63,7 @@ release gate.
 6. If desired, separately authorize the dashboard synthetic model check and
    then a short model-assisted session with the configured endpoint. Do not
    upload credentials. Capture-only and catalog-only require zero model
-   requests. Animated states may still abstain under exact recapture checks.
+   requests. Animated gameplay still uses exact recapture checks. Phase 3 adds an explicitly selected menu-only left-click guard for tiny changes at the outer 5% of the image (at most 0.5% of pixels, with exact interior pixels). This is an experimental visual heuristic, not semantic equivalence. Test exact mode first; never interpret an abstention as confirmed gameplay entry.
 
 Save the JSON reports (for example via PowerShell):
 

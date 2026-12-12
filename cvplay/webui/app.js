@@ -741,6 +741,9 @@ function liveModeChanged(){
     const menu=mode==="model"&&$("live-model-intent").value==="menu";
     $("catalog-options").hidden=(mode!=="play"&&mode!=="model"&&!continuous)||menu;
     $("model-live-options").hidden=mode!=="model";
+    $("menu-guard-options").hidden=!menu;$("live-menu-guard").disabled=!menu;
+    if(!menu)$("live-menu-guard").checked=false;
+    $("live-request-timeout").disabled=mode!=="model";
     $("live-model-requests").disabled=mode!=="model";$("live-model-intent").disabled=mode!=="model";
     const model=managedProfiles.find(p=>p.id===$("live-profile").value)?.model;
     $("live-model-summary").textContent=model?model.model+" · "+model.endpoint+" · thinking: "+model.reasoning_effort:"Save model settings in Game library first.";
@@ -779,6 +782,7 @@ $("refresh-live").addEventListener("click",guard(refreshLive));
 $("live-profile").addEventListener("change",liveProfileChanged);
 $("live-mode").addEventListener("change",liveModeChanged);
 $("live-model-intent").addEventListener("change",liveModeChanged);
+for(const id of ["live-request-timeout","live-menu-guard"]){$(id).addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});}
 $("list-windows").addEventListener("click",guard(async()=>{
     liveWindows=await api("live/windows");$("window").replaceChildren();
     for(const row of liveWindows){const option=document.createElement("option");option.value=row.hwnd;option.textContent=row.title+" · "+row.hwnd;$("window").append(option);}
@@ -799,6 +803,10 @@ $("live-form").addEventListener("submit",guard(async()=>{
         if(!profile.model)throw Error("Save model settings first.");
         if(!$("live-authorize-model").checked)throw Error("Authorize screenshot/model requests separately.");
         body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);body.model_target=profile.model;body.model_intent=intent;
+        if($("live-request-timeout").value||$("live-menu-guard").checked){
+            body.reasoning_options={timeout:Number($("live-request-timeout").value||8),revalidation:$("live-menu-guard").checked?"guarded_menu_edges":"exact"};
+            if(body.seconds<body.reasoning_options.timeout+3)throw Error("Increase session duration for the selected model wait budget.");
+        }
     }
     if(mode==="explore"&&profile.game==="windows")body.exploration_options={stagnation_limit:Number($("live-stagnation").value),settle_ms:Number($("live-settle").value)};
     if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
@@ -833,6 +841,7 @@ async function pollLive(){
         }
         if(progress.execution){
             const e=progress.execution;
+            if(e.stale_reasons)$("live-reasoning").textContent+=" · stale: "+JSON.stringify(e.stale_reasons)+" · revalidated: "+JSON.stringify(e.revalidated);
             if(e.native_dispatch)$("live-input").textContent="OS events accepted: "+e.native_dispatch.accepted_events+"/"+e.native_dispatch.attempted_events+" · game delivery unverified";
             if(e.elapsed_seconds!==undefined)$("live-execution").textContent=e.elapsed_seconds+" s · local "+e.local_actions+" · model "+e.reasoning_actions+" · stale "+e.stale_skips+" · reward "+(e.reward??"unknown")+" · last "+(e.last_action?e.last_action.source+" "+JSON.stringify(e.last_action.action):"none")+" · no automatic promotion";
         }
@@ -847,7 +856,7 @@ async function pollLive(){
             $("live-frame").src=url;$("live-frame").hidden=false;$("live-placeholder").hidden=true;
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
-        if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions;
+        if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions+(row.result.stale_reasons?" · stale: "+JSON.stringify(row.result.stale_reasons)+" · revalidated: "+JSON.stringify(row.result.revalidated):"");
         const finalCapture=row.failure?.capture||row.result?.capture;
         if(finalCapture?.quality?.suspect)$("live-capture").textContent="SUSPECT: "+finalCapture.quality.reason+" · "+finalCapture.backend;
         const dispatch=row.failure?.native_dispatch||row.result?.native_dispatch;

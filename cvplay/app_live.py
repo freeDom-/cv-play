@@ -35,8 +35,8 @@ def catalog_report(mode,report):
         report["diagnostic"]="No catalog action was dispatched. Check that the visible game state matches a reviewed skill and remains fresh."
     if mode=="model" and report.get("stop")=="model abstained":
         report["diagnostic"]="Model abstained; the visible goal may be reached or the next action uncertain. Gameplay entry is not independently verified."
-    if mode=="model" and report.get("actions")==0 and report.get("stop") in ("deadline","reasoning budget"):
-        report["diagnostic"]="No model or catalog action was dispatched. Check model response status, request budget and frame freshness."
+    if mode=="model" and report.get("actions")==0 and report.get("stop") in ("deadline","reasoning budget","insufficient time for model request"):
+        report["diagnostic"]="No model or catalog action was dispatched. Check model response status, request budget, remaining session time and frame freshness."
     return report
 
 
@@ -109,7 +109,7 @@ class LiveDashboard:
         if type(body) is not dict:
             raise ValueError("Invalid supervised session")
         options=body.get("exploration_options")
-        fields=set(body)-{"exploration_options","model_intent"}
+        fields=set(body)-{"exploration_options","model_intent","reasoning_options"}
         if fields not in (required,required|{"episodes","actions"},required|model_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
@@ -118,6 +118,17 @@ class LiveDashboard:
         intent=body.get("model_intent","play")
         if ("model_intent" in body and not assisted) or type(intent) is not str or intent not in ("play","menu"):
             raise ValueError("Invalid live model intent")
+        reasoning_options=body.get("reasoning_options")
+        timeout=8
+        revalidation="exact"
+        if "reasoning_options" in body:
+            if (not assisted or type(reasoning_options) is not dict or set(reasoning_options)!={"timeout","revalidation"} or
+                    type(reasoning_options["timeout"]) is not int or not 5<=reasoning_options["timeout"]<=15 or
+                    reasoning_options["revalidation"] not in ("exact","guarded_menu_edges") or
+                    (reasoning_options["revalidation"]!="exact" and intent!="menu")):
+                raise ValueError("Invalid live reasoning options")
+            timeout=reasoning_options["timeout"]
+            revalidation=reasoning_options["revalidation"]
         if intent=="menu" and body.get("catalog")!=[]:
             raise ValueError("Menu navigation uses model proposals, not a catalog")
         if assisted!=(fields==required|model_fields):
@@ -133,12 +144,19 @@ class LiveDashboard:
                 type(body["authorize"]) is not bool or not body["authorize"] or
                 type(body["catalog"]) is not list or len(body["catalog"])>32):
             raise ValueError("Explicit supervised session authorization and limits required")
+        if reasoning_options is not None and seconds<timeout+3:
+            raise ValueError("Session duration is too short for the selected model wait budget")
         if continuous:
             from .continuous_play import validate_limits
             validate_limits(seconds,body["episodes"],body["actions"])
         with self.jobs.idle():
             info,profile=self.profiles.open(body["profile"])
             caps=parse_caps({key:info["capabilities"][key] for key in ("keys","extended","buttons")})
+            left_click="click" in caps.extended and "left" in caps.buttons
+            if intent=="menu" and not (caps.keys or left_click):
+                raise ValueError("Menu navigation requires authorized keys or left click")
+            if revalidation=="guarded_menu_edges" and not left_click:
+                raise ValueError("Guarded menu revalidation requires authorized left click")
             native=info["game"]=="windows"
             if "exploration_options" in body and (not native or mode!="explore" or type(options) is not dict or
                     set(options)!={"stagnation_limit","settle_ms"} or type(options["stagnation_limit"]) is not int or
@@ -156,7 +174,7 @@ class LiveDashboard:
                 raise ValueError("Offline sessions do not accept native windows")
             model=None
             if assisted:
-                model=self.profiles.authorized_model(body["profile"],body["model_target"],body["max_requests"])
+                model=self.profiles.authorized_model(body["profile"],body["model_target"],body["max_requests"],request_timeout=timeout)
             skills=()
             if mode in ("preview","explore"):
                 if body["catalog"]:
@@ -178,8 +196,9 @@ class LiveDashboard:
                 extra={"status":preview.status}
                 max_requests=body["max_requests"] if assisted else 0
                 if assisted:
-                    extra.update(max_reasoning_age_ms=12000,reasoning_join_timeout=12,settle_ms=150 if intent=="menu" else 0,
-                                 model_history=True,fallback_after=2 if intent=="play" else 0)
+                    extra.update(max_reasoning_age_ms=(timeout+4)*1000,reasoning_join_timeout=timeout+4,settle_ms=150 if intent=="menu" else 0,
+                                 model_history=True,fallback_after=2 if intent=="play" else 0,
+                                 revalidation=revalidation,request_window_ms=(timeout+2)*1000 if reasoning_options is not None else 0)
                 def decide(obs,history=None):
                     if model is None or model.calls>=model.max_calls:
                         return None
@@ -243,6 +262,8 @@ class LiveDashboard:
                     metadata=context(environment=info["game"],workflow="dashboard",mode=mode,network_authorized=assisted,model=model)
                     if assisted:
                         metadata["model_intent"]=intent
+                        metadata["revalidation"]=revalidation
+                        metadata["request_window_ms"]=extra["request_window_ms"]
                     recording.event("session_context",**metadata)
                     handed_off=True
                     report=run_hybrid(env,skills,decide,seconds=seconds,max_requests=max_requests,
