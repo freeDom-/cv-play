@@ -67,7 +67,7 @@ def test_recording_failure_stops_hybrid_input_and_closes(tmp_path, monkeypatch, 
     write = Recording._write_all
 
     def fail(handle, data):
-        if (after_dispatch and env.actions and data.startswith(b"\\x89PNG")) or (
+        if (after_dispatch and env.actions and data.startswith(bytes.fromhex("89504e47"))) or (
                 not after_dispatch and b'"event":"action_request"' in data):
             handle.write(data[:5])
             raise OSError(errno.ENOSPC, "full")
