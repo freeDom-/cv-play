@@ -103,6 +103,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
     or automatic promotion; caller must use a trusted callback. Optional recording
     and visual proxy diagnostics are owner-thread only.
     """
+    from .session_telemetry import SessionTelemetry
+    telemetry=SessionTelemetry()
     worker = None
     stage="scheduler_setup"
     primary_error=None
@@ -220,13 +222,13 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             tick_start = time.monotonic()
             ticks += 1
             stage="capture"
-            frame = mailbox.publish(env.observe())
+            frame = mailbox.publish(telemetry.timed("capture",env.observe))
             if status is not None:
                 status(elapsed_seconds=round(time.monotonic()-start,3),ticks=ticks,actions=generation,
                        local_actions=local_actions,reasoning_actions=reasoning_actions,
                        reasoning_requests=worker.requests,request_budget=max_requests,
                        stale_skips=stale,conflicts=conflicts,reward=reward if known else None,
-                       last_action=last_action,automatic_promotion=False,
+                       last_action=last_action,automatic_promotion=False,session_telemetry=telemetry.describe(),
                        **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,"repeat_refusals":repeat_refusals,
                            "stale_reasons":dict(stale_reasons),"revalidated":dict(revalidated),
                            "insufficient_time":insufficient_time} if model_history else {}),
@@ -293,7 +295,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             if candidate is not None:
                 if not stopping():
                     stage="recapture"
-                    check = mailbox.publish(env.observe())
+                    check = mailbox.publish(telemetry.timed("recapture",env.observe))
                     reason,validation=mismatch(candidate,check,reasoning=local is None,allow_guard=local is None)
                     if reason is None and local is None and revalidation=="guarded_menu_edges":
                         intermediate=match_observation(frame.observation,check.observation,candidate.action,guarded=True)
@@ -314,6 +316,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                             key=candidate.action.key,action=action_dict(candidate.action),
                                             source="exploration" if local_policy is not None else "skill" if local is not None else "model",
                                             geometry=check.observation.geometry,
+                                            **({"decision_policy":"frozen_reward" if reward_policy.frozen else "reward_learning"} if reward_policy is not None else {}),
                                             **({"model_revalidation":validation} if local is None and model_history else {}))
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
@@ -324,7 +327,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                 proposal_ages.append((now-candidate.frame.observation.captured_at)*1000)
                             stage="dispatch"
                             try:
-                                outcome = env.act(candidate.action)
+                                outcome = telemetry.timed("dispatch",lambda:env.act(candidate.action))
                             finally:
                                 dispatch=getattr(env,"dispatch_diagnostics",lambda:None)()
                                 if dispatch is not None:
@@ -340,6 +343,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                 revalidated[validation]+=1
                             last_action=dict(action=action_dict(candidate.action),
                                 source="exploration" if local_policy is not None else "skill" if local is not None else "model")
+                            telemetry.action("frozen_reward" if reward_policy is not None and reward_policy.frozen else
+                                             "reward_learning" if reward_policy is not None else last_action["source"],outcome)
                             if local is not None:
                                 local_actions += 1
                             else:
@@ -354,13 +359,15 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                     settle_until=min(deadline,time.monotonic()+settle_ms/1000)
                                     while time.monotonic()<settle_until and not stopping():
                                         time.sleep(min(.02,max(0,settle_until-time.monotonic())))
-                                after = mailbox.publish(env.observe()).observation
+                                after = mailbox.publish(telemetry.timed("post_capture",env.observe)).observation
+                                telemetry.effect(check.observation,after)
                                 recording.event("action_result",step=generation-1,
                                                 after=recording.frame(after),reward=outcome.reward,
                                                 reward_source="native",terminal=terminal,
                                                 reward_known=outcome.reward is not None,
                                                 reward_authority="environment_outcome" if outcome.reward is not None else "unknown",
                                                 learning_staged=reward_policy is not None and not reward_policy.frozen and outcome.reward is not None,
+                                                frame_changed=check.digest!=after.digest,visual_causal=False,
                                                 geometry=after.geometry)
                                 if model_history:
                                     changed=check.digest!=after.digest
@@ -417,7 +424,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     reasoning_actions=reasoning_actions,reasoning_requests=worker.requests,
                     ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
                     reward=reward if known else None,stop=stop,
-                    elapsed_seconds=time.monotonic()-start,promotion=False,
+                    elapsed_seconds=time.monotonic()-start,promotion=False,session_telemetry=telemetry.describe(),
                     **({"native_dispatch":native_dispatch} if native_dispatch is not None else {}),
                     **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,"repeat_refusals":repeat_refusals,
                         "stale_reasons":dict(stale_reasons),"revalidated":dict(revalidated),
