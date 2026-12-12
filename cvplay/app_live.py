@@ -244,6 +244,8 @@ class LiveDashboard:
                         return model.decide_menu(obs,caps,history or []).action
                     return (model.decide_action(obs,caps,history or [],GOALS[info["game"]]) if caps.extended else
                             model.decide(obs,caps.keys,history or [],GOALS[info["game"]])).action
+                def remaining_admission(count):
+                    return self.storage_admission.check_recordings(profile.root,count)
                 if learning:
                     from .live_learning_run import run
                     current={"episode":1,"learning":None}
@@ -253,11 +255,11 @@ class LiveDashboard:
                     preview=Preview(lambda **values:progress(episode=current["episode"],learning=current["learning"],**values))
                     return run(profile,info["game"],authorize=True,authorize_learning=True,seconds=seconds,
                                episodes=body["episodes"],actions=body["actions"],cancelled=stop.is_set,
-                               preview=preview,progress=learning_progress,workflow="dashboard")
+                               preview=preview,progress=learning_progress,workflow="dashboard",admission=remaining_admission)
                 if evaluating:
                     from .live_learning_evaluation import evaluate
                     return evaluate(profile,info["game"],authorize=True,episodes=body["episodes"],steps=body["steps"],
-                                    cancelled=stop.is_set,progress=progress,workflow="dashboard")
+                                    cancelled=stop.is_set,progress=progress,workflow="dashboard",admission=remaining_admission)
                 if continuous:
                     from .continuous_play import run
                     current={"episode":1}
@@ -267,7 +269,7 @@ class LiveDashboard:
                     preview=Preview(lambda **values:progress(episode=current["episode"],**values))
                     return run(profile,info["game"],authorize=True,seconds=seconds,
                                episodes=body["episodes"],actions=body["actions"],
-                               skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress,workflow="dashboard")
+                               skills=skills,cancelled=stop.is_set,preview=preview,progress=continuous_progress,workflow="dashboard",admission=remaining_admission)
                 if mode=="explore":
                     from .visual_exploration import VisualExplorer
                     if native:
