@@ -724,7 +724,10 @@ function liveProfileChanged(){
     $("list-windows").disabled=!liveEnabled||!!liveJob;
     $("live-capabilities").textContent=profile?JSON.stringify(profile.capabilities):"Create a game profile first.";
     $("live-start").disabled=!profile||!!liveJob||liveStarting||(native&&!liveEnabled);
-    const unsupported=native&&(!profile.capabilities.keys.length||profile.capabilities.extended.length||profile.capabilities.buttons.length||profile.capabilities.keys.includes("f12"));
+    const unsupported=native&&(!profile.capabilities.keys.length||profile.capabilities.extended.some(k=>k!=="hold")||profile.capabilities.buttons.length||profile.capabilities.keys.includes("f12"));
+    const canLearn=!!profile&&!native&&profile.capabilities.extended.some(k=>k==="click"||k==="drag");
+    for(const mode of ["learn","evaluate"])$("live-mode").querySelector('option[value="'+mode+'"]').disabled=!canLearn;
+    if(!canLearn&&["learn","evaluate"].includes($("live-mode").value))$("live-mode").value="preview";
     $("live-mode").querySelector('option[value="explore"]').disabled=!!unsupported;
     $("live-mode").querySelector('option[value="continuous"]').disabled=!!native;
     if((unsupported&&$("live-mode").value==="explore")||(native&&$("live-mode").value==="continuous"))$("live-mode").value="preview";
@@ -737,7 +740,7 @@ function liveProfileChanged(){
     $("live-profile").disabled=!!liveJob||liveStarting;$("live-mode").disabled=!!liveJob||liveStarting;
 }
 function liveModeChanged(){
-    const mode=$("live-mode").value,continuous=mode==="continuous";
+    const mode=$("live-mode").value,continuous=mode==="continuous",learning=mode==="learn",evaluating=mode==="evaluate";
     const menu=mode==="model"&&$("live-model-intent").value==="menu";
     $("catalog-options").hidden=(mode!=="play"&&mode!=="model"&&!continuous)||menu;
     $("model-live-options").hidden=mode!=="model";
@@ -748,14 +751,18 @@ function liveModeChanged(){
     const model=managedProfiles.find(p=>p.id===$("live-profile").value)?.model;
     $("live-model-summary").textContent=model?model.model+" · "+model.endpoint+" · thinking: "+model.reasoning_effort:"Save model settings in Game library first.";
     $("live-authorize-model").checked=false;
-    $("continuous-options").hidden=!continuous;
-    $("live-episodes").disabled=!continuous;$("live-actions").disabled=!continuous;
+    $("continuous-options").hidden=!(continuous||learning);
+    $("live-episodes").disabled=!(continuous||learning);$("live-actions").disabled=!(continuous||learning);
+    $("learning-live-options").hidden=!learning;$("live-authorize-learning").disabled=!learning;$("live-authorize-learning").checked=false;
+    $("holdout-live-options").hidden=!evaluating;$("live-authorize-evaluation").disabled=!evaluating;$("live-authorize-evaluation").checked=false;
+    $("live-holdout-episodes").disabled=!evaluating;$("live-holdout-steps").disabled=!evaluating;
+    $("live-duration-label").hidden=evaluating;$("live-seconds").disabled=evaluating;
     $("exploration-options").hidden=mode!=="explore";
     const nativeExplore=mode==="explore"&&managedProfiles.find(p=>p.id===$("live-profile").value)?.game==="windows";
     $("native-exploration-options").hidden=!nativeExplore;
     $("live-stagnation").disabled=!nativeExplore;$("live-settle").disabled=!nativeExplore;
-    $("live-seconds").max=continuous?120:30;
-    if(!continuous&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
+    $("live-seconds").max=continuous||learning?120:30;
+    if(!continuous&&!learning&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
     $("live-authorize").checked=false;
 }
 function clearPreview(){
@@ -772,7 +779,7 @@ async function refreshLive(){
         if(liveJob){await pollLive();return;}
         if(status.active_job){
             const row=await api("jobs/"+status.active_job);
-            if(["native-preview","native-play","native-explore","native-model","offline-preview","offline-play","offline-explore","offline-continuous","offline-model"].includes(row.kind)){
+            if(["native-preview","native-play","native-explore","native-model","offline-preview","offline-play","offline-explore","offline-continuous","offline-model","offline-learn","offline-evaluate"].includes(row.kind)){
                 liveJob=row.id;liveSequence=0;await pollLive();
             }
         }
@@ -809,9 +816,11 @@ $("live-form").addEventListener("submit",guard(async()=>{
         }
     }
     if(mode==="explore"&&profile.game==="windows")body.exploration_options={stagnation_limit:Number($("live-stagnation").value),settle_ms:Number($("live-settle").value)};
-    if(mode==="continuous"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
+    if(mode==="continuous"||mode==="learn"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
+    if(mode==="learn"){if(!$("live-authorize-learning").checked)throw Error("Authorize persistent offline learning separately.");body.authorize_learning=true;}
+    if(mode==="evaluate"){if(!$("live-authorize-evaluation").checked)throw Error("Authorize frozen holdout separately.");body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
-    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";
+    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";
     try{
         const row=await api("live/start",body);
         $("live-authorize").checked=false;$("live-authorize-model").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
@@ -834,6 +843,8 @@ async function pollLive(){
         const row=await api("jobs/"+id);
         if(generation!==liveGeneration||id!==liveJob)return;
         const progress=row.progress||{};
+        if(progress.learning){const l=progress.learning;$("live-learning-progress").textContent=l.trials+" committed trials · "+l.positive+" positive · "+l.qualified_rules+" repeated nonconflicting rules";}
+        if(progress.arm)$("live-learning-progress").textContent="Paired holdout: episode "+progress.episode+" · "+progress.arm;
         if(progress.reasoning)$("live-reasoning").textContent="Model requests: "+progress.reasoning.http_requests+"/"+progress.reasoning.budget+" · decisions: "+progress.reasoning.decisions;
         if(progress.capture){
             const c=progress.capture,q=c.quality;
@@ -857,6 +868,8 @@ async function pollLive(){
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
         if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions+(row.result.stale_reasons?" · stale: "+JSON.stringify(row.result.stale_reasons)+" · revalidated: "+JSON.stringify(row.result.revalidated):"");
+        if(row.result?.learning_after){const l=row.result.learning_after;$("live-learning-progress").textContent=l.trials+" committed trials · "+l.qualified_rules+" repeated nonconflicting rules · no promotion";}
+        if(row.result?.metrics){const m=row.result.metrics;const pct=v=>v==null?"n/a":(100*v).toFixed(1)+"%";$("live-learning-progress").textContent="Frozen "+pct(m.frozen.positive_rate)+" vs exploration "+pct(m.exploration.positive_rate)+" positive actions · "+row.result.completed_pairs+" paired episodes · "+(row.result.moving_acceptance_passed===true?"fixture thresholds passed":row.result.moving_acceptance_passed===false?"fixture thresholds not passed":"no acceptance verdict");}
         const finalCapture=row.failure?.capture||row.result?.capture;
         if(finalCapture?.quality?.suspect)$("live-capture").textContent="SUSPECT: "+finalCapture.quality.reason+" · "+finalCapture.backend;
         const dispatch=row.failure?.native_dispatch||row.result?.native_dispatch;
@@ -904,11 +917,13 @@ async function refreshKnowledge(){
     }
     const versions=$("versions"),candidates=$("candidates"),evidence=$("evidence"),sessions=$("session-list");
     for(const container of [versions,candidates,evidence,sessions])container.replaceChildren();
+    $("knowledge-live-learning").textContent="";
     if(!id){$("knowledge-summary").textContent="Create a profile first.";$("catalog-form").querySelector("button").disabled=true;return;}
     $("catalog-form").querySelector("button").disabled=false;
     const [report,recordings]=await Promise.all([api("profiles/"+id+"/knowledge"),api("profiles/"+id+"/sessions")]);
     if(generation!==knowledgeGeneration)return;
     $("knowledge-summary").textContent="Champion: "+(report.champion===null?"None":"Version "+report.champion)+" · "+report.candidates.length+" recent qualified candidates · "+report.evidence.length+" recent evidence rows";
+    if(report.live_learning){const l=report.live_learning;$("knowledge-live-learning").textContent="Offline live learning: "+l.episodes+" committed episodes · "+l.trials+" trials · "+l.positive+" positive · "+l.nonpositive+" nonpositive · "+l.qualified_rules+" repeated nonconflicting rules · "+l.conflicting_rules+" conflicting rules. Not reviewed champion skills.";}
     if(!report.versions.length)versions.textContent="No policy versions.";
     for(const row of report.versions)versions.append(jobButton("Version "+row.id,"Score "+row.score+" / "+row.baseline,async()=>{
         const result=await api("profiles/"+id+"/versions/"+row.id);

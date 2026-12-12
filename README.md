@@ -530,3 +530,8 @@ See [native experience diagnostics](docs/experience-diagnostics.md), [success-aw
 ### Converting successful experience in v0.19.0
 
 See [successful trajectory corpus](docs/success-corpus.md), [native success conversion](docs/success-conversion.md), [causal replication](docs/causal-replication.md), [hybrid conversion](docs/hybrid-conversion.md), and [conversion validation dashboard](docs/conversion-validation.md). See the [v0.19.0 release notes](docs/releases/v0.19.0.md). See the [v0.20.0 release notes](docs/releases/v0.20.0.md).
+
+
+### Persistent offline Live Play learning (Phase 4)
+
+See [offline Live Play learning](docs/live-learning.md) for the explicit learning and frozen evaluation modes, reward provenance, separate evidence ledger, reproducibility, and limits.

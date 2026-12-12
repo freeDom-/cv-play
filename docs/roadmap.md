@@ -724,3 +724,15 @@ This supersedes the earlier learning-first and Windows-only sequencing. Prioriti
 - #141 archives profile metadata transactionally without deleting or moving files; restore is explicit. Active or claimed jobs prevent removal.
 
 The December 11 dashboard test archive found zero model requests, idle sessions, unusable capture and no native delivery evidence. The apparent F04 profile/window mismatch was an intentional user test, not a confirmed defect; explicit window identity guards remain mandatory. Phase 1 (#137–142) is merged and CI-qualified. Phase 2 (#143–146) is merged and CI-qualified; actual interactive qualification remains outstanding. Phase 3 (#147–149) is merged and CI-qualified; it adds bounded recovery, menu intent and opt-in peripheral-only menu revalidation. General animated gameplay remains exact-only and unqualified. All changes require dedicated review and seven green CI jobs. Interactive Windows runs must be reported separately from mocked Windows CI. No unattended input, hidden authorization expansion, game protection bypass or policy promotion from visual proxy rewards.
+
+
+## Phase 4 — Measurable offline Live Play learning (#151–154)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #151 | Relative reward statistics | Observed connected visual regions, scoped actions, repeated positive evidence and conflicting outcome rejection; no hardcoded colors or coordinates |
+| #152 | Explicit persistent learning | Completed recorded offline episodes only, fresh seed reservations, shared budgets, cancellation, separate ledger and CLI |
+| #153 | Paired frozen holdout | Disjoint seed range, matched initial frames, verified transition logs, per-kind positive rate, mean reward, terminal coverage and no learning writes |
+| #154 | Dashboard integration | Separate learn/evaluate authorizations, progress, knowledge summary, offline-only scope and integration tests |
+
+Moving fixture historical dashboard archive: 32/300 positive actions (10.67%), mean reward -0.7867; 18/227 clicks and 14/73 drags. This is historical exploratory evidence, not a matched baseline. The new benchmark compares frozen rules to the original novelty explorer at identical holdout seeds and equal per-arm budgets. Targets: >=90% positive actions, >=95% clicks, >=90% drags, mean reward >=0.80 and >=90% terminal coverage. Report actual CI results before claiming success. No holdout updates, native desktop learning, universal generalization or automatic champion promotion. Phase 5 retains storage and telemetry work.

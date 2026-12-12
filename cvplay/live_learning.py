@@ -282,3 +282,30 @@ class LearningLedger:
             db.execute("INSERT INTO live_learning_episodes VALUES (?,?,?,?)",(self.scope,session,seed,policy.actions))
             db.executemany("INSERT INTO live_learning_trials VALUES (?,?,?,?,?,?,?,?,?)",[(session,*r) for r in policy.pending])
         return self.summary()
+
+
+def read_summary(db,game,caps):
+    """Read-only dashboard snapshot; never initialize a ledger on viewing."""
+    if game=="windows" or not set(caps.extended)&{"click","drag"}:
+        return None
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='live_learning_episodes'").fetchone():
+        return dict(episodes=0,trials=0,positive=0,nonpositive=0,contexts=0,hypotheses=0,
+                    qualified_rules=0,conflicting_rules=0,automatic_promotion=False)
+    scope=canonical(dict(version=1,game=game,capabilities=caps.describe()))
+    rows=db.execute("""SELECT CASE WHEN length(t.context)<=2048 THEN t.context END,
+        CASE WHEN length(t.rule)<=4096 THEN t.rule END,t.reward FROM live_learning_trials t
+        JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?
+        ORDER BY e.seed,t.step LIMIT ?""",(scope,MAX_TRIALS+1)).fetchall()
+    if len(rows)>MAX_TRIALS or len({r[0] for r in rows})>MAX_CONTEXTS:
+        raise ValueError("Live learning ledger exceeds limits")
+    for context,rule,reward in rows:
+        _validate_context(context)
+        _validate_rule(rule,caps)
+        if type(reward) not in (int,float) or not math.isfinite(reward) or abs(reward)>1e6:
+            raise ValueError("Invalid stored live learning reward")
+    counts=_counts(rows)
+    episodes=db.execute("SELECT COUNT(*) FROM live_learning_episodes WHERE scope=?",(scope,)).fetchone()[0]
+    return dict(episodes=episodes,trials=len(rows),positive=sum(r[2]>0 for r in rows),
+                nonpositive=sum(r[2]<=0 for r in rows),contexts=len({r[0] for r in rows}),hypotheses=len(counts),
+                qualified_rules=sum(v["positive"]>=MIN_POSITIVE and not v["nonpositive"] for v in counts.values()),
+                conflicting_rules=sum(bool(v["positive"] and v["nonpositive"]) for v in counts.values()),automatic_promotion=False)

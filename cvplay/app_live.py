@@ -106,14 +106,26 @@ class LiveDashboard:
     def start(self,body):
         required={"profile","mode","seconds","window","authorize","catalog"}
         model_fields={"authorize_model","max_requests","model_target"}
+        learn_fields={"episodes","actions","authorize_learning"}
+        evaluation_fields={"episodes","steps","authorize_evaluation"}
         if type(body) is not dict:
             raise ValueError("Invalid supervised session")
         options=body.get("exploration_options")
         fields=set(body)-{"exploration_options","model_intent","reasoning_options"}
-        if fields not in (required,required|{"episodes","actions"},required|model_fields):
+        if fields not in (required,required|{"episodes","actions"},required|model_fields,required|learn_fields,required|evaluation_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
         continuous=mode=="continuous"
+        learning=mode=="learn"
+        evaluating=mode=="evaluate"
+        if learning!=(fields==required|learn_fields) or evaluating!=(fields==required|evaluation_fields):
+            raise ValueError("Invalid live learning fields")
+        if learning and body["authorize_learning"] is not True:
+            raise ValueError("Explicit offline learning authorization required")
+        if evaluating and body["authorize_evaluation"] is not True:
+            raise ValueError("Explicit frozen holdout authorization required")
+        if (learning or evaluating) and body.get("catalog")!=[]:
+            raise ValueError("Learning and holdout do not accept playable catalogs")
         assisted=mode=="model"
         intent=body.get("model_intent","play")
         if ("model_intent" in body and not assisted) or type(intent) is not str or intent not in ("play","menu"):
@@ -139,14 +151,17 @@ class LiveDashboard:
         if continuous!=(fields==required|{"episodes","actions"}):
             raise ValueError("Invalid continuous session fields")
         seconds=body["seconds"]
-        if (type(mode) is not str or mode not in ("preview","play","explore","continuous","model") or
-                type(seconds) is not int or not 1<=seconds<=(120 if continuous else 30) or
+        if (type(mode) is not str or mode not in ("preview","play","explore","continuous","model","learn","evaluate") or
+                type(seconds) is not int or not 1<=seconds<=(120 if continuous or learning else 30) or
                 type(body["authorize"]) is not bool or not body["authorize"] or
                 type(body["catalog"]) is not list or len(body["catalog"])>32):
             raise ValueError("Explicit supervised session authorization and limits required")
         if reasoning_options is not None and seconds<timeout+3:
             raise ValueError("Session duration is too short for the selected model wait budget")
-        if continuous:
+        if evaluating and (seconds!=10 or type(body["episodes"]) is not int or not 1<=body["episodes"]<=8 or
+                type(body["steps"]) is not int or not 1<=body["steps"]<=32):
+            raise ValueError("Invalid live holdout budget")
+        if continuous or learning:
             from .continuous_play import validate_limits
             validate_limits(seconds,body["episodes"],body["actions"])
         with self.jobs.idle():
@@ -158,6 +173,8 @@ class LiveDashboard:
             if revalidation=="guarded_menu_edges" and not left_click:
                 raise ValueError("Guarded menu revalidation requires authorized left click")
             native=info["game"]=="windows"
+            if (learning or evaluating) and (native or not set(caps.extended)&{"click","drag"}):
+                raise ValueError("Live learning requires a registered offline pointer game")
             if "exploration_options" in body and (not native or mode!="explore" or type(options) is not dict or
                     set(options)!={"stagnation_limit","settle_ms"} or type(options["stagnation_limit"]) is not int or
                     not 1<=options["stagnation_limit"]<=32 or type(options["settle_ms"]) is not int or not 0<=options["settle_ms"]<=1000):
@@ -176,7 +193,7 @@ class LiveDashboard:
             if assisted:
                 model=self.profiles.authorized_model(body["profile"],body["model_target"],body["max_requests"],request_timeout=timeout)
             skills=()
-            if mode in ("preview","explore"):
+            if mode in ("preview","explore","learn","evaluate"):
                 if body["catalog"]:
                     raise ValueError("Preview/exploration does not accept a playable catalog")
                 if mode=="explore" and native and (set(caps.extended)-{"hold"} or caps.buttons or not caps.keys or "f12" in caps.keys):
@@ -206,6 +223,20 @@ class LiveDashboard:
                         return model.decide_menu(obs,caps,history or []).action
                     return (model.decide_action(obs,caps,history or [],GOALS[info["game"]]) if caps.extended else
                             model.decide(obs,caps.keys,history or [],GOALS[info["game"]])).action
+                if learning:
+                    from .live_learning_run import run
+                    current={"episode":1,"learning":None}
+                    def learning_progress(**values):
+                        current.update(episode=values["episode"],learning=values["learning"])
+                        progress(**values)
+                    preview=Preview(lambda **values:progress(episode=current["episode"],learning=current["learning"],**values))
+                    return run(profile,info["game"],authorize=True,authorize_learning=True,seconds=seconds,
+                               episodes=body["episodes"],actions=body["actions"],cancelled=stop.is_set,
+                               preview=preview,progress=learning_progress,workflow="dashboard")
+                if evaluating:
+                    from .live_learning_evaluation import evaluate
+                    return evaluate(profile,info["game"],authorize=True,episodes=body["episodes"],steps=body["steps"],
+                                    cancelled=stop.is_set,progress=progress,workflow="dashboard")
                 if continuous:
                     from .continuous_play import run
                     current={"episode":1}
