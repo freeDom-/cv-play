@@ -195,7 +195,7 @@ class LearningLedger:
                     session TEXT NOT NULL, step INTEGER NOT NULL, before_hash TEXT NOT NULL,
                     after_hash TEXT NOT NULL, context TEXT NOT NULL, rule TEXT NOT NULL,
                     action TEXT NOT NULL, reward REAL NOT NULL, terminal INTEGER NOT NULL,
-                    PRIMARY KEY(session,step));
+                    PRIMARY KEY(session,step), FOREIGN KEY(session) REFERENCES live_learning_episodes(session));
                 CREATE TABLE IF NOT EXISTS live_learning_cursor (
                     scope TEXT PRIMARY KEY, next_seed INTEGER NOT NULL);
             """)
@@ -291,6 +291,7 @@ class LearningLedger:
             if i and before!=policy.pending[i-1][2]:
                 raise ValueError("Noncontiguous live learning recording")
         with closing(self.profile.connect()) as db,db:
+            db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
             cursor=db.execute("SELECT next_seed FROM live_learning_cursor WHERE scope=?",(self.scope,)).fetchone()
             if cursor is None or seed>=cursor[0]:
@@ -307,7 +308,8 @@ class LearningLedger:
                 raise InterruptedError("Offline learning cancelled before evidence commit")
             db.execute("INSERT INTO live_learning_episodes VALUES (?,?,?,?)",(self.scope,session,seed,policy.actions))
             db.executemany("INSERT INTO live_learning_trials VALUES (?,?,?,?,?,?,?,?,?)",[(session,*r) for r in policy.pending])
-        return self.summary()
+            _,summary=_snapshot(db,self.scope,self.caps)
+        return summary
 
 
 def _snapshot(db,scope,caps):
