@@ -181,6 +181,10 @@ class Application:
             from .workspace_storage import usage
             with self.jobs.idle():
                 return usage(self.root)
+        if method=="GET" and path==["storage","retention"]:
+            from .recording_retention import plan
+            with self.jobs.idle():
+                return plan(self.root)
         if method=="GET" and path==["resources"]:
             from .resources import discover
             return discover()

@@ -138,13 +138,47 @@ def _scan(root,*,skip=frozenset(),allow_frame_links=False):
 
 
 def usage(root):
+    root=Path(root)
     rows=_scan(root,skip={LOCK},allow_frame_links=True)
     groups={}
+    profile_rows={}
+    linked=set()
+    unique=frame_bytes=frame_unique=frames=0
     for name,size in rows:
         key=name.split("/")[0]
         groups[key]=groups.get(key,0)+size
-    return dict(files=len(rows),bytes=sum(size for _,size in rows),groups=groups,
-                max_files=MAX_FILES,max_bytes=MAX_BYTES)
+        info=(root/name).lstat()
+        if info.st_size!=size or not stat.S_ISREG(info.st_mode):
+            raise ValueError("Storage inventory changed during scan")
+        first=info.st_nlink==1 or (info.st_dev,info.st_ino) not in linked
+        if info.st_nlink>1:
+            linked.add((info.st_dev,info.st_ino))
+        if first:
+            unique+=size
+        frame=_managed_frame(name)
+        if frame is not None:
+            frames+=1
+            frame_bytes+=size
+            if first:
+                frame_unique+=size
+        parts=PurePosixPath(name).parts
+        if len(parts)>=3 and parts[0]=="profiles" and ID.fullmatch(parts[1]):
+            row=profile_rows.setdefault(parts[1],dict(files=0,logical_bytes=0,unique_file_bytes=0,frame_files=0,frame_logical_bytes=0,frame_unique_bytes=0))
+            row["files"]+=1
+            row["logical_bytes"]+=size
+            row["unique_file_bytes"]+=size if first else 0
+            if frame is not None:
+                row["frame_files"]+=1
+                row["frame_logical_bytes"]+=size
+                row["frame_unique_bytes"]+=size if first else 0
+    logical=sum(size for _,size in rows)
+    return dict(files=len(rows),bytes=logical,groups=groups,
+                logical_bytes=logical,unique_file_bytes=unique,
+                linked_frame_bytes_saved=frame_bytes-frame_unique,
+                frame_files=frames,frame_logical_bytes=frame_bytes,frame_unique_bytes=frame_unique,
+                profiles=[dict(profile=ident,**row) for ident,row in sorted(profile_rows.items())],
+                max_files=MAX_FILES,max_bytes=MAX_BYTES,allocated_disk_bytes=None,
+                automatic_deletion=False)
 
 
 def _hash(path):

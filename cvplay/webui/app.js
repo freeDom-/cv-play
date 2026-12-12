@@ -1015,3 +1015,31 @@ $("replay-next").addEventListener("click",guard(()=>loadTimeline(replayPage+1)))
 
 async function refreshResources(){ $("resources").textContent=JSON.stringify(await api("resources"),null,2); }
 $("refresh-resources").addEventListener("click",guard(refreshResources));
+
+
+function storageSize(bytes){
+    const units=["B","KiB","MiB","GiB","TiB"];
+    let n=bytes,i=0;
+    while(n>=1024&&i<units.length-1){n/=1024;i++;}
+    return n.toFixed(i?2:0)+" "+units[i];
+}
+$("refresh-storage").addEventListener("click",guard(async()=>{
+    const button=$("refresh-storage");button.disabled=true;
+    $("storage-summary").textContent="Inspecting…";$("storage-detail").textContent="";
+    try{
+        const report=await api("storage/usage");
+        $("storage-summary").textContent=storageSize(report.logical_bytes)+" logical · "+storageSize(report.unique_file_bytes)+" unique file bytes · "+storageSize(report.linked_frame_bytes_saved)+" shared-frame savings · "+report.frame_files+" frame files";
+        $("storage-detail").textContent=JSON.stringify(report,null,2);
+    }catch(error){$("storage-summary").textContent="Inventory unavailable: "+error.message;throw error;}
+    finally{button.disabled=false;}
+}));
+$("inspect-retention").addEventListener("click",guard(async()=>{
+    const button=$("inspect-retention");button.disabled=true;
+    $("retention-summary").textContent="Inspecting…";$("retention-detail").textContent="";
+    try{
+        const report=await api("storage/retention");
+        $("retention-summary").textContent=report.review_count+" older complete recordings for review · "+report.protected_sessions+" protected · no deletion authorized. "+report.diagnostic;
+        $("retention-detail").textContent=JSON.stringify(report,null,2);
+    }catch(error){$("retention-summary").textContent="Retention review unavailable: "+error.message;throw error;}
+    finally{button.disabled=false;}
+}));
