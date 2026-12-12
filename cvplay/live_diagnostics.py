@@ -67,12 +67,17 @@ def context(*,environment,workflow,mode,network_authorized,window=None,model=Non
 
 def failure(exc,stage="live_setup"):
     from .models import ModelRequestError
+    from .storage import RecordingWriteError, storage_full
     primary=exc
     if isinstance(exc.__cause__,ModelRequestError):
         primary=exc.__cause__
     if isinstance(primary,ModelRequestError):
         status=primary.status if type(primary.status) is int and 100<=primary.status<=599 else None
         code,message="model_request","Model request failed"+(f" (HTTP {status})" if status else "")
+    elif isinstance(primary,RecordingWriteError):
+        code,message=("recording_disk_full","Recording storage is full; the session was stopped.") if primary.disk_full else ("recording_write_failed","Recording write failed; the session was stopped.")
+    elif storage_full(primary):
+        code,message="storage_full","Storage is full; the operation was stopped."
     else:
         code,message=KNOWN.get(str(primary),("unexpected_failure","Live operation failed. See the stage and diagnostic code."))
     frames=[]
@@ -85,6 +90,9 @@ def failure(exc,stage="live_setup"):
         tb=tb.tb_next
     row=dict(error_type=type(exc).__name__,error_code=code,diagnostic=message,
              stage=stage,traceback_frames=frames[-12:])
+    if isinstance(primary,RecordingWriteError):
+        row.update(session=primary.session,recording_operation=primary.operation,
+                   recording_complete=False,terminal_record_written=False)
     details=getattr(exc,"_cvplay_live_progress",None)
     if isinstance(details,dict):
         row.update(details)
