@@ -36,7 +36,7 @@ interactive tests have already passed. See [the roadmap](roadmap.md) for the
 release gate.
 
 1. Run capture-only and input-authorized qualification separately on the primary
-   monitor. The JSON must show schema 2, capture quality, client geometry,
+   monitor. The JSON must show schema 3, capture quality, client geometry,
    keyboard-only capture, DPI and virtual desktop, and all requested checks.
 2. Repeat on a secondary monitor (including negative desktop coordinates if
    applicable) and at non-100% Windows scaling. Before clicking Start, move the
@@ -78,3 +78,18 @@ Share only the resulting sanitized JSON and intended dashboard recordings.
 
 Do not mark actual arbitrary-game input delivery or learning as verified on
 the basis of OS acceptance, screenshots, mocked tests, or the Tk fixture.
+
+
+## Phase 6 measured DPI/monitor matrix
+
+The fixture now creates its own window under per-monitor-v2 thread awareness, measures actual HWND DPI and monitor containment, and rejects a mismatched requested scale or monitor before input. It also checks that a capture-only adapter refuses input and that a stopped pointer adapter attempts zero additional OS events.
+
+For each of 100%, 125%, 150% scaling (96, 120, 144 DPI), and for each primary/secondary monitor, run both capture-only and input-authorized modes. Move the fixture fully onto the chosen display before clicking Start. Example:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/qualify_windows.py --expect-dpi 120 --expect-monitor secondary > capture-120-secondary.json
+.\.venv\Scripts\python.exe scripts/qualify_windows.py --expect-dpi 120 --expect-monitor secondary --authorize-input > input-120-secondary.json
+.\.venv\Scripts\python.exe scripts/check_windows_matrix.py capture-100-primary.json input-100-primary.json capture-120-secondary.json
+```
+
+Supply all twelve distinct reports to the checker for a full matrix pass; the last command illustrates an intentionally incomplete invocation. It rejects missing cells, duplicate run IDs, wrong version/build mixtures and incomplete fixture/OS checks. On a single-monitor setup report the secondary cells as outstanding. These are operator reports, not attested proof. Keep dashboard focus-loss, F12 and real-game tests separate. Do not treat synthetic checker tests or a fixture pass as actual game delivery or model qualification.
