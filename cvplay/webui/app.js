@@ -822,7 +822,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     if(mode==="learn"){if(!$("live-authorize-learning").checked)throw Error("Authorize persistent offline learning separately.");body.authorize_learning=true;}
     if(mode==="evaluate"){if(!$("live-authorize-evaluation").checked)throw Error("Authorize frozen holdout separately.");body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
-    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";
+    $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";$("live-telemetry").textContent="";
     try{
         const row=await api("live/start",body);
         $("live-authorize").checked=false;$("live-authorize-model").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
@@ -837,6 +837,10 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
 }));
 $("live-stop").addEventListener("click",guard(async()=>{if(liveJob){await api("jobs/"+liveJob+"/cancel",{});$("live-state").textContent="Stop requested";}}));
+function showLiveTelemetry(t){
+    const r=t.rewards,v=t.visual_effects;
+    $("live-telemetry").textContent=r.known+" known rewards · "+r.unknown+" unknown · "+r.positive+" positive · "+r.negative+" negative · "+r.zero+" zero · "+v.changed+"/"+v.paired+" changed recorded frame pairs (not causal proof)";
+}
 async function pollLive(){
     clearTimeout(liveTimer);
     const id=liveJob,generation=++liveGeneration;
@@ -854,6 +858,7 @@ async function pollLive(){
         }
         if(progress.execution){
             const e=progress.execution;
+            if(e.session_telemetry)showLiveTelemetry(e.session_telemetry);
             if(e.stale_reasons)$("live-reasoning").textContent+=" · stale: "+JSON.stringify(e.stale_reasons)+" · revalidated: "+JSON.stringify(e.revalidated);
             if(e.native_dispatch)$("live-input").textContent="OS events accepted: "+e.native_dispatch.accepted_events+"/"+e.native_dispatch.attempted_events+" · game delivery unverified";
             if(e.elapsed_seconds!==undefined)$("live-execution").textContent=e.elapsed_seconds+" s · local "+e.local_actions+" · model "+e.reasoning_actions+" · stale "+e.stale_skips+" · reward "+(e.reward??"unknown")+" · last "+(e.last_action?e.last_action.source+" "+JSON.stringify(e.last_action.action):"none")+" · no automatic promotion";
@@ -872,6 +877,7 @@ async function pollLive(){
         if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+(row.result.reasoning_actions??0)+(row.result.stale_reasons?" · stale: "+JSON.stringify(row.result.stale_reasons)+" · revalidated: "+JSON.stringify(row.result.revalidated):"");
         if(row.result?.learning_after){const l=row.result.learning_after;$("live-learning-progress").textContent=l.trials+" committed trials · "+l.qualified_rules+" repeated nonconflicting rules · no promotion";}
         if(row.result?.metrics){const m=row.result.metrics;const pct=v=>v==null?"n/a":(100*v).toFixed(1)+"%";$("live-learning-progress").textContent="Frozen "+pct(m.frozen.positive_rate)+" vs exploration "+pct(m.exploration.positive_rate)+" positive actions · "+row.result.completed_pairs+" paired episodes · click "+pct(m.frozen.by_kind.click?.positive_rate)+" · drag "+pct(m.frozen.by_kind.drag?.positive_rate)+" · mean reward "+(m.frozen.mean_reward?.toFixed(2)??"n/a")+" · terminals "+pct(m.frozen.terminal_rate)+" · "+(row.result.moving_acceptance_passed===true?"fixture thresholds passed":row.result.moving_acceptance_passed===false?"fixture thresholds not passed":"no acceptance verdict");}
+        if(row.result?.session_telemetry||row.failure?.session_telemetry)showLiveTelemetry(row.result?.session_telemetry||row.failure.session_telemetry);
         const finalCapture=row.failure?.capture||row.result?.capture;
         if(finalCapture?.quality?.suspect)$("live-capture").textContent="SUSPECT: "+finalCapture.quality.reason+" · "+finalCapture.backend;
         const dispatch=row.failure?.native_dispatch||row.result?.native_dispatch;

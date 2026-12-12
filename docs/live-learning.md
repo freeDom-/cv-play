@@ -19,4 +19,15 @@ Training seeds start at 300000000 and advance durably within the workflow; held-
 
 The learner uses quantized visual-region colors and relative locations, not the fixture's hidden game state, reward labels or fixed coordinates. Ambiguous regions cause abstention. Positive outcomes on at least two distinct training seeds without a nonpositive outcome qualify a rule for frozen testing, not automatic promotion. Unknown reward stops learning. Native reward in this document means a registered fixture's explicit numeric outcome, not verified delivery to arbitrary Windows games. Raw recordings, staged/committed evidence, qualified hypotheses and reviewed champion skills are separate.
 
-Moving fixture provisional targets: positive actions >=90%, click >=95%, drag >=90%, mean reward >=0.80 and terminal rate >=90%. A historical dashboard archive achieved 10.67% positive actions but was not a paired benchmark. Actual measured CI results remain pending.
+Moving fixture provisional targets: positive actions >=90%, click >=95%, drag >=90%, mean reward >=0.80 and terminal rate >=90%. A historical dashboard archive achieved 10.67% positive actions but was not a paired benchmark. Measured result from [#153 Ubuntu Python 3.13 CI](https://github.com/freeDom-/cv-play/actions/runs/48914357874/job/150437469080): six training episodes, 17 actions, 12 positive and five nonpositive outcomes, seven hypotheses and two qualified rules. Eight matched held-out seeds produced:
+
+| Metric | Original exploration | Frozen relative learner |
+|---|---:|---:|
+| Positive actions | 12/134 (8.96%) | 16/16 (100%) |
+| Clicks | 8/105 (7.62%) | 8/8 (100%) |
+| Drags | 4/29 (13.79%) | 8/8 (100%) |
+| Terminal episodes | 4/8 | 8/8 |
+| Mean reward | -0.8209 | +1.00 |
+| Total reward | -110 | +16 |
+
+All fixture thresholds passed. Paired reward deltas: 24, 4, 6, 24, 24, 2, 18, 24. Zero exact initial or action-frame overlap with training in either arm. No evidence mutation or promotion. This is measured on MovingPuzzle only, not a qualification of arbitrary games.

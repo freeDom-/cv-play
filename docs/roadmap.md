@@ -736,3 +736,14 @@ The December 11 dashboard test archive found zero model requests, idle sessions,
 | #154 | Dashboard integration | Separate learn/evaluate authorizations, progress, knowledge summary, offline-only scope and integration tests |
 
 Moving fixture historical dashboard archive: 32/300 positive actions (10.67%), mean reward -0.7867; 18/227 clicks and 14/73 drags. This is historical exploratory evidence, not a matched baseline. The new benchmark compares frozen rules to the original novelty explorer at identical holdout seeds and equal per-arm budgets. Targets: >=90% positive actions, >=95% clicks, >=90% drags, mean reward >=0.80 and >=90% terminal coverage. Report actual CI results before claiming success. No holdout updates, native desktop learning, universal generalization or automatic champion promotion. Phase 5 retains storage and telemetry work.
+
+
+## Phase 5 — Recording telemetry and storage maintenance (#155–157)
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| #155 | Unified session telemetry and measured Phase 4 results | Bounded capture/dispatch timings, explicit known/unknown outcomes and recorded visual changes; no causal claims; preserve legacy log fields |
+| #156 | Explicit frame deduplication | Verify frame hashes and complete referenced sessions, profile-local content identity, preserve original paths, maintain workspace backup/restore compatibility |
+| #157 | Storage and retention planning | Logical vs unique file bytes, explicit maintenance plan, read-only dashboard inventory, no automatic evidence deletion |
+
+#153's measured holdout passed every MovingPuzzle threshold (100% positive actions, 8/8 terminals and zero exact training-frame overlap). See [actual results](live-learning.md). This is not a native Windows qualification.

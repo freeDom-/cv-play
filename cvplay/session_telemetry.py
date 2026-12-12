@@ -1,0 +1,54 @@
+"""Bounded owner-thread telemetry; observations are not causal reward evidence."""
+from collections import Counter
+import time
+
+
+class SessionTelemetry:
+    def __init__(self):
+        self.captures=Counter()
+        self.timings={}
+        self.actions=Counter()
+        self.rewards=Counter()
+        self.effects=Counter()
+
+    def timed(self,kind,fn):
+        start=time.monotonic()
+        try:
+            result=fn()
+        except BaseException:
+            self._duration(kind,start)
+            raise
+        self._duration(kind,start)
+        if kind in ("capture","recapture","post_capture"):
+            self.captures[kind]+=1
+        return result
+
+    def _duration(self,kind,start):
+        duration=max(0.,(time.monotonic()-start)*1000)
+        row=self.timings.setdefault(kind,[0,0.,0.])
+        row[0]+=1
+        row[1]+=duration
+        row[2]=max(row[2],duration)
+
+    def action(self,source,outcome):
+        self.actions[source]+=1
+        reward=outcome.reward
+        if reward is None:
+            self.rewards["unknown"]+=1
+        else:
+            self.rewards["known"]+=1
+            self.rewards["positive" if reward>0 else "negative" if reward<0 else "zero"]+=1
+
+    def effect(self,before,after):
+        self.effects["paired"]+=1
+        self.effects["changed" if before.digest!=after.digest else "unchanged"]+=1
+
+    def describe(self):
+        return dict(version=1,captures={k:self.captures[k] for k in ("capture","recapture","post_capture")},
+            action_sources=dict(self.actions),
+            rewards={k:self.rewards[k] for k in ("known","unknown","positive","negative","zero")},
+            visual_effects=dict(paired=self.effects["paired"],changed=self.effects["changed"],unchanged=self.effects["unchanged"],
+                                causal=False,reward_inferred=False),
+            timings_ms={k:dict(samples=v[0],mean=round(v[1]/v[0],3),maximum=round(v[2],3))
+                        for k,v in self.timings.items()},
+            game_delivery_verified=False,automatic_promotion=False)
