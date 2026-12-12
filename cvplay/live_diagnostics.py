@@ -35,6 +35,9 @@ KNOWN={
     "Live Play recording quota would be exceeded; reduce episode count or review storage":("recording_admission_quota","Live Play recording quota would be exceeded; reduce episode count or review storage."),
     "Insufficient free space for Live Play recording budget and reserve":("recording_admission_space","Insufficient free space for the recording budget and reserve."),
     "Cannot verify Live Play storage":("recording_admission_unknown","Cannot verify Live Play storage."),
+    "Cannot verify Live Play storage: Profile recording inventory entry limit exceeded":("recording_admission_inventory","Profile recording inventory entry limit exceeded."),
+    "Cannot verify Live Play storage: Unsupported profile recording member":("recording_admission_member","Unsupported profile recording member."),
+    "Cannot verify Live Play storage: Profile recording path collision":("recording_admission_member","Profile recording path collision."),
     "Session recording quota exceeded":("recording_quota","Session recording quota exceeded."),
     "Cannot restore thread DPI awareness":("dpi_cleanup","Thread DPI restoration failed."),
 }
