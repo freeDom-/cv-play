@@ -1,6 +1,5 @@
 """Bounded owner-thread telemetry; observations are not causal reward evidence."""
 from collections import Counter
-import math
 import time
 
 

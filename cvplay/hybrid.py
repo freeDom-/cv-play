@@ -360,7 +360,6 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                     while time.monotonic()<settle_until and not stopping():
                                         time.sleep(min(.02,max(0,settle_until-time.monotonic())))
                                 after = mailbox.publish(telemetry.timed("post_capture",env.observe)).observation
-                                telemetry.effect(check.observation,after)
                                 recording.event("action_result",step=generation-1,
                                                 after=recording.frame(after),reward=outcome.reward,
                                                 reward_source="native",terminal=terminal,
@@ -369,6 +368,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                                 learning_staged=reward_policy is not None and not reward_policy.frozen and outcome.reward is not None,
                                                 frame_changed=check.digest!=after.digest,visual_causal=False,
                                                 geometry=after.geometry)
+                                telemetry.effect(check.observation,after)
                                 if model_history:
                                     changed=check.digest!=after.digest
                                     entry=dict(step=generation-1,action=action_dict(candidate.action),
@@ -438,7 +438,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         primary_error=exc
         exc._cvplay_live_progress=dict(stage=stage,actions=generation,ticks=ticks,local_actions=local_actions,
             reasoning_actions=reasoning_actions,reasoning_requests=worker.requests if worker is not None else 0,
-            native_dispatch=native_dispatch)
+            native_dispatch=native_dispatch,session_telemetry=telemetry.describe())
         raise
     finally:
         # Preserve the primary failure if cleanup also fails. Attempt every
@@ -461,7 +461,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 progress=dict(stage=cleanup[0][0],actions=generation,ticks=ticks,
                               local_actions=local_actions,reasoning_actions=reasoning_actions,
                               reasoning_requests=worker.requests if worker is not None else 0,
-                              native_dispatch=native_dispatch)
+                              native_dispatch=native_dispatch,session_telemetry=telemetry.describe())
                 target._cvplay_live_progress=progress
             progress["cleanup_errors"]=[dict(stage=name,error_type=type(exc).__name__) for name,exc in cleanup]
             if primary is None:

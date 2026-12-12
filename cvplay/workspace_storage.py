@@ -90,9 +90,20 @@ def _managed_frame(name):
     return None
 
 
-def _scan(root,*,skip=frozenset(),allow_frame_links=False):
+def _dedup_temp(name):
+    parts=PurePosixPath(name).parts
+    if len(parts)!=5:
+        return None
+    match=re.fullmatch(r"\.dedup-([a-f0-9]{64})-[a-f0-9]{32}\.tmp",parts[4])
+    if match is None:
+        return None
+    target=PurePosixPath(*parts[:4],match[1]+".png").as_posix()
+    return target if _managed_frame(target) is not None else None
+
+
+def _scan(root,*,skip=frozenset(),allow_frame_links=False,allow_dedup_temps=False):
     root=Path(root)
-    if root.is_symlink() or not root.is_dir():
+    if root.is_symlink() or not root.is_dir() or getattr(root.lstat(),"st_file_attributes",0)&0x400:
         raise ValueError("Invalid storage directory")
     files=[]
     total=0
@@ -118,8 +129,11 @@ def _scan(root,*,skip=frozenset(),allow_frame_links=False):
                 continue
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Unsupported storage member")
+            temp_target=_dedup_temp(relative)
+            if temp_target is not None and (not allow_dedup_temps or info.st_nlink<2):
+                raise ValueError("Interrupted frame deduplication temporary alias; use frame-dedup-recover offline")
             if info.st_nlink!=1:
-                scope=_managed_frame(relative)
+                scope=_managed_frame(temp_target if temp_target is not None else relative)
                 if not allow_frame_links or scope is None or info.st_ino<=0 or relative in skip:
                     raise ValueError("Unsupported storage member")
                 linked[info.st_dev,info.st_ino].append((relative,scope,info.st_nlink,info.st_size))
@@ -132,6 +146,7 @@ def _scan(root,*,skip=frozenset(),allow_frame_links=False):
     for group in linked.values():
         name,scope,links,size=group[0]
         if (len(group)!=links or any(row[1:]!=(scope,links,size) for row in group)
+                or not any(_managed_frame(row[0])==scope for row in group)
                 or _hash(root/name)!=(size,scope[1])):
             raise ValueError("Unverified or external frame hardlink")
     return sorted(files)

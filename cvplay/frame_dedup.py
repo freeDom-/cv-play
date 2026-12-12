@@ -15,13 +15,13 @@ import sqlite3
 import uuid
 
 from .storage import canonical
-from .workspace_storage import lease,_scan,_hash,_managed_frame,LOCK,MAX_FILES
+from .workspace_storage import lease,_scan,_hash,_managed_frame,_dedup_temp,LOCK,MAX_FILES
 from .replay import _frame
 
 
 def _identity(path):
     info=path.lstat()
-    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns)
+    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_mode,info.st_uid,info.st_gid)
 
 
 def _plan(root):
@@ -46,7 +46,10 @@ def _plan(root):
         path=(root/name).parent
         try:
             events=KnowledgeDashboard._events(path)
-            if not KnowledgeDashboard._complete(events):
+            if (not KnowledgeDashboard._complete(events)
+                    or sum(e["event"]=="session_start" for e in events)!=1
+                    or sum(e["event"]=="session_end" for e in events)!=1
+                    or sum(e["event"]=="initial_observation" for e in events)!=1):
                 skipped+=1
                 continue
             refs={digest for event in events for digest in KnowledgeDashboard._refs(event)}
@@ -89,7 +92,8 @@ def _plan(root):
         if any(any(item[2]!=len(group) for item in group) for group in identities.values()):
             continue
         source,source_id,_=members[0]
-        if len({item[1][0] for item in members})!=1 or len({item[1][2] for item in members})!=1:
+        if (len({item[1][0] for item in members})!=1 or len({item[1][2] for item in members})!=1
+                or len({item[1][4:] for item in members})!=1):
             continue
         targets=[(name,identity) for name,identity,_ in members if identity[:2]!=source_id[:2]]
         duplicate_groups+=1
@@ -123,22 +127,50 @@ def apply(root,*,confirm):
         completed=0
         for row in rows:
             src,dst=root/row["source"],root/row["target"]
-            temp=dst.parent/(".dedup-"+uuid.uuid4().hex)
+            temp=dst.parent/(".dedup-"+row["digest"]+"-"+uuid.uuid4().hex+".tmp")
+            created=False
             try:
                 if (_identity(src)!=tuple(row["source_identity"]) or _identity(dst)!=tuple(row["target_identity"])
                         or _hash(src)!=(row["source_identity"][2],row["digest"])
                         or _hash(dst)!=(row["target_identity"][2],row["digest"])):
                     raise ValueError("Frame changed during deduplication")
                 os.link(src,temp)
+                created=True
                 if _identity(temp)!=tuple(row["source_identity"]) or _identity(dst)!=tuple(row["target_identity"]):
                     raise ValueError("Frame identity changed during deduplication")
                 os.replace(temp,dst)
                 completed+=1
             finally:
-                if temp.exists():
+                if created and temp.exists():
                     temp.unlink()
         # Validate all resulting aliases and digests before claiming success.
         _scan(root,skip={LOCK},allow_frame_links=True)
         after,_=_plan(root)
         return dict(**summary,applied=True,completed_replacements=completed,
                     remaining_replacements=after["replacements"],new_plan=after["plan"])
+
+
+def recover(root):
+    """Remove only verified interrupted-operation temporary aliases.
+
+    Never unlink a recording frame or a temporary file with unique contents.
+    Validate the full workspace before and after the explicit cleanup.
+    """
+    root=Path(root)
+    with lease(root):
+        rows=dict(_scan(root,skip={LOCK},allow_frame_links=True,allow_dedup_temps=True))
+        temps=[]
+        for name,size in rows.items():
+            target=_dedup_temp(name)
+            if target is None:
+                continue
+            scope,digest=_managed_frame(target)
+            if target not in rows or rows[target]!=size or _hash(root/target)!=(size,digest):
+                raise ValueError("Cannot verify interrupted deduplication target")
+            if _hash(root/name)!=(size,digest):
+                raise ValueError("Cannot verify interrupted deduplication alias")
+            temps.append(name)
+        for name in temps:
+            (root/name).unlink()
+        _scan(root,skip={LOCK},allow_frame_links=True)
+        return dict(recovered_temporary_aliases=len(temps),deleted_sessions=0,automatic=False)
