@@ -9,7 +9,7 @@ from pathlib import Path
 import math
 import time
 
-from .workspace_storage import _scan,_managed_frame,LOCK,ID
+from .workspace_storage import _scan,LOCK,ID
 
 
 def plan(root,*,keep=10,days=30,now=None):
@@ -43,6 +43,7 @@ def plan(root,*,keep=10,days=30,now=None):
         profiles[profile].append(dict(session=session,complete=complete,modified=modified,
                                       logical_bytes=sum(size for _,size in files)))
     summary=[]
+    profile_limit=100
     review_total=0
     review_bytes=0
     protected_total=0
@@ -68,13 +69,15 @@ def plan(root,*,keep=10,days=30,now=None):
         review_total+=count
         review_bytes+=size
         protected_total+=len(sessions)
-        summary.append(dict(profile=profile,sessions=len(sessions),complete=len(complete),
-                            review_count=count,review_logical_bytes=size,
-                            classification=dict(reasons),review_sessions=review[:20],
-                            review_truncated=count>20))
+        if len(summary)<profile_limit:
+            summary.append(dict(profile=profile,sessions=len(sessions),complete=len(complete),
+                                review_count=count,review_logical_bytes=size,
+                                classification=dict(reasons),review_sessions=review[:20],
+                                review_truncated=count>20))
     return dict(schema_version=1,keep_recent_complete=keep,older_than_days=days,
                 sessions=protected_total,protected_sessions=protected_total,
                 review_count=review_total,review_logical_bytes=review_bytes,
-                profiles=summary,delete_eligible=[],deleted=[],automatic=False,
+                profiles=summary,profile_directory_count=len(profiles),profiles_truncated=len(profiles)>profile_limit,
+                delete_eligible=[],deleted=[],automatic=False,
                 dependency_analysis_complete=False,
                 diagnostic="Review only: raw recordings may be referenced by learning, replay, or research artifacts. No recording is authorized for deletion.")

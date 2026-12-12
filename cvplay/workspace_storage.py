@@ -187,11 +187,13 @@ def usage(root):
                 row["frame_logical_bytes"]+=size
                 row["frame_unique_bytes"]+=size if first else 0
     logical=sum(size for _,size in rows)
+    profile_count=len(profile_rows)
     return dict(files=len(rows),bytes=logical,groups=groups,
                 logical_bytes=logical,unique_file_bytes=unique,
                 linked_frame_bytes_saved=frame_bytes-frame_unique,
                 frame_files=frames,frame_logical_bytes=frame_bytes,frame_unique_bytes=frame_unique,
-                profiles=[dict(profile=ident,**row) for ident,row in sorted(profile_rows.items())],
+                profiles=[dict(profile=ident,**row) for ident,row in sorted(profile_rows.items())[:100]],
+                profile_directory_count=profile_count,profiles_truncated=profile_count>100,
                 max_files=MAX_FILES,max_bytes=MAX_BYTES,allocated_disk_bytes=None,
                 automatic_deletion=False)
 
