@@ -12,6 +12,7 @@ from .live_learning import LearningLedger,RegionLearner
 from .live_diagnostics import context,record_failure
 from .replay import _read,_frame,_action,MAX_LOG_BYTES
 from .storage import Recording,canonical
+from .live_storage_admission import batch_boundary
 from .visual_exploration import VisualExplorer
 
 HOLDOUT_SEEDS=tuple(range(700000000,700000008))
@@ -87,12 +88,12 @@ def _trace(recording,report,caps):
 
 
 def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
-             progress=None,workflow="cli"):
+             progress=None,workflow="cli",admission=None):
     if authorize is not True:
         raise ValueError("Explicit frozen holdout authorization required")
     if type(episodes) is not int or not 1<=episodes<=len(HOLDOUT_SEEDS) or type(steps) is not int or not 1<=steps<=MAX_STEPS:
         raise ValueError("Invalid live holdout budget")
-    if any(fn is not None and not callable(fn) for fn in (cancelled,progress)):
+    if any(fn is not None and not callable(fn) for fn in (cancelled,progress,admission)):
         raise ValueError("Invalid holdout callbacks")
     factory=environments().get(game)
     if factory is None:
@@ -114,7 +115,10 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
     for i,seed in enumerate(HOLDOUT_SEEDS[:episodes]):
         pair={}
         for arm in arms:
-            if stopping():
+            completed=[row for results in arms.values() for row in results]+list(pair.values())
+            if not batch_boundary(admission,2*(episodes-i)-len(pair),stopping,
+                    completed_sessions=[row["session"] for row in completed],
+                    actions=sum(len(row["trace"]) for row in completed),completed_pairs=len(arms["frozen"])):
                 break
             recording=Recording(profile.root,terminal_reserve=8192)
             metadata=context(environment=game,workflow=workflow,mode="evaluate",network_authorized=False)
