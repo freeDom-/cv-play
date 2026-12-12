@@ -213,7 +213,9 @@ def backup(root,store):
         raise ValueError("Invalid backup store")
     store.mkdir(parents=True,exist_ok=True)
     with lease(root):
-        rows=_scan(root,skip={LOCK})
+        # Admit only verified internal frame aliases in the live source.
+        # Backup verification and restore still reject hardlinks.
+        rows=_scan(root,skip={LOCK},allow_frame_links=True)
         if not (root/"profiles.sqlite3").is_file():
             raise ValueError("Expected managed workspace")
         ident=uuid.uuid4().hex
