@@ -34,3 +34,5 @@ cv-play serve --workspace .cv-play-app --enable-native --live-recording-quota-mi
 ```
 
 These are conservative admission checks, not preallocated disk reservations or global quotas. External writers, filesystem overhead, SQLite ledger growth and other training/CLI workflows are not covered. The existing per-session recording cap and terminal reserve still apply. No automatic deletion; reduce the episode count, free space safely or change the service configuration.
+
+Quota accounting scans only the selected profile's sessions, with a 20,000-entry inspection limit and explicit refusal for unsupported members. It counts every file path from metadata, including linked frame paths, without hashing their contents or verifying link topology. This is logical accounting only; strict workspace inventory, deduplication and backup still verify link integrity separately. Unrelated profiles do not consume this inspection budget.

@@ -4,14 +4,47 @@ This is not a filesystem reservation. The managed job queue serializes dashboard
 jobs; external writers must be stopped. No files are automatically deleted.
 """
 from pathlib import Path
+import os
 import shutil
 import stat
 
 from .storage import DEFAULT_RECORDING_BYTES
-from .workspace_storage import _scan,LOCK
+from .workspace_storage import _safe_name, _managed_frame, _dedup_temp, _scan_error, MAX_FILES
 
 MIB=1024**2
 DEFAULT_MIN_FREE_MIB=256
+
+
+def _profile_logical_bytes(directory, root):
+    """Count logical bytes without reading frame payloads or unrelated profiles.
+
+    Link topology/content verification remains the responsibility of offline
+    maintenance; admission counts every path and never credits dedup savings.
+    """
+    total = visited = 0
+    folded = set()
+    for current, dirs, names in os.walk(directory, followlinks=False, onerror=_scan_error):
+        for name in dirs + names:
+            visited += 1
+            if visited > MAX_FILES:
+                raise ValueError("Profile recording inventory entry limit exceeded")
+            path = Path(current) / name
+            relative = path.relative_to(root).as_posix()
+            _safe_name(relative)
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                raise ValueError("Unsupported profile recording member")
+            key = relative.casefold()
+            if key in folded:
+                raise ValueError("Profile recording path collision")
+            folded.add(key)
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            if (not stat.S_ISREG(info.st_mode) or _dedup_temp(relative) is not None
+                    or (info.st_nlink != 1 and _managed_frame(relative) is None)):
+                raise ValueError("Unsupported profile recording member")
+            total += info.st_size
+    return total
 
 
 class LiveRecordingAdmission:
@@ -53,12 +86,12 @@ class LiveRecordingAdmission:
                 if not stat.S_ISDIR(info.st_mode) or getattr(info,"st_file_attributes",0)&0x400:
                     raise ValueError("Invalid recording directory")
             if self.quota:
-                prefix=profile_root.relative_to(self.root).as_posix()+"/sessions/"
-                files=_scan(self.root,skip={LOCK},allow_frame_links=True)
-                logical=sum(size for name,size in files if name.startswith(prefix))
+                logical=_profile_logical_bytes(directory,self.root) if directory.exists() else 0
             free=shutil.disk_usage(directory if directory.exists() else profile_root).free
-        except (OSError,ValueError) as exc:
+        except OSError as exc:
             raise ValueError("Cannot verify Live Play storage") from exc
+        except ValueError as exc:
+            raise ValueError(f"Cannot verify Live Play storage: {exc}") from exc
         if logical is not None and logical+budget>self.quota:
             raise ValueError("Live Play recording quota would be exceeded; reduce episode count or review storage")
         if free<budget+self.min_free:
