@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.19.0 adds verified successful trajectory corpora, matched native cloning, independent causal replication, hybrid reinforcement/imitation and independent success conversion. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.20.0 adds supervised Live Play, model selection and thinking controls, guarded Windows client capture, checked input admission and intelligent menu navigation. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -529,4 +529,4 @@ See [native experience diagnostics](docs/experience-diagnostics.md), [success-aw
 
 ### Converting successful experience in v0.19.0
 
-See [successful trajectory corpus](docs/success-corpus.md), [native success conversion](docs/success-conversion.md), [causal replication](docs/causal-replication.md), [hybrid conversion](docs/hybrid-conversion.md), and [conversion validation dashboard](docs/conversion-validation.md). See the [provisional v0.19.0 release notes](docs/releases/v0.19.0.md); measured outcomes remain pending.
+See [successful trajectory corpus](docs/success-corpus.md), [native success conversion](docs/success-conversion.md), [causal replication](docs/causal-replication.md), [hybrid conversion](docs/hybrid-conversion.md), and [conversion validation dashboard](docs/conversion-validation.md). See the [v0.19.0 release notes](docs/releases/v0.19.0.md). See the [v0.20.0 release notes](docs/releases/v0.20.0.md).
