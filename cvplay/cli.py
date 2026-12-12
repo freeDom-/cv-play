@@ -114,6 +114,13 @@ def _main(argv=None):
     advance = sub.add_parser("learning-advance", help="Run the next bounded learning phase")
     advance.add_argument("--holdout", action="store_true")
     sub.add_parser("learning-status", help="Inspect a durable learning run")
+    learn_live=sub.add_parser("learn-live-offline",help="Explicit persistent visual reward learning on registered pointer fixtures")
+    learn_live.add_argument("--game",required=True)
+    learn_live.add_argument("--authorize",action="store_true",required=True)
+    learn_live.add_argument("--authorize-learning",action="store_true",required=True)
+    learn_live.add_argument("--seconds",type=int,default=60)
+    learn_live.add_argument("--episodes",type=int,default=4)
+    learn_live.add_argument("--max-actions",type=int,default=64)
     explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on native Windows")
     explore_live.add_argument("--hwnd",type=int,required=True)
     explore_live.add_argument("--keys",required=True)
@@ -935,6 +942,17 @@ def _main(argv=None):
             if exc.name=="torch":
                 parser.error("Install cv-play[neural] for neural learning")
             raise
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
+    if args.command == "learn-live-offline":
+        from .live_learning_run import run
+        if default_profile:
+            parser.error("Separate offline learning profile required")
+        try:
+            report=run(Profile(args.profile),args.game,authorize=args.authorize,authorize_learning=args.authorize_learning,
+                       seconds=args.seconds,episodes=args.episodes,actions=args.max_actions)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))

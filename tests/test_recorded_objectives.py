@@ -155,3 +155,22 @@ def test_holdout_manifest_not_read_before_replay(tmp_path,monkeypatch):
     monkeypatch.setattr(objectives,"load_manifest",lambda path:pytest.fail("Premature holdout manifest access"))
     with pytest.raises(ValueError,match="evidence differs"):
         validate(root,output,bad,tmp_path/"holdout.json")
+
+
+def test_scan_versioned_live_recording_context(tmp_path):
+    root=tmp_path/"source"
+    manifest=recording(root,1)
+    ident=manifest["sessions"][0]["id"]
+    path=root/"sessions"/ident/"events.jsonl"
+    events=[json.loads(line) for line in path.read_text().splitlines()]
+    context=dict(event="session_context",elapsed=events[1]["elapsed"],schema_version=2,
+                 environment="windows",target_window={"hwnd":"1","tid":2,"pid":3})
+    target=dict(event="native_target",elapsed=events[1]["elapsed"],target_window=context["target_window"])
+    events[1:1]=[context,target]
+    path.write_text("".join(canonical(e)+"\\n" for e in events).replace("\\n","\n"),encoding="utf-8")
+    result=scan(root,[ident])
+    assert result["dataset"]["samples"]==8 and not result["native_authority"]
+    events.insert(-1,dict(event="action_skipped",elapsed=events[-1]["elapsed"],step=8))
+    path.write_text("".join(canonical(e)+"\\n" for e in events).replace("\\n","\n"),encoding="utf-8")
+    with pytest.raises(ValueError,match="complete"):
+        scan(root,[ident])
