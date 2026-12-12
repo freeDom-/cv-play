@@ -70,3 +70,21 @@ def test_external_hardlink_rejected_and_workspace_lease_required(tmp_path):
         plan(root)
     external.unlink()
     assert plan(root)["replacements"]==1
+
+
+def test_interrupted_alias_recovery_keeps_original_frames(tmp_path):
+    from cvplay.frame_dedup import recover
+    root=tmp_path/"workspace"
+    files,_,obs=setup(root)
+    temp=files[1].parent/(".dedup-"+obs.digest+"-"+"a"*32+".tmp")
+    os.link(files[0],temp)
+    with pytest.raises(ValueError,match="temporary alias"):
+        plan(root)
+    result=recover(root)
+    assert result["recovered_temporary_aliases"]==1 and not temp.exists()
+    assert all(f.read_bytes()==obs.png for f in files)
+    assert plan(root)["replacements"]==1
+    temp.write_bytes(obs.png)
+    with pytest.raises(ValueError,match="temporary alias"):
+        recover(root)
+    assert temp.exists()

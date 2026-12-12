@@ -29,3 +29,19 @@ def test_session_telemetry_separates_rewards_and_visual_effects(tmp_path):
     assert t["captures"]["recapture"]==4 and t["captures"]["post_capture"]==4
     assert t["timings_ms"]["dispatch"]["samples"]==4
     assert result["reward"]==0 and not t["game_delivery_verified"]
+
+
+def test_failed_post_capture_keeps_outcome_but_no_recorded_pair(tmp_path):
+    import pytest
+    class Broken(Mixed):
+        def observe(self):
+            if self.n:
+                raise RuntimeError("capture failed")
+            return super().observe()
+    with pytest.raises(RuntimeError,match="capture failed") as err:
+        run_hybrid(Broken(),[Skill(.5,.5,(200,0,0),10,Action("a"))],lambda obs:None,
+            seconds=1,max_requests=0,max_age_ms=1000,recording=Recording(tmp_path))
+    t=err.value._cvplay_live_progress["session_telemetry"]
+    assert t["rewards"]["unknown"]==1 and t["action_sources"]=={"skill":1}
+    assert t["visual_effects"]["paired"]==0 and t["captures"]["post_capture"]==0
+    assert t["timings_ms"]["post_capture"]["samples"]==1
