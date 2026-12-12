@@ -223,6 +223,16 @@ class LearningLedger:
     def rows(self):
         return self.snapshot()[0]
 
+    def training_frames(self):
+        with closing(self.profile.connect()) as db:
+            db.execute("PRAGMA query_only=ON")
+            rows=db.execute("""SELECT t.before_hash,t.step FROM live_learning_trials t
+                JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?
+                ORDER BY e.seed,t.step LIMIT ?""",(self.scope,MAX_TRIALS+1)).fetchall()
+        if len(rows)>MAX_TRIALS or any(type(h) is not str or not DIGEST.fullmatch(h) or type(step) is not int or not 0<=step<MAX_EPISODE_ACTIONS for h,step in rows):
+            raise ValueError("Invalid live learning frame identities")
+        return frozenset(h for h,step in rows if step==0),frozenset(h for h,step in rows)
+
     def learner(self,*,frozen=False):
         return RegionLearner(self.caps,self.rows(),frozen=frozen)
 

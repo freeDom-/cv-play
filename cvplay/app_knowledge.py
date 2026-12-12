@@ -26,10 +26,10 @@ MAX_CATALOG=32
 MAX_SKILL_BYTES=16384
 FRAME_FIELDS=("frame","before","after")
 TIMELINE_FIELDS=("event","elapsed","step","frame","before","after","key","action",
-                 "source","reward","reward_source","terminal","terminal_source",
+                 "source","reward","reward_source","reward_known","reward_authority","offline_reward_observed","learning_staged","terminal","terminal_source",
                  "reason","mode","steps","error_type","hypothesis","model_calls",
                  "http_requests","native_evidence","learn","utc","stop","schema_version","app_version",
-                 "workflow","environment","network_authorized","target_window","reasoning_config","model_intent","revalidation","request_window_ms","model_revalidation",
+                 "workflow","environment","network_authorized","learning_authorized","learning_snapshot","split","arm","target_window","reasoning_config","model_intent","revalidation","request_window_ms","model_revalidation",
                  "geometry","capture","stage","error_code","diagnostic","traceback_frames","recording_complete","cleanup_errors","batch_id","episode","seed",
                  "attempted_events","accepted_events","rejected_events","cursor_verified_moves",
                  "completed","game_delivery_verified","native_dispatch","last_native_dispatch")

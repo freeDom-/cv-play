@@ -121,6 +121,11 @@ def _main(argv=None):
     learn_live.add_argument("--seconds",type=int,default=60)
     learn_live.add_argument("--episodes",type=int,default=4)
     learn_live.add_argument("--max-actions",type=int,default=64)
+    evaluate_live=sub.add_parser("evaluate-live-offline",help="Paired frozen holdout evaluation of committed relative learning")
+    evaluate_live.add_argument("--game",required=True)
+    evaluate_live.add_argument("--authorize",action="store_true",required=True)
+    evaluate_live.add_argument("--episodes",type=int,default=8)
+    evaluate_live.add_argument("--steps",type=int,default=32)
     explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on native Windows")
     explore_live.add_argument("--hwnd",type=int,required=True)
     explore_live.add_argument("--keys",required=True)
@@ -942,6 +947,16 @@ def _main(argv=None):
             if exc.name=="torch":
                 parser.error("Install cv-play[neural] for neural learning")
             raise
+        except (ValueError,RuntimeError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report,indent=2))
+        return
+    if args.command == "evaluate-live-offline":
+        from .live_learning_evaluation import evaluate
+        if default_profile:
+            parser.error("Separate offline learning profile required")
+        try:
+            report=evaluate(Profile(args.profile),args.game,authorize=args.authorize,episodes=args.episodes,steps=args.steps)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
