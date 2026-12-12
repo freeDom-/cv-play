@@ -334,3 +334,26 @@ def test_phase4_learning_dashboard_and_frozen_evaluation(tmp_path):
             assert not errors,errors
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("CVPLAY_BROWSER_TEST")!="1",reason="Explicit browser integration required")
+def test_storage_inventory_and_retention_dashboard(tmp_path):
+    from playwright.sync_api import sync_playwright,expect
+    with running(tmp_path) as server,sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(server.origin+"/#token="+server.token)
+            expect(page.locator("#connection")).to_have_text("Local session",timeout=10000)
+            page.locator('nav [data-page="diagnostics"]').click()
+            page.locator("#refresh-storage").click()
+            expect(page.locator("#storage-summary")).to_contain_text("unique file bytes",timeout=10000)
+            page.locator("#inspect-retention").click()
+            expect(page.locator("#retention-summary")).to_contain_text("no deletion authorized",timeout=10000)
+            expect(page.locator("#retention-detail")).to_contain_text('"delete_eligible": []')
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+            assert not errors,errors
+        finally:
+            browser.close()
