@@ -166,7 +166,7 @@ class RegionLearner:
 
 class LearningLedger:
     """Append-only episode transactions, separate from reviewed skill versions."""
-    def __init__(self,profile,game,caps):
+    def __init__(self,profile,game,caps,*,read_only=False):
         from .knowledge_library import environments
         from .actions import capabilities_for
         root=profile.root
@@ -176,10 +176,16 @@ class LearningLedger:
         factory=environments().get(game)
         if factory is None or capabilities_for(factory)!=caps or not set(caps.extended)&{"click","drag"}:
             raise ValueError("Live learning requires a registered offline pointer game")
+        if type(read_only) is not bool:
+            raise ValueError("Invalid live learning access mode")
         profile.check_environment(game)
-        profile.bind_environment(game)
+        self.read_only=read_only
+        if not read_only:
+            profile.bind_environment(game)
         self.profile,self.game,self.caps=profile,game,caps
         self.scope=canonical(dict(version=1,game=game,capabilities=caps.describe()))
+        if read_only:
+            return
         with closing(profile.connect()) as db,db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS live_learning_episodes (
@@ -195,47 +201,33 @@ class LearningLedger:
             """)
 
     def reserve(self,count):
+        if self.read_only:
+            raise ValueError("Frozen learning ledger is read-only")
         if type(count) is not int or not 1<=count<=8:
             raise ValueError("Invalid live learning seed count")
         with closing(self.profile.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT next_seed FROM live_learning_cursor WHERE scope=?",(self.scope,)).fetchone()
             start=row[0] if row else 300000000
-            if not 300000000<=start<=400000000-count:
+            if type(start) is not int or not 300000000<=start<=400000000-count:
                 raise ValueError("Live learning seed space exhausted")
             db.execute("INSERT OR REPLACE INTO live_learning_cursor VALUES (?,?)",(self.scope,start+count))
         return start
 
-    def rows(self):
+    def snapshot(self):
         with closing(self.profile.connect()) as db:
-            rows=db.execute("""SELECT CASE WHEN length(t.context)<=2048 THEN t.context END,
-                CASE WHEN length(t.rule)<=4096 THEN t.rule END,t.reward,e.seed FROM live_learning_trials t
-                JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?
-                ORDER BY e.seed,t.step LIMIT ?""",(self.scope,MAX_TRIALS+1)).fetchall()
-        if len(rows)>MAX_TRIALS or len({r[0] for r in rows})>MAX_CONTEXTS:
-            raise ValueError("Live learning ledger exceeds limits")
-        for context,rule,reward,seed in rows:
-            _validate_context(context)
-            _validate_rule(rule,self.caps)
-            if type(seed) is not int or not 300000000<=seed<400000000:
-                raise ValueError("Invalid stored live learning seed")
-            if type(reward) not in (int,float) or not math.isfinite(reward) or abs(reward)>1e6:
-                raise ValueError("Invalid stored live learning reward")
-        return tuple(rows)
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            return _snapshot(db,self.scope,self.caps)
+
+    def rows(self):
+        return self.snapshot()[0]
 
     def learner(self,*,frozen=False):
         return RegionLearner(self.caps,self.rows(),frozen=frozen)
 
     def summary(self):
-        rows=self.rows()
-        counts,positive_seeds=_counts(rows)
-        with closing(self.profile.connect()) as db:
-            episodes=db.execute("SELECT COUNT(*) FROM live_learning_episodes WHERE scope=?",(self.scope,)).fetchone()[0]
-        return dict(episodes=episodes,trials=len(rows),positive=sum(r[2]>0 for r in rows),
-                    nonpositive=sum(r[2]<=0 for r in rows),contexts=len({r[0] for r in rows}),
-                    hypotheses=len(counts),qualified_rules=sum(len(positive_seeds[k])>=MIN_POSITIVE and not v["nonpositive"] for k,v in counts.items()),
-                    conflicting_rules=sum(bool(v["positive"] and v["nonpositive"]) for v in counts.values()),
-                    automatic_promotion=False)
+        return self.snapshot()[1]
 
     def commit(self,session,seed,policy,report,*,cancelled=None):
         """Only called by the registered offline runner after a complete log.
@@ -245,6 +237,8 @@ class LearningLedger:
         not partial rule statistics.
         """
         from .replay import _read,_frame,_action,MAX_LOG_BYTES
+        if self.read_only:
+            raise ValueError("Frozen learning ledger is read-only")
         if cancelled is not None and not callable(cancelled):
             raise ValueError("Invalid learning commit cancellation callback")
         if cancelled is not None and cancelled():
@@ -258,11 +252,16 @@ class LearningLedger:
         path=self.profile.root/"sessions"/session
         events=[json.loads(line) for line in _read(path/"events.jsonl",MAX_LOG_BYTES).splitlines()]
         contexts=[e for e in events if e.get("event")=="session_context"]
+        configs=[e for e in events if e.get("event")=="configuration"]
         if (not events or events[-1].get("event")!="session_end" or len(contexts)!=1
                 or contexts[0].get("environment")!=self.game or contexts[0].get("seed")!=seed
-                or contexts[0].get("learning_authorized") is not True
+                or contexts[0].get("learning_authorized") is not True or contexts[0].get("mode")!="learn"
+                or len(configs)!=1 or configs[0].get("exploration")!="relative-reward-v1"
+                or configs[0].get("learning") is not True or configs[0].get("action_capabilities")!=self.caps.describe()
+                or configs[0].get("max_requests")!=0
                 or any(e.get("event") in ("session_error","action_skipped") for e in events)
-                or events[-1].get("steps")!=policy.actions):
+                or events[-1].get("steps")!=policy.actions or events[-1].get("reward")!=sum(r[6] for r in policy.pending)
+                or events[-1].get("terminal") is not bool(policy.pending[-1][-1]) or events[-1].get("stop")!=report.get("stop")):
             raise ValueError("Live learning recording is incomplete")
         initial=[e for e in events if e.get("event")=="initial_observation"]
         if len(initial)!=1 or initial[0].get("terminal") is not False:
@@ -309,3 +308,38 @@ class LearningLedger:
             db.execute("INSERT INTO live_learning_episodes VALUES (?,?,?,?)",(self.scope,session,seed,policy.actions))
             db.executemany("INSERT INTO live_learning_trials VALUES (?,?,?,?,?,?,?,?,?)",[(session,*r) for r in policy.pending])
         return self.summary()
+
+
+def _snapshot(db,scope,caps):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='live_learning_episodes'").fetchone():
+        return (),dict(episodes=0,trials=0,positive=0,nonpositive=0,contexts=0,hypotheses=0,
+                       qualified_rules=0,conflicting_rules=0,automatic_promotion=False)
+    rows=db.execute("""SELECT CASE WHEN length(t.context)<=2048 THEN t.context END,
+        CASE WHEN length(t.rule)<=4096 THEN t.rule END,t.reward,e.seed FROM live_learning_trials t
+        JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?
+        ORDER BY e.seed,t.step LIMIT ?""",(scope,MAX_TRIALS+1)).fetchall()
+    if len(rows)>MAX_TRIALS or len({r[0] for r in rows})>MAX_CONTEXTS:
+        raise ValueError("Live learning ledger exceeds limits")
+    for context,rule,reward,seed in rows:
+        _validate_context(context)
+        _validate_rule(rule,caps)
+        if type(seed) is not int or not 300000000<=seed<400000000:
+            raise ValueError("Invalid stored live learning seed")
+        if type(reward) not in (int,float) or not math.isfinite(reward) or abs(reward)>1e6:
+            raise ValueError("Invalid stored live learning reward")
+    counts,positive_seeds=_counts(rows)
+    episodes,steps=db.execute("SELECT COUNT(*),COALESCE(SUM(steps),0) FROM live_learning_episodes WHERE scope=?",(scope,)).fetchone()
+    if steps!=len(rows) or not 0<=episodes<=len(rows):
+        raise ValueError("Incomplete committed live learning ledger")
+    return tuple(rows),dict(episodes=episodes,trials=len(rows),positive=sum(r[2]>0 for r in rows),
+                nonpositive=sum(r[2]<=0 for r in rows),contexts=len({r[0] for r in rows}),hypotheses=len(counts),
+                qualified_rules=sum(len(positive_seeds[k])>=MIN_POSITIVE and not v["nonpositive"] for k,v in counts.items()),
+                conflicting_rules=sum(bool(v["positive"] and v["nonpositive"]) for v in counts.values()),automatic_promotion=False)
+
+
+def read_summary(db,game,caps):
+    """Read-only dashboard snapshot; never initialize a ledger on viewing."""
+    if game=="windows" or not set(caps.extended)&{"click","drag"}:
+        return None
+    scope=canonical(dict(version=1,game=game,capabilities=caps.describe()))
+    return _snapshot(db,scope,caps)[1]

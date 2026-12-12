@@ -80,3 +80,15 @@ def test_ledger_validates_recorded_relative_rule_and_cancellation(tmp_path):
     with pytest.raises(ValueError,match="already committed"):
         ledger.commit(rec.id,seed,policy,report)
     assert ledger.summary()["trials"]==1
+
+
+def test_read_only_empty_ledger_does_not_create_tables(tmp_path):
+    import pytest
+    from contextlib import closing
+    profile=Profile(tmp_path)
+    ledger=LearningLedger(profile,"moving",MovingPuzzle.action_capabilities,read_only=True)
+    assert ledger.snapshot()[0]==() and ledger.summary()["trials"]==0
+    with pytest.raises(ValueError,match="read-only"):
+        ledger.reserve(1)
+    with closing(profile.connect()) as db:
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE name='live_learning_episodes'").fetchone() is None
