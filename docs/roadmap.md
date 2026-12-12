@@ -730,9 +730,9 @@ The December 11 dashboard test archive found zero model requests, idle sessions,
 
 | PR | Scope | Acceptance |
 |---|---|---|
-| #151 | Relative reward statistics | Observed connected visual regions, scoped actions, repeated positive evidence and conflicting outcome rejection; no hardcoded colors or coordinates |
+| #151 | Relative reward statistics | Observed connected visual regions, scoped actions, positive evidence across distinct training seeds and conflicting outcome rejection; no hardcoded colors or coordinates |
 | #152 | Explicit persistent learning | Completed recorded offline episodes only, fresh seed reservations, shared budgets, cancellation, separate ledger and CLI |
-| #153 | Paired frozen holdout | Disjoint seed range, matched initial frames, verified transition logs, per-kind positive rate, mean reward, terminal coverage and no learning writes |
+| #153 | Paired frozen holdout | Disjoint seed range, matched initial frames, exact training-frame overlap and unseen action metrics, verified transition logs, per-kind positive rate, mean reward, terminal coverage and no learning writes |
 | #154 | Dashboard integration | Separate learn/evaluate authorizations, progress, knowledge summary, offline-only scope and integration tests |
 
 Moving fixture historical dashboard archive: 32/300 positive actions (10.67%), mean reward -0.7867; 18/227 clicks and 14/73 drags. This is historical exploratory evidence, not a matched baseline. The new benchmark compares frozen rules to the original novelty explorer at identical holdout seeds and equal per-arm budgets. Targets: >=90% positive actions, >=95% clicks, >=90% drags, mean reward >=0.80 and >=90% terminal coverage. Report actual CI results before claiming success. No holdout updates, native desktop learning, universal generalization or automatic champion promotion. Phase 5 retains storage and telemetry work.

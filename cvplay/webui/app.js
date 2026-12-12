@@ -752,6 +752,7 @@ function liveModeChanged(){
     $("live-model-summary").textContent=model?model.model+" · "+model.endpoint+" · thinking: "+model.reasoning_effort:"Save model settings in Game library first.";
     $("live-authorize-model").checked=false;
     $("continuous-options").hidden=!(continuous||learning);
+    $("live-batch-description").textContent=learning?"Registered offline pointer fixtures. Reset after completed terminal or bounded action episode, never after cancellation or uncertainty. Shared duration and action budget.":"Registered offline games only. Reset after a native terminal, never after cancellation or an uncertain stop. All episodes share the same duration and action budget.";
     $("live-episodes").disabled=!(continuous||learning);$("live-actions").disabled=!(continuous||learning);
     $("learning-live-options").hidden=!learning;$("live-authorize-learning").disabled=!learning;$("live-authorize-learning").checked=false;
     $("holdout-live-options").hidden=!evaluating;$("live-authorize-evaluation").disabled=!evaluating;$("live-authorize-evaluation").checked=false;
@@ -789,6 +790,7 @@ $("refresh-live").addEventListener("click",guard(refreshLive));
 $("live-profile").addEventListener("change",liveProfileChanged);
 $("live-mode").addEventListener("change",liveModeChanged);
 $("live-model-intent").addEventListener("change",liveModeChanged);
+for(const id of ["live-seconds","live-episodes","live-actions","live-holdout-episodes","live-holdout-steps"]){$(id).addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});}
 for(const id of ["live-request-timeout","live-menu-guard"]){$(id).addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});}
 $("list-windows").addEventListener("click",guard(async()=>{
     liveWindows=await api("live/windows");$("window").replaceChildren();
@@ -867,9 +869,9 @@ async function pollLive(){
             $("live-frame").src=url;$("live-frame").hidden=false;$("live-placeholder").hidden=true;
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
-        if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+row.result.reasoning_actions+(row.result.stale_reasons?" · stale: "+JSON.stringify(row.result.stale_reasons)+" · revalidated: "+JSON.stringify(row.result.revalidated):"");
+        if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+(row.result.reasoning_actions??0)+(row.result.stale_reasons?" · stale: "+JSON.stringify(row.result.stale_reasons)+" · revalidated: "+JSON.stringify(row.result.revalidated):"");
         if(row.result?.learning_after){const l=row.result.learning_after;$("live-learning-progress").textContent=l.trials+" committed trials · "+l.qualified_rules+" repeated nonconflicting rules · no promotion";}
-        if(row.result?.metrics){const m=row.result.metrics;const pct=v=>v==null?"n/a":(100*v).toFixed(1)+"%";$("live-learning-progress").textContent="Frozen "+pct(m.frozen.positive_rate)+" vs exploration "+pct(m.exploration.positive_rate)+" positive actions · "+row.result.completed_pairs+" paired episodes · "+(row.result.moving_acceptance_passed===true?"fixture thresholds passed":row.result.moving_acceptance_passed===false?"fixture thresholds not passed":"no acceptance verdict");}
+        if(row.result?.metrics){const m=row.result.metrics;const pct=v=>v==null?"n/a":(100*v).toFixed(1)+"%";$("live-learning-progress").textContent="Frozen "+pct(m.frozen.positive_rate)+" vs exploration "+pct(m.exploration.positive_rate)+" positive actions · "+row.result.completed_pairs+" paired episodes · click "+pct(m.frozen.by_kind.click?.positive_rate)+" · drag "+pct(m.frozen.by_kind.drag?.positive_rate)+" · mean reward "+(m.frozen.mean_reward?.toFixed(2)??"n/a")+" · terminals "+pct(m.frozen.terminal_rate)+" · "+(row.result.moving_acceptance_passed===true?"fixture thresholds passed":row.result.moving_acceptance_passed===false?"fixture thresholds not passed":"no acceptance verdict");}
         const finalCapture=row.failure?.capture||row.result?.capture;
         if(finalCapture?.quality?.suspect)$("live-capture").textContent="SUSPECT: "+finalCapture.quality.reason+" · "+finalCapture.backend;
         const dispatch=row.failure?.native_dispatch||row.result?.native_dispatch;
@@ -917,13 +919,22 @@ async function refreshKnowledge(){
     }
     const versions=$("versions"),candidates=$("candidates"),evidence=$("evidence"),sessions=$("session-list");
     for(const container of [versions,candidates,evidence,sessions])container.replaceChildren();
-    $("knowledge-live-learning").textContent="";
+    $("knowledge-live-learning").textContent="";$("live-learned-rules-panel").hidden=true;$("live-learned-rules").replaceChildren();$("live-learned-rule-detail").textContent="";
     if(!id){$("knowledge-summary").textContent="Create a profile first.";$("catalog-form").querySelector("button").disabled=true;return;}
     $("catalog-form").querySelector("button").disabled=false;
     const [report,recordings]=await Promise.all([api("profiles/"+id+"/knowledge"),api("profiles/"+id+"/sessions")]);
     if(generation!==knowledgeGeneration)return;
     $("knowledge-summary").textContent="Champion: "+(report.champion===null?"None":"Version "+report.champion)+" · "+report.candidates.length+" recent qualified candidates · "+report.evidence.length+" recent evidence rows";
     if(report.live_learning){const l=report.live_learning;$("knowledge-live-learning").textContent="Offline live learning: "+l.episodes+" committed episodes · "+l.trials+" trials · "+l.positive+" positive · "+l.nonpositive+" nonpositive · "+l.qualified_rules+" repeated nonconflicting rules · "+l.conflicting_rules+" conflicting rules. Not reviewed champion skills.";}
+    if(report.live_learning){
+        $("live-learned-rules-panel").hidden=false;
+        const rules=$("live-learned-rules");
+        if(!report.live_learning_rules?.length)rules.textContent="No committed hypotheses.";
+        for(const row of report.live_learning_rules||[])rules.append(jobButton(row.rule.action.kind+" · "+(row.qualified?"Repeated nonconflicting":"Unqualified or conflicting"),row.positive+" positive / "+row.nonpositive+" nonpositive · "+row.positive_seeds+" distinct positive seeds",()=>{
+            if(generation!==knowledgeGeneration)return;
+            $("live-learned-rule-detail").textContent=JSON.stringify(row,null,2);
+        }));
+    }
     if(!report.versions.length)versions.textContent="No policy versions.";
     for(const row of report.versions)versions.append(jobButton("Version "+row.id,"Score "+row.score+" / "+row.baseline,async()=>{
         const result=await api("profiles/"+id+"/versions/"+row.id);

@@ -288,3 +288,49 @@ def test_phase1_model_and_profile_browser_workflow(tmp_path,monkeypatch):
             assert not errors,errors
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("CVPLAY_BROWSER_TEST")!="1",reason="Explicit browser integration required")
+def test_phase4_learning_dashboard_and_frozen_evaluation(tmp_path):
+    from playwright.sync_api import sync_playwright,expect
+    with running(tmp_path) as server,sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":1200,"height":800})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(server.origin+"/#token="+server.token)
+            expect(page.locator("#connection")).to_have_text("Local session",timeout=10000)
+            page.locator("#label").fill("Moving learning")
+            page.locator("#game").select_option("moving")
+            page.locator("#create-profile button").click()
+            expect(page.locator("#profile-title")).to_have_text("Moving learning")
+            page.locator('nav [data-page="live"]').click()
+            expect(page.locator("#refresh-live")).to_be_enabled()
+            page.locator("#live-mode").select_option("learn")
+            page.locator("#live-seconds").fill("15")
+            page.locator("#live-episodes").fill("4")
+            page.locator("#live-actions").fill("64")
+            page.locator("#live-authorize-learning").check()
+            page.locator("#live-authorize").check()
+            page.locator("#live-start").click()
+            expect(page.locator("#live-report")).to_contain_text('"learning_after"',timeout=20000)
+            expect(page.locator("#live-learning-progress")).to_contain_text("committed trials")
+            page.locator("#live-mode").select_option("evaluate")
+            page.locator("#live-holdout-episodes").fill("2")
+            page.locator("#live-holdout-steps").fill("16")
+            expect(page.locator("#live-authorize")).not_to_be_checked()
+            page.locator("#live-authorize-evaluation").check()
+            page.locator("#live-authorize").check()
+            page.locator("#live-start").click()
+            expect(page.locator("#live-report")).to_contain_text('"completed_pairs": 2',timeout=20000)
+            expect(page.locator("#live-learning-progress")).to_contain_text("paired episodes")
+            page.locator('nav [data-page="knowledge"]').click()
+            expect(page.locator("#knowledge-live-learning")).to_contain_text("committed episodes",timeout=10000)
+            expect(page.locator("#live-learned-rules-panel")).to_be_visible()
+            page.locator("#live-learned-rules button").first.click()
+            expect(page.locator("#live-learned-rule-detail")).to_contain_text('"authority": "offline-hypothesis"')
+            expect(page.locator("#knowledge-summary")).to_contain_text("Champion: None")
+            assert not errors,errors
+        finally:
+            browser.close()
