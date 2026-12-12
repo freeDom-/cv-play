@@ -34,3 +34,18 @@ def test_cancel_before_dispatch_no_trials(tmp_path):
     p=Profile(tmp_path)
     result=run(p,"moving",authorize=True,authorize_learning=True,cancelled=lambda:True)
     assert result["stop"]=="cancelled" and result["learning_after"]["trials"]==0
+
+
+def test_cancel_at_evidence_commit_does_not_persist_episode(tmp_path,monkeypatch):
+    p=Profile(tmp_path)
+    original=LearningLedger.commit
+    cancel=False
+    def commit(*args,**kwargs):
+        nonlocal cancel
+        cancel=True
+        return original(*args,**kwargs)
+    monkeypatch.setattr(LearningLedger,"commit",commit)
+    result=run(p,"moving",authorize=True,authorize_learning=True,seconds=10,episodes=2,actions=32,cancelled=lambda:cancel)
+    assert result["stop"]=="cancelled" and result["learning_after"]["trials"]==0
+    assert len(result["episodes"])==1 and not result["episodes"][0]["committed"]
+    assert result["recording_complete"]
