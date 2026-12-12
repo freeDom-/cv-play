@@ -39,10 +39,13 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
     latched=False
     stop="episode budget"
 
-    def stopping():
+    def cancellation_requested():
         nonlocal latched
         latched=latched or bool(cancelled and cancelled())
-        return latched or time.monotonic()>=deadline
+        return latched
+
+    def stopping():
+        return cancellation_requested() or time.monotonic()>=deadline
 
     for index in range(episodes):
         if stopping():
@@ -100,9 +103,18 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
         # The in-memory learner only stages evidence. Never persist an uncertain
         # or cancelled episode, and never retry a failed commit automatically.
         committed=False
-        if report["actions"] and not policy.unknown and report["stop"]!="cancelled" and not latched:
-            ledger.commit(recording.id,seed,policy,report)
-            committed=True
+        if report["actions"] and not policy.unknown and report["stop"]!="cancelled" and not cancellation_requested():
+            try:
+                ledger.commit(recording.id,seed,policy,report,cancelled=cancellation_requested)
+                committed=True
+            except InterruptedError:
+                latched=True
+            except BaseException as exc:
+                # The raw log is complete; an unsuccessful evidence transaction
+                # must not relabel it as an incomplete action trajectory.
+                exc._cvplay_live_progress=dict(stage="evidence_commit",session=recording.id,
+                    recording_complete=True,learning_committed=False,actions=report["actions"])
+                raise
         reports.append(dict(seed=seed,session=recording.id,committed=committed,**report))
         if progress is not None:
             progress(stage="learning-episode-complete",episode=index+1,actions=total,learning=ledger.summary())

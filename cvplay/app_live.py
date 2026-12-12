@@ -175,6 +175,10 @@ class LiveDashboard:
             native=info["game"]=="windows"
             if (learning or evaluating) and (native or not set(caps.extended)&{"click","drag"}):
                 raise ValueError("Live learning requires a registered offline pointer game")
+            if evaluating:
+                from .live_learning import LearningLedger
+                if not LearningLedger(profile,info["game"],caps,read_only=True).rows():
+                    raise ValueError("No committed live learning evidence")
             if "exploration_options" in body and (not native or mode!="explore" or type(options) is not dict or
                     set(options)!={"stagnation_limit","settle_ms"} or type(options["stagnation_limit"]) is not int or
                     not 1<=options["stagnation_limit"]<=32 or type(options["settle_ms"]) is not int or not 0<=options["settle_ms"]<=1000):

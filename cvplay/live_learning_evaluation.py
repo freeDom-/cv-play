@@ -5,7 +5,7 @@ import json
 import math
 import time
 
-from .actions import capabilities_for
+from .actions import capabilities_for,action_dict
 from .hybrid import run_hybrid
 from .knowledge_library import environments
 from .live_learning import LearningLedger,RegionLearner
@@ -42,8 +42,9 @@ def _metrics(rows):
                 positive_rate=positive/count if count else None,
                 mean_reward=reward/count if count else None,
                 total_reward=reward,zero_action_episodes=sum(not row["trace"] for row in rows),
-                by_kind={k:dict(v,positive_rate=v["positive"]/v["actions"])
-                         for k,v in sorted(by_kind.items())})
+                by_kind={k:dict(actions=v["actions"],positive=v["positive"],nonpositive=v["actions"]-v["positive"],
+                                total_reward=v["reward"],mean_reward=v["reward"]/v["actions"],
+                                positive_rate=v["positive"]/v["actions"]) for k,v in sorted(by_kind.items())})
 
 
 def _trace(recording,report,caps):
@@ -52,6 +53,8 @@ def _trace(recording,report,caps):
     initial=[e for e in events if e.get("event")=="initial_observation"]
     pairs=[e for e in events if e.get("event") in ("action_request","action_result")]
     if (len(initial)!=1 or events[-1].get("event")!="session_end" or
+            events[-1].get("steps")!=report["actions"] or events[-1].get("stop")!=report["stop"] or
+            events[-1].get("reward")!=report["reward"] or events[-1].get("terminal") is not report["terminal"] or
             len(pairs)!=report["actions"]*2 or any(e.get("event") in ("session_error","action_skipped") for e in events)):
         raise ValueError("Incomplete holdout trajectory")
     first=initial[0]["frame"][:-4]
@@ -69,12 +72,14 @@ def _trace(recording,report,caps):
                 or (res["terminal"] and i!=report["actions"]-1)):
             raise ValueError("Invalid holdout transition")
         action=_action(req["key"],caps)
+        if req.get("action")!=action_dict(action):
+            raise ValueError("Holdout action differs from recorded key")
         _frame(path,req["before"],before)
         _frame(path,res["after"],after)
         trace.append(dict(step=i,before=before,after=after,key=action.key,
                           kind=getattr(action,"kind","tap"),reward=reward,terminal=res["terminal"]))
         previous=after
-    if (sum(r["reward"] for r in trace)!=(report["reward"] or 0)
+    if ((sum(r["reward"] for r in trace) if trace else None)!=report["reward"]
             or bool(trace and trace[-1]["terminal"]) is not report["terminal"]):
         raise ValueError("Holdout summary differs from recorded outcomes")
     return dict(session=recording.id,initial_frame=first,trace=trace,terminal=report["terminal"],
@@ -93,12 +98,12 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
     if factory is None:
         raise ValueError("Live learning requires a registered offline pointer game")
     caps=capabilities_for(factory)
-    ledger=LearningLedger(profile,game,caps)
-    rows=ledger.rows()
+    ledger=LearningLedger(profile,game,caps,read_only=True)
+    rows,before=ledger.snapshot()
     if not rows:
         raise ValueError("No committed live learning evidence")
     snapshot=sha256(canonical(rows).encode()).hexdigest()
-    before=ledger.summary()
+    train_initial,train_frames=ledger.training_frames()
     latched=False
     def stopping():
         nonlocal latched
@@ -151,9 +156,20 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
             raise ValueError("Holdout pair has different initial frames")
         for arm in arms:
             arms[arm].append(pair[arm])
-    if ledger.rows()!=rows or ledger.summary()!=before:
+    stopping()
+    if ledger.snapshot()!=(rows,before) or ledger.training_frames()!=(train_initial,train_frames):
         raise RuntimeError("Learning evidence changed during frozen evaluation")
     metrics={arm:_metrics(results) for arm,results in arms.items()}
+    unseen={arm:_metrics([dict(row,trace=[t for t in row["trace"] if t["before"] not in train_frames])
+                          for row in results]) for arm,results in arms.items()}
+    # The filtered metric is action-level; terminal coverage belongs to the
+    # full trajectories, not the subset of previously unseen frame hashes.
+    for value in unseen.values():
+        for field in ("episodes","completed_terminals","terminal_rate","zero_action_episodes"):
+            value.pop(field,None)
+    overlap={arm:dict(initial_frames=sum(row["initial_frame"] in train_initial for row in results),
+                      action_frames=sum(t["before"] in train_frames for row in results for t in row["trace"]))
+             for arm,results in arms.items()}
     learned=metrics["frozen"]
     complete=len(arms["frozen"])==episodes and not latched
     # Provisional acceptance thresholds apply to MovingPuzzle, not arbitrary
@@ -164,10 +180,13 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
         moving_pass=bool(learned["terminal_rate"]>=.9 and learned["positive_rate"] is not None
             and learned["positive_rate"]>=.9 and learned["mean_reward"]>=.8
             and kinds.get("click",{}).get("positive_rate",0)>=.95
-            and kinds.get("drag",{}).get("positive_rate",0)>=.9)
+            and kinds.get("drag",{}).get("positive_rate",0)>=.9
+            and unseen["frozen"]["by_kind"].get("click",{}).get("positive_rate",0)>=.95
+            and unseen["frozen"]["by_kind"].get("drag",{}).get("positive_rate",0)>=.9)
     return dict(schema_version=1,game=game,learning_snapshot=snapshot,training=before,
                 requested_pairs=episodes,completed_pairs=len(arms["frozen"]),holdout_seeds=list(HOLDOUT_SEEDS[:episodes]),
                 holdout_evaluated=complete,cancelled=latched,metrics=metrics,results=arms,
+                training_frame_overlap=overlap,unseen_action_metrics=unseen,
                 paired_reward_deltas=[b["reward"]-a["reward"] for a,b in zip(arms["exploration"],arms["frozen"])],
                 moving_acceptance_passed=moving_pass,learning_mutated=False,automatic_promotion=False,
                 native_desktop=False,network_authorized=False,http_requests=0,elapsed_seconds=time.monotonic()-start)

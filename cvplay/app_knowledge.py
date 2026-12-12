@@ -26,7 +26,7 @@ MAX_CATALOG=32
 MAX_SKILL_BYTES=16384
 FRAME_FIELDS=("frame","before","after")
 TIMELINE_FIELDS=("event","elapsed","step","frame","before","after","key","action",
-                 "source","reward","reward_source","terminal","terminal_source",
+                 "source","reward","reward_source","reward_known","reward_authority","offline_reward_observed","learning_staged","terminal","terminal_source",
                  "reason","mode","steps","error_type","hypothesis","model_calls",
                  "http_requests","native_evidence","learn","utc","stop","schema_version","app_version",
                  "workflow","environment","network_authorized","learning_authorized","learning_snapshot","split","arm","target_window","reasoning_config","model_intent","revalidation","request_window_ms","model_revalidation",
@@ -62,10 +62,10 @@ class KnowledgeDashboard:
     def overview(self,ident):
         path,caps=self._profile(ident)
         game=self.profiles.get(ident)["game"]
-        from .live_learning import read_summary
+        from .live_learning import read_overview
         with closing(self._db(path)) as db:
             db.execute("BEGIN")
-            live_learning=read_summary(db,game,caps)
+            live_learning,live_rules=read_overview(db,game,caps)
             versions=db.execute("SELECT id,score,baseline,created FROM versions ORDER BY id DESC LIMIT 50").fetchall()
             candidate_rows=db.execute("""SELECT CASE WHEN length(CAST(skill AS BLOB))<=? THEN skill END,
                     SUM(CASE WHEN reward>0 THEN 1 ELSE 0 END)
@@ -76,7 +76,7 @@ class KnowledgeDashboard:
             evidence=db.execute("""SELECT session,step,before_hash,after_hash,substr(key,1,1024),
                 substr(hypothesis,1,1000),reward,reward_source FROM evidence
                 ORDER BY rowid DESC LIMIT 50""").fetchall()
-        return dict(champion=versions[0][0] if versions else None,live_learning=live_learning,
+        return dict(champion=versions[0][0] if versions else None,live_learning=live_learning,live_learning_rules=live_rules,
                     versions=[dict(id=i,score=s,baseline=b,created=c) for i,s,b,c in versions],
                     candidates=[dict(skill=self._skill(raw,caps),positive_native_count=n) for raw,n in candidate_rows],
                     evidence=[dict(zip(("session","step","before","after","key","hypothesis","reward","reward_source"),row)) for row in evidence],
