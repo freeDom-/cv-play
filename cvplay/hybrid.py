@@ -1,5 +1,7 @@
 """Bounded hybrid proposals with owner-thread capture and action dispatch."""
 from dataclasses import dataclass
+from collections import deque
+from copy import deepcopy
 import threading
 import time
 
@@ -17,10 +19,11 @@ class Proposal:
 
 class Reasoner:
     """One outstanding request and one result; never holds an environment."""
-    def __init__(self, decide):
+    def __init__(self, decide, *, with_history=False):
         if not callable(decide):
             raise ValueError("Invalid reasoning callback")
         self.decide = decide
+        self.with_history=with_history
         self.condition = threading.Condition()
         self.pending = None
         self.result = None
@@ -31,13 +34,13 @@ class Reasoner:
         self.thread = threading.Thread(target=self._run, daemon=True, name="cv-play-reasoner")
         self.thread.start()
 
-    def submit(self, frame, generation):
+    def submit(self, frame, generation, history=()):
         with self.condition:
             if self.failure:
                 raise RuntimeError("Reasoning worker failed") from self.failure
             if self.closed or self.busy or self.pending is not None or self.result is not None:
                 return False
-            self.pending = (frame, generation)
+            self.pending = (frame, generation, deepcopy(list(history)) if self.with_history else None)
             self.requests += 1
             self.condition.notify()
             return True
@@ -59,11 +62,11 @@ class Reasoner:
                 self.condition.wait_for(lambda: self.closed or self.pending is not None)
                 if self.closed:
                     return
-                frame, generation = self.pending
+                frame, generation, history = self.pending
                 self.pending = None
                 self.busy = True
             try:
-                action = self.decide(frame.observation)
+                action = self.decide(frame.observation,history) if self.with_history else self.decide(frame.observation)
             except BaseException as exc:
                 with self.condition:
                     self.failure = exc
@@ -91,7 +94,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -115,6 +118,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 (preview is not None and not callable(preview)) or
                 (status is not None and not callable(status)) or
                 type(settle_ms) is not int or not 0<=settle_ms<=1000 or
+                type(model_history) is not bool or type(stop_on_abstain) is not bool or
+                type(fallback_after) is not int or not 0<=fallback_after<=8 or
+                (stop_on_abstain and (not model_history or skills or local_policy is not None)) or
+                ((model_history or stop_on_abstain or fallback_after) and (not max_requests or recording is None)) or
                 (max_reasoning_age_ms is not None and (type(max_reasoning_age_ms) is not int or
                  not max_age_ms <= max_reasoning_age_ms <= 30000)) or
                 type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= 20):
@@ -137,7 +144,13 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 if type(env) is not factory or caps != approved:
                     raise ValueError("Operator hints require the exact registered offline environment")
             local_policy.start()
-        worker = Reasoner(decide)
+        worker = Reasoner(decide,with_history=model_history)
+        history=deque(maxlen=8)
+        unchanged_local=0
+        fallback_state=None
+        fallback_requests=0
+        abstentions=0
+        repeat_refusals=0
         start = time.monotonic()
         deadline = start+seconds
         generation = ticks = local_actions = reasoning_actions = stale = conflicts = 0
@@ -156,7 +169,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             max_requests=max_requests,objective=objective.describe() if objective else None,
                             **({"max_reasoning_age_ms":max_reasoning_age_ms} if max_reasoning_age_ms is not None else {}),
                             **({"exploration":"adaptive-native-v2" if local_policy.adaptive else "visual-novelty-v1"} if local_policy is not None else {}),
-                            **({"settle_ms":settle_ms} if settle_ms else {}))
+                            **({"settle_ms":settle_ms} if settle_ms else {}),
+                            **({"model_history_limit":8,"stop_on_abstain":stop_on_abstain,"fallback_after":fallback_after} if model_history else {}))
 
         def stopping():
             nonlocal latched
@@ -179,6 +193,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                        reasoning_requests=worker.requests,request_budget=max_requests,
                        stale_skips=stale,conflicts=conflicts,reward=reward if known else None,
                        last_action=last_action,automatic_promotion=False,
+                       **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,"repeat_refusals":repeat_refusals} if model_history else {}),
                        **({"native_dispatch":dict(native_dispatch)} if native_dispatch is not None else {}))
             if preview is not None:
                 preview(frame.observation,generation)
@@ -191,6 +206,12 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             result = worker.poll()
             candidate = None
             local = propose(frame.observation,skills,caps) if skills and fresh(frame) else None
+            if fallback_after and fallback_state is not None and frame.digest!=fallback_state:
+                fallback_state=None
+                unchanged_local=0
+            fallback_active=bool(fallback_after and fallback_state==frame.digest and unchanged_local>=fallback_after)
+            if fallback_active:
+                local=None
             if local_policy is not None and fresh(frame):
                 local = local_policy.propose(frame.observation,caps)
                 if local is None:
@@ -203,7 +224,20 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     stale += 1
                 elif result.action is not None:
                     caps.authorize(result.action)
+                    if stop_on_abstain:
+                        from .novelty import fingerprint
+                        current_state=fingerprint(frame.observation)
+                        if any(row.get("state")==current_state and not row.get("coarse_state_changed")
+                               and row["action"]==action_dict(result.action) for row in history):
+                            repeat_refusals+=1
+                            stop="repeated unchanged model action"
+                            break
                     candidate = result
+                else:
+                    abstentions+=1
+                    if stop_on_abstain:
+                        stop="model abstained"
+                        break
             if local is not None:
                 caps.authorize(local)
                 if candidate is not None and candidate.action != local:
@@ -213,7 +247,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 else:
                     candidate = Proposal(frame,local,generation)
             if candidate is None and local is None and worker.requests < max_requests and fresh(frame):
-                worker.submit(frame,generation)
+                if worker.submit(frame,generation,history) and fallback_active:
+                    fallback_requests+=1
             if candidate is not None:
                 if not stopping():
                     stage="recapture"
@@ -274,6 +309,25 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                                 after=recording.frame(after),reward=outcome.reward,
                                                 reward_source="native",terminal=terminal,
                                                 geometry=after.geometry)
+                                if model_history:
+                                    changed=check.digest!=after.digest
+                                    entry=dict(step=generation-1,action=action_dict(candidate.action),
+                                        source=last_action["source"],before=check.digest,after=after.digest,
+                                        frame_changed=changed,reward=outcome.reward,
+                                        reward_source="native" if outcome.reward is not None else "unknown",
+                                        terminal=terminal,causal=False)
+                                    if stop_on_abstain:
+                                        from .novelty import fingerprint
+                                        state,next_state=fingerprint(check.observation),fingerprint(after)
+                                        entry.update(state=state,coarse_state_changed=state!=next_state)
+                                    history.append(entry)
+                                    if fallback_after:
+                                        if local is not None and not changed:
+                                            unchanged_local=unchanged_local+1 if fallback_state==after.digest else 1
+                                            fallback_state=after.digest
+                                        elif changed:
+                                            unchanged_local=0
+                                            fallback_state=None
                                 if local_policy is not None:
                                     effect = local_policy.observe(check.observation,candidate.action,after)
                                     recording.event("visual_effect",step=generation-1,**effect)
@@ -291,7 +345,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             # complete action trajectory in later analysis.
                             recording.event("action_skipped",step=generation,reason="cancelled or stale before dispatch")
                             raise InterruptedError("Recorded proposal cancelled or stale before dispatch")
-            if (max_reasoning_age_ms is not None and max_requests>0 and candidate is None and local is None
+            if ((max_reasoning_age_ms is not None or fallback_active) and max_requests>0 and candidate is None and local is None
                     and worker.requests>=max_requests and worker.idle()):
                 stop = "reasoning budget"
                 break
@@ -311,6 +365,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     reward=reward if known else None,stop=stop,
                     elapsed_seconds=time.monotonic()-start,promotion=False,
                     **({"native_dispatch":native_dispatch} if native_dispatch is not None else {}),
+                    **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,"repeat_refusals":repeat_refusals} if model_history else {}),
                     **({"exploration":local_policy.report()} if local_policy is not None else {}),
                     **({"model_proposal_age_ms":None if not proposal_ages else dict(mean=sum(proposal_ages)/len(proposal_ages),maximum=max(proposal_ages))} if max_reasoning_age_ms is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(

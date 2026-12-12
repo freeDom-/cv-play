@@ -521,6 +521,26 @@ class OpenAIModel:
                    "current_frame_hash": obs.digest, "recent_evidence": history[-20:]}
         return capabilities.parse_decision(self._chat(obs, context, system, 1000), obs)
 
+    def decide_menu(self, obs, capabilities, history):
+        """One visually grounded menu action; never a blind native click."""
+        system=action_system(capabilities)+(
+            " This session has the operator-selected menu navigation intent. Identify a visible "
+            "Play, Start, Continue or equivalent control that enters ordinary offline gameplay. "
+            "Use only an authorized key or left-click on a clearly visible control; never guess "
+            "coordinates, open external links, alter settings, purchase, log in or delete anything. "
+            "If already in gameplay, if the visible target is ambiguous, or if no permitted "
+            "action is appropriate, return null. Do not retry an unchanged action at the same state. "
+            "Return skill:null; visual effects are observations, not proof of success.")
+        context=dict(goal="Enter ordinary offline gameplay from the visible menu, then abstain",
+                     action_capabilities=capabilities.describe(),authorized_keys=capabilities.keys,
+                     current_frame_hash=obs.digest,recent_evidence=history[-8:])
+        raw=self._chat(obs,context,system,1000)
+        decision=capabilities.parse_decision(raw,obs)
+        from .actions import ExtendedAction
+        if isinstance(decision.action,ExtendedAction) and (decision.action.kind!="click" or decision.action.button!="left"):
+            return Decision(None,"Menu intent abstained from non-click pointer action")
+        return Decision(decision.action)
+
     def propose_sequences(self, obs, capabilities, catalog, goal, *, length, limit):
         """Generate bounded experiment hypotheses, never executable code."""
         from .actions import action_dict

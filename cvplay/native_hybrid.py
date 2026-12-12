@@ -20,7 +20,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -31,6 +31,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         raise ValueError("Explicit window and model authorizations required")
     if type(hwnd) is not int or hwnd <= 0 or type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
         raise ValueError("Invalid native window or capabilities")
+    if model_intent not in ("play","menu") or (model_intent=="menu" and (model is None or skills or not model_history)):
+        raise ValueError("Invalid native model intent")
     if not isinstance(goal,str) or not goal.strip() or len(goal)>1000:
         raise ValueError("Invalid native gameplay goal")
     if (type(settle_ms) is not int or not 0<=settle_ms<=1000 or
@@ -71,6 +73,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             mode=session_mode or ("preview" if preview_only else "explore" if local_policy is not None else "model" if model is not None else "play"),
             network_authorized=authorize_model,window=dict(hwnd=str(hwnd),tid=identity[0] if identity else None,
             pid=identity[1] if identity else None),model=model)
+        if model is not None:
+            metadata["model_intent"]=model_intent
         recording.event("session_context",**metadata)
         with Watchdog(timeout_ms=watchdog_ms) as monitor:
             monitor.pulse()
@@ -109,13 +113,15 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                         return True
                     last = now
                 return False
-            def decide(obs):
+            def decide(obs,history=None):
                 if model is None or (max_reasoning_age_ms is not None and model.calls>=model.max_calls):
                     return None
-                if caps.extended:
-                    decision = model.decide_action(obs,caps,[],goal)
+                if model_intent=="menu":
+                    decision=model.decide_menu(obs,caps,history or [])
+                elif caps.extended:
+                    decision = model.decide_action(obs,caps,history or [],goal)
                 else:
-                    decision = model.decide(obs,caps.keys,[],goal)
+                    decision = model.decide(obs,caps.keys,history or [],goal)
                 return decision.action
             def capture_preview(obs,actions):
                 diagnostics=getattr(env,"capture_diagnostics",lambda:None)()
@@ -129,7 +135,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 max_requests=max_requests if model is not None else 0,
                                 cancelled=cancelled,expected_capabilities=caps,
                                 recording=recording,objective=objective,preview=capture_preview if preview is not None else None,local_policy=local_policy,
-                                max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status,settle_ms=settle_ms)
+                                max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status,settle_ms=settle_ms,model_history=model_history,
+                                stop_on_abstain=model_intent=="menu",fallback_after=fallback_after)
             stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()
         capture=getattr(env,"capture_diagnostics",lambda:None)()
@@ -140,7 +147,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       http_requests=getattr(model,"calls",0) if model is not None else 0,
                       native_delivery_verified=False,game_learning_verified=False)
         if max_reasoning_age_ms is not None and model is not None:
-            report.update(model=model.model,reasoning_effort=model.reasoning_effort,
+            report.update(model_intent=model_intent,model=model.model,reasoning_effort=model.reasoning_effort,
                           reasoning_backend=model.reasoning_backend)
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
         return report

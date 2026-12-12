@@ -29,7 +29,7 @@ TIMELINE_FIELDS=("event","elapsed","step","frame","before","after","key","action
                  "source","reward","reward_source","terminal","terminal_source",
                  "reason","mode","steps","error_type","hypothesis","model_calls",
                  "http_requests","native_evidence","learn","utc","stop","schema_version","app_version",
-                 "workflow","environment","network_authorized","target_window","reasoning_config",
+                 "workflow","environment","network_authorized","target_window","reasoning_config","model_intent",
                  "geometry","capture","stage","error_code","diagnostic","traceback_frames","recording_complete","cleanup_errors","batch_id","episode","seed",
                  "attempted_events","accepted_events","rejected_events","cursor_verified_moves",
                  "completed","game_delivery_verified","native_dispatch","last_native_dispatch")
