@@ -16,6 +16,7 @@ from .knowledge_library import environments
 from .reactive import freeze
 from .replay import _read
 from .storage import Recording
+from .live_storage_admission import batch_boundary
 from .visual_exploration import VisualExplorer
 from .live_diagnostics import context,record_failure
 
@@ -49,14 +50,14 @@ def _native_terminal(recording,report):
 
 
 def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
-        skills=(),cancelled=None,preview=None,progress=None,workflow="cli"):
+        skills=(),cancelled=None,preview=None,progress=None,workflow="cli",admission=None):
     if authorize is not True:
         raise ValueError("Explicit continuous offline authorization required")
     validate_limits(seconds,episodes,actions)
     factories=environments()
     if type(game) is not str or game not in factories or game=="windows":
         raise ValueError("Continuous supervision requires a registered offline adapter")
-    if any(fn is not None and not callable(fn) for fn in (cancelled,preview,progress)):
+    if any(fn is not None and not callable(fn) for fn in (cancelled,preview,progress,admission)):
         raise ValueError("Invalid continuous supervision callbacks")
     factory=factories[game]
     caps=capabilities_for(factory)
@@ -91,6 +92,10 @@ def run(profile,game,*,authorize=False,seconds=30,episodes=4,actions=64,
         remaining=min(EPISODE_SECONDS,deadline-time.monotonic())
         if remaining<.1:
             stop="deadline"
+            break
+        if not batch_boundary(admission,episodes-index,stopping,
+                completed_sessions=[row['session'] for row in reports],actions=total):
+            stop="cancelled" if latched else "deadline"
             break
         env=factory()
         handed_off=False

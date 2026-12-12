@@ -10,17 +10,18 @@ from .knowledge_library import environments
 from .live_diagnostics import context,record_failure
 from .live_learning import LearningLedger
 from .storage import Recording
+from .live_storage_admission import batch_boundary
 
 
 def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episodes=4,actions=64,
-        cancelled=None,preview=None,progress=None,workflow="cli"):
+        cancelled=None,preview=None,progress=None,workflow="cli",admission=None):
     if authorize is not True or authorize_learning is not True:
         raise ValueError("Explicit offline learning authorization required")
     validate_limits(seconds,episodes,actions)
     factories=environments()
     if type(game) is not str or game not in factories:
         raise ValueError("Live learning requires a registered offline pointer game")
-    if any(fn is not None and not callable(fn) for fn in (cancelled,preview,progress)):
+    if any(fn is not None and not callable(fn) for fn in (cancelled,preview,progress,admission)):
         raise ValueError("Invalid live learning callbacks")
     factory=factories[game]
     caps=capabilities_for(factory)
@@ -56,6 +57,10 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
             break
         if deadline-time.monotonic()<.1:
             stop="deadline"
+            break
+        if not batch_boundary(admission,episodes-index,stopping,
+                completed_sessions=[row['session'] for row in reports],actions=total):
+            stop="cancelled" if latched else "deadline"
             break
         seed=first_seed+index
         policy=ledger.learner()

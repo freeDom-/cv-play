@@ -97,3 +97,34 @@ def test_cancel_before_dispatch_closes_without_reset(tmp_path,registered):
                           cancelled=lambda:True)
     assert result["stop"]=="cancelled" and not registered.resets
     assert result["actions"]==0 and registered.closed==0
+
+
+def test_storage_loss_after_first_episode_preserves_recording(tmp_path,registered):
+    counts=[]
+    def admission(remaining):
+        counts.append(remaining)
+        if remaining==2:
+            raise ValueError("Insufficient free space for Live Play recording budget and reserve")
+    with pytest.raises(ValueError,match="Insufficient free space") as error:
+        continuous.run(Profile(tmp_path),"tiny",authorize=True,seconds=5,episodes=3,admission=admission)
+    assert counts==[3,2]
+    assert registered.resets==[60000] and registered.closed==1
+    details=error.value._cvplay_live_progress
+    assert details["actions"]==1 and details["remaining_recordings"]==2
+    assert details["recording_complete"] is True
+    assert len(details["completed_sessions"])==1
+    path=tmp_path/"sessions"/details["completed_sessions"][0]/"events.jsonl"
+    assert json.loads(path.read_text().splitlines()[-1])["event"]=="session_end"
+    assert len(list((tmp_path/"sessions").iterdir()))==1
+
+
+def test_cancellation_during_refused_admission_precedes_capture(tmp_path,registered):
+    cancelled=False
+    def admission(remaining):
+        nonlocal cancelled
+        cancelled=True
+        raise ValueError("Insufficient free space")
+    result=continuous.run(Profile(tmp_path),"tiny",authorize=True,
+        cancelled=lambda:cancelled,admission=admission)
+    assert result["stop"]=="cancelled" and not registered.resets
+    assert result["actions"]==0 and not (tmp_path/"sessions").exists()
