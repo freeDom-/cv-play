@@ -138,3 +138,25 @@ def test_frozen_diagnostics_distinguish_unqualified_from_ambiguous():
     qualified=RegionLearner(caps,[(context,rule,1,300000000+i) for i in range(MIN_POSITIVE)],frozen=True)
     assert qualified.propose(obs,caps)==action
     assert qualified.report()["abstention_code"] is None
+
+
+
+def test_candidate_diagnostics_distinguish_unsupported_family_and_drag_anchors(monkeypatch):
+    from cvplay import live_learning
+    from cvplay.relative import Region
+    obs=MovingPuzzle().observe()
+    monkeypatch.setattr(live_learning,"regions",
+                        lambda obs:(Region((1,2,3),4,(.2,.2)),))
+    keyboard=ActionCapabilities(("a",),("hold",))
+    _,pool,diagnostic=live_learning.candidate_diagnostics(obs,keyboard)
+    assert not pool and diagnostic["reason_code"]=="unsupported_action_family"
+    assert diagnostic["unsupported_action_kinds"]==["hold","tap"]
+    drag=ActionCapabilities(("a",),("drag","hold"),("left",))
+    _,pool,diagnostic=live_learning.candidate_diagnostics(obs,drag)
+    assert not pool and diagnostic["reason_code"]=="insufficient_distinct_drag_anchors"
+    assert diagnostic["unique_valid_regions"]==1
+    assert diagnostic["unsupported_action_kinds"]==["hold","tap"]
+    click=ActionCapabilities(("a",),("click","hold"),("left",))
+    _,pool,diagnostic=live_learning.candidate_diagnostics(obs,click)
+    assert len(pool)==1 and diagnostic["reason_code"] is None
+    click.authorize(pool[0][1])
