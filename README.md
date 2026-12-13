@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.21.0 adds persistent offline Live Play learning, recording storage maintenance and failure recovery, and supervised Windows and endpoint qualification tools. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.22.0 adds opt-in mixed keyboard/pointer offline learning, bounded causal visual context, separate verified evidence and matched variant evaluation. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -546,3 +546,7 @@ Use Diagnostics → Inspect storage for logical and unique file bytes, or Review
 
 ### v0.21.0
 See [measured release notes](docs/releases/v0.21.0.md), [offline learning](docs/live-learning.md), [storage maintenance](docs/storage-maintenance.md), and [native qualification](docs/native-windows-qualification.md).
+
+
+### v0.22.0
+See [mixed-action learning](docs/mixed-live-learning.md), [causal context](docs/mixed-causal-context.md), and [measured release notes](docs/releases/v0.22.0.md).
