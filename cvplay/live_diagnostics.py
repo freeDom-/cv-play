@@ -61,7 +61,9 @@ def context(*,environment,workflow,mode,network_authorized,window=None,model=Non
             return value if type(value) in (int,float) and math.isfinite(value) and 0<value<=limit else None
         row["reasoning_config"]=dict(effort=effort if type(effort) is str and effort in REASONING_EFFORTS else "unknown",
             backend=backend if type(backend) is str and backend in REASONING_BACKENDS else "unknown",
-            max_requests=bounded("max_calls",10000),timeout=bounded("timeout",300),deadline=bounded("deadline",600))
+            max_requests=bounded("max_calls",10000),timeout=bounded("timeout",300),deadline=bounded("deadline",600),
+            retries=getattr(model,"retries",None) if type(getattr(model,"retries",None)) is int and 0<=model.retries<=10 else None,
+            max_tokens=bounded("max_tokens",32768))
     return row
 
 
@@ -90,6 +92,20 @@ def failure(exc,stage="live_setup"):
         tb=tb.tb_next
     row=dict(error_type=type(exc).__name__,error_code=code,diagnostic=message,
              stage=stage,traceback_frames=frames[-12:])
+    if isinstance(primary,ModelRequestError):
+        kinds={"http","timeout","deadline","cancelled","connection","tls","incomplete_response",
+               "budget","response_size","completion_envelope","completion_refused","completion_truncated","invalid_json","action_validation"}
+        kind=primary.kind if primary.kind in kinds else "unknown"
+        row.update(model_error_kind=kind,http_status=status)
+        hints={"timeout":"Model transport timed out","deadline":"Model request exceeded its deadline",
+               "connection":"Could not connect to the model endpoint","tls":"Model TLS verification failed",
+               "incomplete_response":"Model response ended early","budget":"Model request budget exhausted",
+               "completion_envelope":"Invalid model completion envelope","completion_refused":"Model refused or returned a tool call",
+               "completion_truncated":"Model completion truncated","invalid_json":"Invalid or ambiguous model JSON",
+               "action_validation":"Model action failed validation","response_size":"Model response exceeded size limit",
+               "cancelled":"Model request cancelled"}
+        if kind in hints:
+            row["diagnostic"]=hints[kind]
     if isinstance(primary,RecordingWriteError):
         row.update(session=primary.session,recording_operation=primary.operation,
                    recording_complete=False,terminal_record_written=False)
@@ -99,11 +115,14 @@ def failure(exc,stage="live_setup"):
     return row
 
 
-def record_failure(recording,exc,*,stage,context=None,capture=None,dispatch=None):
+def record_failure(recording,exc,*,stage,context=None,capture=None,dispatch=None,model=None):
     row=failure(exc,stage)
     row.update(schema_version=SCHEMA_VERSION,session=recording.id,recording_complete=False,
                stop="interrupted" if isinstance(exc,InterruptedError) else "error",
                native_delivery_verified=False,game_learning_verified=False)
+    from .models import OpenAIModel
+    if isinstance(model,OpenAIModel):
+        row.update(http_requests=model.calls,model_decisions=model.decisions,model_telemetry=model.telemetry())
     if context is not None:
         row["context"]=context
     if capture is not None:
