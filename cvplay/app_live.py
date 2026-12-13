@@ -113,7 +113,7 @@ class LiveDashboard:
         if type(body) is not dict:
             raise ValueError("Invalid supervised session")
         options=body.get("exploration_options")
-        fields=set(body)-{"exploration_options","model_intent","reasoning_options","learning_variant","capture_region"}
+        fields=set(body)-{"exploration_options","model_intent","reasoning_options","learning_variant","capture_region","remember_controls"}
         if fields not in (required,required|{"episodes","actions"},required|model_fields,required|learn_fields,required|evaluation_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
@@ -178,6 +178,9 @@ class LiveDashboard:
             if revalidation=="guarded_menu_edges" and not left_click:
                 raise ValueError("Guarded menu revalidation requires authorized left click")
             native=info["game"]=="windows"
+            remember_controls=body.get("remember_controls",False)
+            if "remember_controls" in body and (not native or mode!="explore" or type(remember_controls) is not bool):
+                raise ValueError("Persistent native control observations require adaptive exploration")
             from .capture_region import validate_region
             region=None
             if "capture_region" in body:
@@ -296,6 +299,8 @@ class LiveDashboard:
                     check_storage()
                     if region is not None:
                         extra["capture_region"]=region
+                    if remember_controls:
+                        extra["remember_controls"]=True
                     try:
                         report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
                             authorize=True,seconds=seconds,max_requests=max_requests,max_actions=32,
