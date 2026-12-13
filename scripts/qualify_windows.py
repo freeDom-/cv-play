@@ -11,6 +11,7 @@ import os
 import sys
 import time
 import threading
+import uuid
 
 
 def ordered_events(events, expected):
@@ -24,10 +25,32 @@ def exact_events(events,expected):
     return list(events)==list(expected)
 
 
+def monitor_snapshot(user, hwnd, geometry):
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+    user.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user.MonitorFromWindow.restype = wintypes.HANDLE
+    user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+    user.GetMonitorInfoW.restype = wintypes.BOOL
+    handle = user.MonitorFromWindow(hwnd, 0)
+    info = MonitorInfo()
+    info.cbSize = ctypes.sizeof(info)
+    if not handle or not user.GetMonitorInfoW(handle, ctypes.byref(info)):
+        raise RuntimeError("Cannot identify fixture monitor")
+    rect = info.rcMonitor
+    bounds = [rect.left, rect.top, rect.right, rect.bottom]
+    x, y, right, bottom = geometry
+    return dict(bounds=bounds, primary=bool(info.dwFlags & 1),
+                contains_client=bounds[0]<=x<right<=bounds[2] and bounds[1]<=y<bottom<=bounds[3])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--authorize-input", action="store_true",
                         help="Allow bounded input to the disposable test window only")
+    parser.add_argument("--expect-dpi", type=int, choices=(96,120,144), help="Require actual fixture DPI before input")
+    parser.add_argument("--expect-monitor", choices=("primary","secondary"), help="Require actual fixture monitor before input")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Native Windows Python is required")
@@ -38,6 +61,14 @@ def main():
     from cvplay import __version__
     from cvplay.live_diagnostics import failure
 
+    # Create the fixture itself in per-monitor-v2 awareness. Otherwise
+    # GetDpiForWindow can return the system/virtualized DPI instead.
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    previous_dpi = user.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    if not previous_dpi:
+        parser.error("Per-monitor-v2 DPI awareness is unavailable")
     root = tk.Tk()
     root.title("cv-play native qualification")
     root.geometry("480x320")
@@ -73,8 +104,9 @@ def main():
             (name, event.keysym if name.startswith("key") else
              event.delta if name == "wheel" else event.num)))
     env = None
-    report = {"schema": 2, "platform": sys.platform, "app_version":__version__,
+    report = {"schema": 3, "run_id":uuid.uuid4().hex, "platform": sys.platform, "app_version":__version__,
               "windows_build":sys.getwindowsversion().build,"input_authorized": args.authorize_input,
+              "expected_dpi":args.expect_dpi,"expected_monitor":args.expect_monitor,
               "checks": {}, "status": "failed"}
 
     def pump():
@@ -104,7 +136,6 @@ def main():
                 raise TimeoutError("Operator did not start the fixture")
             time.sleep(.02)
         pump()
-        user = ctypes.WinDLL("user32", use_last_error=True)
         user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
         user.GetAncestor.restype = wintypes.HWND
         hwnd = user.GetAncestor(root.winfo_id(), 2)
@@ -130,6 +161,12 @@ def main():
                 obs.geometry[2] > obs.geometry[0] and obs.geometry[3] > obs.geometry[1])
         require("fixture_pixels", all(abs(a-b) <= 8 for a,b in
                 zip(obs.pixel(.5, .5), (40,100,152))))
+        report["monitor"]=monitor_snapshot(user,hwnd,obs.geometry)
+        require("monitor_containment",report["monitor"]["contains_client"])
+        require("requested_dpi",type(report.get("window_dpi")) is int and report["window_dpi"]>0 and
+                (args.expect_dpi is None or report["window_dpi"]==args.expect_dpi))
+        require("requested_monitor",args.expect_monitor is None or
+                report["monitor"]["primary"]==(args.expect_monitor=="primary"))
         if args.authorize_input:
             cases = [
                 ("tap", Action("a"), [("key_down","a"), ("key_up","a")]),
@@ -220,8 +257,21 @@ def main():
                 require("external_stop_latched",True)
             else:
                 require("external_stop_latched",False)
+            try:
+                env.act(ExtendedAction("click",point=(.5,.5),button="left"))
+            except InterruptedError:
+                require("stopped_input_refused",env.dispatch_diagnostics()["attempted_events"]==0)
+            else:
+                require("stopped_input_refused",False)
         else:
             env=WindowsGame(hwnd,("a",),expected_identity=identity,capture_only=True,external_stop=external_stop)
+            try:
+                env.act(Action("a"))
+            except RuntimeError as exc:
+                require("capture_only_input_refused",str(exc)=="Capture-only session cannot dispatch input" and
+                        env.dispatch_diagnostics()["attempted_events"]==0)
+            else:
+                require("capture_only_input_refused",False)
             canvas.delete("all")
             pump()
             env.observe()
@@ -246,6 +296,9 @@ def main():
             report["status"] = "failed"
             report["cleanup_failure"] = failure(exc,stage="fixture_cleanup")
         root.destroy()
+        if not user.SetThreadDpiAwarenessContext(previous_dpi):
+            report["status"]="failed"
+            report["dpi_cleanup_failed"]=True
         print(json.dumps(report, indent=2))
     return 0 if report["status"] == "passed" else 1
 
