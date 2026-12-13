@@ -68,7 +68,7 @@ def mixed_candidates(obs,caps):
                         for ms in DURATIONS for key in caps.keys)
     for action in keyboard:
         caps.authorize(action)
-    # Keep pointer ordering unchanged, and interleave key families on a stable grid.
+    # Preserve the legacy pointer ordering; keyboard enumeration is deterministic.
     pool=pointer+tuple((keyboard_rule(action),action) for action in keyboard)
     report=dict(pointer=diagnostic,keyboard_candidates=len(keyboard),
                 candidate_count=len(pool),unsupported_action_kinds=sorted(set(caps.extended)-{"click","drag","hold"}))
