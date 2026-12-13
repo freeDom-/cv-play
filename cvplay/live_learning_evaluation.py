@@ -56,6 +56,7 @@ def _trace(recording,report,caps):
     if (len(initial)!=1 or events[-1].get("event")!="session_end" or
             events[-1].get("steps")!=report["actions"] or events[-1].get("stop")!=report["stop"] or
             events[-1].get("reward")!=report["reward"] or events[-1].get("terminal") is not report["terminal"] or
+            events[-1].get("learning")!=report.get("learning") or
             len(pairs)!=report["actions"]*2 or any(e.get("event") in ("session_error","action_skipped") for e in events)):
         raise ValueError("Incomplete holdout trajectory")
     first=initial[0]["frame"][:-4]
@@ -84,7 +85,8 @@ def _trace(recording,report,caps):
             or bool(trace and trace[-1]["terminal"]) is not report["terminal"]):
         raise ValueError("Holdout summary differs from recorded outcomes")
     return dict(session=recording.id,initial_frame=first,trace=trace,terminal=report["terminal"],
-                stop=report["stop"],reward=sum(r["reward"] for r in trace),http_requests=0)
+                stop=report["stop"],reward=sum(r["reward"] for r in trace),http_requests=0,
+                **({"learning":report["learning"]} if "learning" in report else {}))
 
 
 def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,

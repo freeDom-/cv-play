@@ -92,3 +92,71 @@ def test_read_only_empty_ledger_does_not_create_tables(tmp_path):
         ledger.reserve(1)
     with closing(profile.connect()) as db:
         assert db.execute("SELECT 1 FROM sqlite_master WHERE name='live_learning_episodes'").fetchone() is None
+
+
+
+def test_candidate_diagnostics_distinguish_abstention_without_changing_pool(monkeypatch):
+    from cvplay import live_learning
+    from cvplay.relative import Region
+    env=MovingPuzzle()
+    obs=env.observe()
+    caps=env.action_capabilities
+    cases=[
+        ((), "no_visible_region"),
+        ((Region((1,2,3),4,(.2,.2)),Region((1,2,3),4,(.8,.8))), "ambiguous_regions"),
+        ((Region((1,2,3),4,(.2,.2),False),), "invalid_region_samples"),
+        (tuple(Region((1,2,3),4,(.2,.2)) for _ in range(live_learning.MAX_REGIONS+1)), "region_limit"),
+    ]
+    for visible,code in cases:
+        monkeypatch.setattr(live_learning,"regions",lambda obs:visible)
+        context,pool,diagnostic=live_learning.candidate_diagnostics(obs,caps)
+        assert not pool and candidates(obs,caps)==(context,pool)
+        assert diagnostic["reason_code"]==code
+        policy=RegionLearner(caps)
+        assert policy.propose(obs,caps) is None
+        report=policy.report()
+        assert report["abstention_code"]==code
+        assert report["stop_reason"]=="no unambiguous relative proposal"
+        assert report["proposal_diagnostics"]==diagnostic
+        assert policy.propose(obs,caps) is None and not policy.pending
+
+
+def test_frozen_diagnostics_distinguish_unqualified_from_ambiguous():
+    env=MovingPuzzle()
+    obs=env.observe()
+    caps=env.action_capabilities
+    context,pool=candidates(obs,caps)
+    rule,action=pool[0]
+    policy=RegionLearner(caps,[(context,rule,1,300000000)],frozen=True)
+    assert policy.propose(obs,caps) is None
+    report=policy.report()
+    assert report["abstention_code"]=="no_qualified_rule"
+    assert report["proposal_diagnostics"]["candidate_count"]==len(pool)
+    assert report["proposal_diagnostics"]["positive_nonconflicting_candidates"]==1
+    assert report["proposal_diagnostics"]["qualified_candidates"]==0
+    assert report["actions"]==0 and report["staged_trials"]==0
+    qualified=RegionLearner(caps,[(context,rule,1,300000000+i) for i in range(MIN_POSITIVE)],frozen=True)
+    assert qualified.propose(obs,caps)==action
+    assert qualified.report()["abstention_code"] is None
+
+
+
+def test_candidate_diagnostics_distinguish_unsupported_family_and_drag_anchors(monkeypatch):
+    from cvplay import live_learning
+    from cvplay.relative import Region
+    obs=MovingPuzzle().observe()
+    monkeypatch.setattr(live_learning,"regions",
+                        lambda obs:(Region((1,2,3),4,(.2,.2)),))
+    keyboard=ActionCapabilities(("a",),("hold",))
+    _,pool,diagnostic=live_learning.candidate_diagnostics(obs,keyboard)
+    assert not pool and diagnostic["reason_code"]=="unsupported_action_family"
+    assert diagnostic["unsupported_action_kinds"]==["hold","tap"]
+    drag=ActionCapabilities(("a",),("drag","hold"),("left",))
+    _,pool,diagnostic=live_learning.candidate_diagnostics(obs,drag)
+    assert not pool and diagnostic["reason_code"]=="insufficient_distinct_drag_anchors"
+    assert diagnostic["unique_valid_regions"]==1
+    assert diagnostic["unsupported_action_kinds"]==["hold","tap"]
+    click=ActionCapabilities(("a",),("click","hold"),("left",))
+    _,pool,diagnostic=live_learning.candidate_diagnostics(obs,click)
+    assert len(pool)==1 and diagnostic["reason_code"] is None
+    click.authorize(pool[0][1])
