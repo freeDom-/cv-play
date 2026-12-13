@@ -88,7 +88,9 @@ jobs:
           release_head="$(jq -er '.head.sha' <<< "$pr")"
           [[ "$release_head" =~ ^[0-9a-f]{40}$ ]]
           release_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$release_head&event=pull_request&per_page=100" |
-            jq -er '[.workflow_runs[] | select(.conclusion == "success" and any(.pull_requests[]?; .number == 167))] | first | .id')"
+            jq -er '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "release/v0.21.0")] | first | .id')"
+          # GitHub may omit pull_requests for merged PR runs. The exact
+          # head SHA, source branch, event, repository and CI path bind the run.
           verify_jobs "$release_run" "$release_head" pull_request
           run="$(gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN")"
           jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
