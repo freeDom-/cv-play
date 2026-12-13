@@ -733,6 +733,7 @@ function liveProfileChanged(){
     if((unsupported&&$("live-mode").value==="explore")||(native&&$("live-mode").value==="continuous"))$("live-mode").value="preview";
     if(liveSetupProfile!==profile?.id){
         liveSetupProfile=profile?.id;
+        $("live-learning-variant").value="relative-v1";
         $("live-catalog").value="";$("window").replaceChildren();liveWindows=[];
         $("live-authorize").checked=false;
     }
@@ -754,6 +755,8 @@ function liveModeChanged(){
     $("continuous-options").hidden=!(continuous||learning);
     $("live-batch-description").textContent=learning?"Registered offline pointer fixtures. Reset after completed terminal or bounded action episode, never after cancellation or uncertainty. Shared duration and action budget.":"Registered offline games only. Reset after a native terminal, never after cancellation or an uncertain stop. All episodes share the same duration and action budget.";
     $("live-episodes").disabled=!(continuous||learning);$("live-actions").disabled=!(continuous||learning);
+    $("live-learning-variant-label").hidden=!(learning||evaluating);
+    $("live-learning-variant").disabled=!(learning||evaluating)||!!liveJob||liveStarting;
     $("learning-live-options").hidden=!learning;$("live-authorize-learning").disabled=!learning;$("live-authorize-learning").checked=false;
     $("holdout-live-options").hidden=!evaluating;$("live-authorize-evaluation").disabled=!evaluating;$("live-authorize-evaluation").checked=false;
     $("live-holdout-episodes").disabled=!evaluating;$("live-holdout-steps").disabled=!evaluating;
@@ -791,6 +794,7 @@ async function refreshLive(){
 $("refresh-live").addEventListener("click",guard(refreshLive));
 $("live-profile").addEventListener("change",liveProfileChanged);
 $("live-mode").addEventListener("change",liveModeChanged);
+$("live-learning-variant").addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});
 $("live-model-intent").addEventListener("change",liveModeChanged);
 for(const id of ["live-seconds","live-episodes","live-actions","live-holdout-episodes","live-holdout-steps"]){$(id).addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});}
 for(const id of ["live-request-timeout","live-menu-guard"]){$(id).addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});}
@@ -821,9 +825,10 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
     if(mode==="explore"&&profile.game==="windows")body.exploration_options={stagnation_limit:Number($("live-stagnation").value),settle_ms:Number($("live-settle").value)};
     if(mode==="continuous"||mode==="learn"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
+    if(mode==="learn"||mode==="evaluate")body.learning_variant=$("live-learning-variant").value;
     if(mode==="learn"){if(!$("live-authorize-learning").checked)throw Error("Authorize persistent offline learning separately.");body.authorize_learning=true;}
     if(mode==="evaluate"){if(!$("live-authorize-evaluation").checked)throw Error("Authorize frozen holdout separately.");body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
-    liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;
+    liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;$("live-learning-variant").disabled=true;
     $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";$("live-telemetry").textContent="";
     try{
         const row=await api("live/start",body);
@@ -851,8 +856,8 @@ async function pollLive(){
         const row=await api("jobs/"+id);
         if(generation!==liveGeneration||id!==liveJob)return;
         const progress=row.progress||{};
-        if(progress.learning){const l=progress.learning;$("live-learning-progress").textContent=l.trials+" committed trials · "+l.positive+" positive · "+l.qualified_rules+" repeated nonconflicting rules";}
-        if(progress.arm)$("live-learning-progress").textContent="Paired holdout: episode "+progress.episode+" · "+progress.arm;
+        if(progress.learning){const l=progress.learning;$("live-learning-progress").textContent=(progress.learning_variant||"relative-v1")+" · "+l.trials+" committed trials · "+l.positive+" positive · "+l.qualified_rules+" repeated nonconflicting rules";}
+        if(progress.arm)$("live-learning-progress").textContent=(progress.learning_variant||"relative-v1")+" · Paired holdout: episode "+progress.episode+" · "+progress.arm;
         if(progress.reasoning)$("live-reasoning").textContent="Model requests: "+progress.reasoning.http_requests+"/"+progress.reasoning.budget+" · decisions: "+progress.reasoning.decisions;
         if(progress.capture){
             const c=progress.capture,q=c.quality;
@@ -877,8 +882,8 @@ async function pollLive(){
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
         if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+(row.result.reasoning_actions??0)+(row.result.stale_reasons?" · stale: "+JSON.stringify(row.result.stale_reasons)+" · revalidated: "+JSON.stringify(row.result.revalidated):"");
-        if(row.result?.learning_after){const l=row.result.learning_after;$("live-learning-progress").textContent=l.trials+" committed trials · "+l.qualified_rules+" repeated nonconflicting rules · no promotion";}
-        if(row.result?.metrics){const m=row.result.metrics;const pct=v=>v==null?"n/a":(100*v).toFixed(1)+"%";$("live-learning-progress").textContent="Frozen "+pct(m.frozen.positive_rate)+" vs exploration "+pct(m.exploration.positive_rate)+" positive actions · "+row.result.completed_pairs+" paired episodes · click "+pct(m.frozen.by_kind.click?.positive_rate)+" · drag "+pct(m.frozen.by_kind.drag?.positive_rate)+" · mean reward "+(m.frozen.mean_reward?.toFixed(2)??"n/a")+" · terminals "+pct(m.frozen.terminal_rate)+" · "+(row.result.moving_acceptance_passed===true?"fixture thresholds passed":row.result.moving_acceptance_passed===false?"fixture thresholds not passed":"no acceptance verdict");}
+        if(row.result?.learning_after){const l=row.result.learning_after;$("live-learning-progress").textContent=(row.result.learning_variant||"relative-v1")+" · "+l.trials+" committed trials · "+l.qualified_rules+" repeated nonconflicting rules · no promotion";}
+        if(row.result?.metrics){const m=row.result.metrics;const pct=v=>v==null?"n/a":(100*v).toFixed(1)+"%";$("live-learning-progress").textContent=(row.result.learning_variant||"relative-v1")+" · Frozen "+pct(m.frozen.positive_rate)+" vs exploration "+pct(m.exploration.positive_rate)+" positive actions · "+row.result.completed_pairs+" paired episodes · click "+pct(m.frozen.by_kind.click?.positive_rate)+" · drag "+pct(m.frozen.by_kind.drag?.positive_rate)+" · tap "+pct(m.frozen.by_kind.tap?.positive_rate)+" · hold "+pct(m.frozen.by_kind.hold?.positive_rate)+" · mean reward "+(m.frozen.mean_reward?.toFixed(2)??"n/a")+" · terminals "+pct(m.frozen.terminal_rate)+" · "+(row.result.moving_acceptance_passed===true?"fixture thresholds passed":row.result.moving_acceptance_passed===false?"fixture thresholds not passed":"no acceptance verdict");}
         if(row.result?.session_telemetry||row.failure?.session_telemetry)showLiveTelemetry(row.result?.session_telemetry||row.failure.session_telemetry);
         const finalCapture=row.failure?.capture||row.result?.capture;
         if(finalCapture?.quality?.suspect)$("live-capture").textContent="SUSPECT: "+finalCapture.quality.reason+" · "+finalCapture.backend;
@@ -933,14 +938,15 @@ async function refreshKnowledge(){
     const [report,recordings]=await Promise.all([api("profiles/"+id+"/knowledge"),api("profiles/"+id+"/sessions")]);
     if(generation!==knowledgeGeneration)return;
     $("knowledge-summary").textContent="Champion: "+(report.champion===null?"None":"Version "+report.champion)+" · "+report.candidates.length+" recent qualified candidates · "+report.evidence.length+" recent evidence rows";
-    if(report.live_learning){const l=report.live_learning;$("knowledge-live-learning").textContent="Offline live learning: "+l.episodes+" committed episodes · "+l.trials+" trials · "+l.positive+" positive · "+l.nonpositive+" nonpositive · "+l.qualified_rules+" repeated nonconflicting rules · "+l.conflicting_rules+" conflicting rules. Not reviewed champion skills.";}
     if(report.live_learning){
+        const summaries=[["relative-v1",report.live_learning,report.live_learning_rules],["mixed-v2",report.mixed_live_learning,report.mixed_live_learning_rules]].filter(([,summary])=>summary);
+        $("knowledge-live-learning").textContent=summaries.map(([variant,l])=>variant+": "+l.episodes+" committed episodes · "+l.trials+" trials · "+l.positive+" positive · "+l.nonpositive+" nonpositive · "+l.qualified_rules+" repeated nonconflicting rules · "+l.conflicting_rules+" conflicting rules.").join(" | ")+" Not reviewed champion skills.";
         $("live-learned-rules-panel").hidden=false;
         const rules=$("live-learned-rules");
-        if(!report.live_learning_rules?.length)rules.textContent="No committed hypotheses.";
-        for(const row of report.live_learning_rules||[])rules.append(jobButton(row.rule.action.kind+" · "+(row.qualified?"Repeated nonconflicting":"Unqualified or conflicting"),row.positive+" positive / "+row.nonpositive+" nonpositive · "+row.positive_seeds+" distinct positive seeds",()=>{
+        if(!summaries.some(([, ,rows])=>rows?.length))rules.textContent="No committed hypotheses.";
+        for(const [variant,,rows] of summaries)for(const row of rows||[])rules.append(jobButton(variant+" · "+(row.rule.action?.kind||row.rule.keyboard?.kind||"unknown")+" · "+(row.qualified?"Repeated nonconflicting":"Unqualified or conflicting"),row.positive+" positive / "+row.nonpositive+" nonpositive · "+row.positive_seeds+" distinct positive seeds",()=>{
             if(generation!==knowledgeGeneration)return;
-            $("live-learned-rule-detail").textContent=JSON.stringify(row,null,2);
+            $("live-learned-rule-detail").textContent=JSON.stringify({variant,...row},null,2);
         }));
     }
     if(!report.versions.length)versions.textContent="No policy versions.";

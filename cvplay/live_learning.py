@@ -441,12 +441,13 @@ def read_summary(db,game,caps):
     return _snapshot(db,scope,caps)[1]
 
 
-def read_overview(db,game,caps):
+def read_overview(db,game,caps,*,variant="relative-v1"):
     """Read-only bounded hypothesis detail, never a playable catalog."""
     if game=="windows" or not set(caps.extended)&{"click","drag"}:
         return None,[]
-    scope=canonical(dict(version=1,game=game,capabilities=caps.describe()))
-    rows,summary=_snapshot(db,scope,caps)
+    policy_name(variant)
+    scope=canonical(dict(version=1 if variant=="relative-v1" else 2,game=game,capabilities=caps.describe()))
+    rows,summary=_snapshot(db,scope,caps,variant)
     counts,seeds=_counts(rows)
     def qualified(key):
         return len(seeds[key])>=MIN_POSITIVE and not counts[key]["nonpositive"]
