@@ -148,7 +148,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status,settle_ms=settle_ms,model_history=model_history,
                                 stop_on_abstain=model_intent=="menu",fallback_after=fallback_after,
                                 revalidation=revalidation,request_window_ms=request_window_ms,
-                                live_model=model if isinstance(model,OpenAIModel) else None)
+                                live_model=model if isinstance(model,OpenAIModel) else None,
+                                native_history=model_intent=="menu")
             stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()
         capture=getattr(env,"capture_diagnostics",lambda:None)()
