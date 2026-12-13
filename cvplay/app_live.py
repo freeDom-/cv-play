@@ -324,16 +324,19 @@ class LiveDashboard:
                         metadata["request_window_ms"]=extra["request_window_ms"]
                     recording.event("session_context",**metadata)
                     handed_off=True
+                    from .models import OpenAIModel
                     report=run_hybrid(env,skills,decide,seconds=seconds,max_requests=max_requests,
                                       max_actions=32,max_age_ms=500,cancelled=stop.is_set,
                                       expected_capabilities=caps,preview=preview,recording=recording,
-                                      stop_on_abstain=intent=="menu",**extra)
+                                      stop_on_abstain=intent=="menu",live_model=model if isinstance(model,OpenAIModel) else None,**extra)
                     if assisted:
                         report.update(model_intent=intent,network_authorized=True,http_requests=model.calls,
                                       model=model.model,reasoning_effort=model.reasoning_effort,
                                       reasoning_backend=model.reasoning_backend)
                     report.update(schema_version=metadata["schema_version"],network_authorized=assisted,
                                   http_requests=model.calls if assisted else 0,native_delivery_verified=False,game_learning_verified=False)
+                    if isinstance(model,OpenAIModel):
+                        report["model_telemetry"]=model.telemetry()
                     recording.event("session_end",steps=report["actions"],**report)
                     return catalog_report(mode,dict(report,session=recording.id))
                 except BaseException as exc:
@@ -342,6 +345,6 @@ class LiveDashboard:
                             env.close()
                         except Exception as cleanup:
                             exc._cvplay_live_progress={"cleanup_errors":[{"stage":"environment_cleanup","error_type":type(cleanup).__name__}]}
-                    record_failure(recording,exc,stage="offline_scheduler",context=metadata)
+                    record_failure(recording,exc,stage="offline_scheduler",context=metadata,model=model)
                     raise
             return self.jobs.start("native-"+mode if native else "offline-"+mode,task)

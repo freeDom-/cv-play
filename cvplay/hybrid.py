@@ -31,6 +31,7 @@ class Reasoner:
         self.busy = False
         self.closed = False
         self.failure = None
+        self.failure_reported = False
         self.requests = 0
         self.thread = threading.Thread(target=self._run, daemon=True, name="cv-play-reasoner")
         self.thread.start()
@@ -38,6 +39,7 @@ class Reasoner:
     def submit(self, frame, generation, history=()):
         with self.condition:
             if self.failure:
+                self.failure_reported = True
                 raise RuntimeError("Reasoning worker failed") from self.failure
             if self.closed or self.busy or self.pending is not None or self.result is not None:
                 return False
@@ -49,6 +51,7 @@ class Reasoner:
     def poll(self):
         with self.condition:
             if self.failure:
+                self.failure_reported = True
                 raise RuntimeError("Reasoning worker failed") from self.failure
             result, self.result = self.result, None
             return result
@@ -80,22 +83,26 @@ class Reasoner:
                     self.result = Proposal(frame, action, generation)
                 self.condition.notify_all()
 
-    def stop(self, timeout=1):
+    def stop(self, timeout=1, *, discard=False):
         with self.condition:
             self.closed = True
             self.pending = self.result = None
             self.condition.notify_all()
         self.thread.join(timeout)
         if self.thread.is_alive():
+            if discard:
+                return False
             raise TimeoutError("Reasoning callback still running; no input authority")
-        if self.failure is not None:
+        if self.failure is not None and not self.failure_reported and not discard:
+            self.failure_reported = True
             raise RuntimeError("Reasoning worker failed") from self.failure
+        return True
 
 
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -108,6 +115,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
     worker = None
     stage="scheduler_setup"
     primary_error=None
+    live_budget_bound=False
+    report=None
+    start=None
     generation=ticks=local_actions=reasoning_actions=0
     native_dispatch=None
     mailbox = LatestFrame()
@@ -174,6 +184,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         insufficient_time=0
         start = time.monotonic()
         deadline = start+seconds
+        if live_model is not None:
+            live_model.start_live_budget(deadline)
+            live_budget_bound=True
         generation = ticks = local_actions = reasoning_actions = stale = conflicts = 0
         reward = 0.0
         known = False
@@ -240,6 +253,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 recording.event("initial_observation",frame=recording.frame(frame.observation),
                                 geometry=frame.observation.geometry,terminal=False,terminal_source="unknown",
                                 **({"capture":capture} if capture is not None else {}))
+            if stopping():
+                break
             stage="decision"
             result = worker.poll()
             candidate = None
@@ -420,7 +435,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             stop = "tick budget"
         if latched:
             stop = "cancelled"
-        return dict(actions=generation,local_actions=local_actions,
+        report = dict(actions=generation,local_actions=local_actions,
                     reasoning_actions=reasoning_actions,reasoning_requests=worker.requests,
                     ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
                     reward=reward if known else None,stop=stop,
@@ -434,6 +449,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     **({"model_proposal_age_ms":None if not proposal_ages else dict(mean=sum(proposal_ages)/len(proposal_ages),maximum=max(proposal_ages))} if max_reasoning_age_ms is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
                         mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
+        return report
     except BaseException as exc:
         primary_error=exc
         exc._cvplay_live_progress=dict(stage=stage,actions=generation,ticks=ticks,local_actions=local_actions,
@@ -446,14 +462,33 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         # with a secondary worker shutdown error.
         primary=primary_error
         cleanup=[]
-        operations=[("mailbox_cleanup",mailbox.close),("environment_cleanup",env.close)]
+        operations=[]
+        if live_budget_bound:
+            operations.append(("model_budget_cleanup",live_model.stop_live_budget))
+        operations.extend([("mailbox_cleanup",mailbox.close),("environment_cleanup",env.close)])
+        def stop_worker():
+            if live_budget_bound:
+                # A detached worker has immutable pixels only; its result is discarded.
+                joined=worker.stop(timeout=min(.1,reasoning_join_timeout),discard=True)
+                if report is not None:
+                    report["reasoner_detached"]=not joined
+                if primary is not None:
+                    primary._cvplay_live_progress["reasoner_detached"]=not joined
+            else:
+                worker.stop(timeout=reasoning_join_timeout)
         if worker is not None:
-            operations.append(("reasoner_cleanup",lambda:worker.stop(timeout=reasoning_join_timeout)))
+            operations.append(("reasoner_cleanup",stop_worker))
         for cleanup_stage,operation in operations:
             try:
                 operation()
             except BaseException as exc:
                 cleanup.append((cleanup_stage,exc))
+        if start is not None:
+            elapsed=time.monotonic()-start
+            if report is not None:
+                report["elapsed_seconds"]=elapsed
+            if primary is not None:
+                primary._cvplay_live_progress["elapsed_seconds"]=elapsed
         if cleanup:
             target=primary if primary is not None else cleanup[0][1]
             progress=getattr(target,"_cvplay_live_progress",None)

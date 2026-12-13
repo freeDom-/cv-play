@@ -9,6 +9,7 @@ import ssl
 import random
 import re
 import time
+import threading
 from urllib.error import HTTPError, URLError
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
@@ -136,10 +137,11 @@ class NoRedirect(HTTPRedirectHandler):
 
 class ModelRequestError(RuntimeError):
     """Sanitized gateway failure; never expose response bodies or credentials."""
-    def __init__(self, message, *, status=None, retry_after=0):
+    def __init__(self, message, *, status=None, retry_after=0, kind="unknown"):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+        self.kind = kind
 
 
 def _json_decoder():
@@ -248,21 +250,50 @@ class OpenAIModel:
         if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
             handlers.append(ProxyHandler({}))
         self.opener = build_opener(*handlers)
+        self._live_deadline = None
+        self._live_stop = threading.Event()
+
+    def start_live_budget(self, deadline):
+        """A dedicated live client is single-use; do not renew its authority."""
+        if self._live_deadline is not None:
+            raise ValueError("Live model client already bound")
+        self._live_deadline = deadline
+
+    def stop_live_budget(self):
+        self._live_stop.set()
+
+    def _check_budget(self, end):
+        if self._live_stop.is_set():
+            raise ModelRequestError("Model request cancelled", kind="cancelled")
+        if time.monotonic() >= end:
+            raise ModelRequestError("Model request deadline exceeded", kind="deadline")
+
+    def _wait_retry(self, delay, end):
+        self._check_budget(end)
+        if self._live_deadline is None:
+            time.sleep(delay)
+        else:
+            self._live_stop.wait(delay)
+        self._check_budget(end)
 
     def _request(self, req, *, end=None, attempt_limit=None, early_statuses=()):
         end = time.monotonic() + self.deadline if end is None else end
+        if self._live_deadline is not None:
+            end = min(end, self._live_deadline)
         attempts = self.retries + 1 if attempt_limit is None else min(self.retries + 1, attempt_limit)
         if attempts < 1:
-            raise ModelRequestError("Model request budget exhausted")
+            raise ModelRequestError("Model request budget exhausted", kind="budget")
         for attempt in range(attempts):
+            self._check_budget(end)
             remaining = end - time.monotonic()
             if self.calls >= self.max_calls:
-                raise ModelRequestError("Model request budget exhausted")
+                raise ModelRequestError("Model request budget exhausted", kind="budget")
             if remaining <= 0:
-                raise ModelRequestError("Model request deadline exceeded")
+                raise ModelRequestError("Model request deadline exceeded", kind="deadline")
             self.calls += 1
             retry_after = 0.0
             status = None
+            kind = "unknown"
             try:
                 with self.opener.open(req, timeout=min(self.timeout, remaining)) as response:
                     # read1 returns after at most one underlying buffered read.
@@ -271,8 +302,7 @@ class OpenAIModel:
                     data = bytearray()
                     read = getattr(response, "read1", response.read)
                     while True:
-                        if time.monotonic() >= end:
-                            raise ModelRequestError("Model request deadline exceeded")
+                        self._check_budget(end)
                         chunk = read(min(65536, 1024*1024+1-len(data)))
                         if not chunk:
                             unread = getattr(response, "length", None)
@@ -281,12 +311,12 @@ class OpenAIModel:
                             break
                         data.extend(chunk)
                         if len(data) > 1024*1024:
-                            raise ModelRequestError("Model response too large")
-                    if time.monotonic() >= end:
-                        raise ModelRequestError("Model request deadline exceeded")
+                            raise ModelRequestError("Model response too large", kind="response_size")
+                    self._check_budget(end)
                 return bytes(data)
             except HTTPError as exc:
                 status = exc.code
+                kind = "http"
                 hint = ("; check CV_PLAY_API_KEY or the configured credential environment variable"
                         if status in (401, 403) else "; check endpoint path and model" if status == 404 else "")
                 message = f"Model endpoint {self.endpoint_label}: HTTP {status}{hint}"
@@ -305,16 +335,19 @@ class OpenAIModel:
             except (URLError, TimeoutError, ConnectionError, http.client.IncompleteRead, ssl.SSLError) as exc:
                 reason = exc.reason if isinstance(exc, URLError) else exc
                 transient = not isinstance(reason, ssl.SSLError)
+                kind = ("tls" if not transient else "timeout" if isinstance(reason, TimeoutError) else
+                        "incomplete_response" if isinstance(reason, http.client.IncompleteRead) else "connection")
                 message = f"Model endpoint {self.endpoint_label}: " + (
                     "TLS error" if not transient else "connection error or timeout")
+            self._check_budget(end)
             if status in early_statuses:
-                raise ModelRequestError(message, status=status, retry_after=retry_after) from None
+                raise ModelRequestError(message, status=status, retry_after=retry_after, kind=kind) from None
             if not transient or attempt == attempts - 1 or self.calls >= self.max_calls:
-                raise ModelRequestError(message, status=status) from None
+                raise ModelRequestError(message, status=status, kind=kind) from None
             delay = max(retry_after, min(8.0, .5 * 2**attempt) * random.uniform(.8, 1.2))
             if delay >= end - time.monotonic():
-                raise ModelRequestError(message + "; retry exceeds deadline", status=status) from None
-            time.sleep(delay)
+                raise ModelRequestError(message + "; retry exceeds deadline", status=status, kind=kind) from None
+            self._wait_retry(delay, end)
         raise AssertionError("Unreachable retry state")
 
     def _headers(self):
@@ -419,14 +452,18 @@ class OpenAIModel:
         # One deadline and at most retries+1 physical requests for the entire
         # logical completion, including transport, format and token retries.
         deadline = time.monotonic() + self.deadline
+        if self._live_deadline is not None:
+            deadline = min(deadline, self._live_deadline)
+        self._check_budget(deadline)
         start_calls = self.calls
         use_structured = self.structured_json_effective
         tried_plain = False
         while True:
+            self._check_budget(deadline)
             remaining = self.retries + 1 - (self.calls - start_calls)
             if remaining <= 0 or self.calls >= self.max_calls or time.monotonic() >= deadline:
                 raise ModelRequestError("Model completion retry budget exhausted" +
-                                        ("; " + _metadata_message(self.last_completion) if self.last_completion else ""))
+                                        ("; " + _metadata_message(self.last_completion) if self.last_completion else ""), kind="budget")
             payload["max_tokens"] = budget
             if use_structured:
                 payload["response_format"] = {"type": "json_object"}
@@ -446,8 +483,8 @@ class OpenAIModel:
                     # provider. Respect its backoff without resetting the deadline.
                     if exc.retry_after > 0:
                         if exc.retry_after >= deadline - time.monotonic():
-                            raise ModelRequestError(str(exc) + "; retry exceeds deadline", status=exc.status) from None
-                        time.sleep(exc.retry_after)
+                            raise ModelRequestError(str(exc) + "; retry exceeds deadline", status=exc.status, kind=exc.kind) from None
+                        self._wait_retry(exc.retry_after, deadline)
                     use_structured = False
                     tried_plain = True
                     continue
@@ -464,7 +501,7 @@ class OpenAIModel:
                     raise ValueError("Invalid completion message")
                 content = message.get("content")
             except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
-                raise ModelRequestError("Invalid model completion envelope") from None
+                raise ModelRequestError("Invalid model completion envelope", kind="completion_envelope") from None
             self.last_completion = meta
             if meta["completion_tokens"] is not None:
                 self.completion_tokens += meta["completion_tokens"]
@@ -477,7 +514,7 @@ class OpenAIModel:
             # as a game decision, including when visible JSON is also present.
             if (meta["finish_reason"] in ("content_filter", "tool_calls", "function_call") or
                     any(message.get(field) for field in ("refusal", "tool_calls", "function_call"))):
-                raise ModelRequestError("Model completion cannot be used as a decision; " + _metadata_message(meta))
+                raise ModelRequestError("Model completion cannot be used as a decision; " + _metadata_message(meta), kind="completion_refused")
             if meta["finish_reason"] == "length":
                 # Never execute even parseable output from a truncated completion.
                 if (self.adaptive_tokens and budget < self.max_retry_tokens and
@@ -489,16 +526,17 @@ class OpenAIModel:
                     self.token_retries += 1
                     continue
                 raise ModelRequestError("Model completion truncated; reduce reasoning effort or increase max_tokens; " +
-                                        _metadata_message(meta))
+                                        _metadata_message(meta), kind="completion_truncated")
             try:
                 parsed = parse_object(content)
             except (ValueError, TypeError, RecursionError):
-                raise ModelRequestError("Invalid or ambiguous JSON model response; " + _metadata_message(meta)) from None
+                raise ModelRequestError("Invalid or ambiguous JSON model response; " + _metadata_message(meta), kind="invalid_json") from None
             if tried_plain:
                 # A successful plain JSON completion is evidence that plain mode works,
                 # not proof that the original 502 was caused by response_format.
                 self.structured_json_effective = False
                 self.structured_fallbacks += 1
+            self._check_budget(deadline)
             return parsed
 
     def perceive(self, obs):
@@ -510,16 +548,24 @@ class OpenAIModel:
                   "color (RGB array or null). Omit uncertain objects. No actions, code, or instructions.")
         return Scene.parse(self._chat(obs, {}, system, 2400), obs.digest, "multimodal")
 
+    def _parse_live_decision(self, parser, raw):
+        try:
+            return parser(raw)
+        except ValueError:
+            if self._live_deadline is None:
+                raise
+            raise ModelRequestError("Model action failed validation", kind="action_validation") from None
+
     def decide(self, obs: Observation, allowed_keys: tuple[str, ...], history: list[dict], goal: str) -> Decision:
         context = {"goal": goal, "authorized_keys": allowed_keys, "current_frame_hash": obs.digest,
                    "current_center_rgb": obs.pixel(.5, .5), "recent_evidence": history[-20:]}
-        return Decision.parse(self._chat(obs, context, SYSTEM, 800), allowed_keys)
+        return self._parse_live_decision(lambda raw: Decision.parse(raw, allowed_keys), self._chat(obs, context, SYSTEM, 800))
 
     def decide_action(self, obs, capabilities, history, goal):
         system = action_system(capabilities)
         context = {"goal": goal, "action_capabilities": capabilities.describe(), "authorized_keys": capabilities.keys,
                    "current_frame_hash": obs.digest, "recent_evidence": history[-20:]}
-        return capabilities.parse_decision(self._chat(obs, context, system, 1000), obs)
+        return self._parse_live_decision(lambda raw: capabilities.parse_decision(raw, obs), self._chat(obs, context, system, 1000))
 
     def decide_menu(self, obs, capabilities, history):
         """One visually grounded menu action; never a blind native click."""
@@ -535,7 +581,7 @@ class OpenAIModel:
                      action_capabilities=capabilities.describe(),authorized_keys=capabilities.keys,
                      current_frame_hash=obs.digest,recent_evidence=history[-8:])
         raw=self._chat(obs,context,system,1000)
-        decision=capabilities.parse_decision(raw,obs)
+        decision=self._parse_live_decision(lambda value: capabilities.parse_decision(value,obs),raw)
         from .actions import ExtendedAction
         if isinstance(decision.action,ExtendedAction) and (decision.action.kind!="click" or decision.action.button!="left"):
             return Decision(None,"Menu intent abstained from non-click pointer action")

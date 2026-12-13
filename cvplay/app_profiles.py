@@ -230,7 +230,7 @@ class ManagedProfiles:
             raise ValueError("Model settings changed; refresh the profile and authorize again")
         if type(request_timeout) is not int or not 5<=request_timeout<=15:
             raise ValueError("Invalid live model timeout")
-        config=dict(config,timeout=request_timeout,deadline=request_timeout+2,retries=1 if config.get("structured_json_mode")=="auto" else 0,
+        config=dict(config,timeout=request_timeout,deadline=request_timeout+2,retries=max(1 if config.get("structured_json_mode")=="auto" else 0,min(1,config.get("retries",0))),
                     adaptive_tokens=False,max_tokens=config.get("max_tokens") or min(4096,config.get("max_retry_tokens") or 4096))
         return _build(config,max_calls)
 
