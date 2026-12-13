@@ -26,6 +26,9 @@ REASONING_BACKENDS = ("auto", "reasoning_effort", "reasoning", "chat_template_kw
 STRUCTURED_MODES = ("off", "auto", "required")
 MAX_COMPLETION_TOKENS = 32768
 STRUCTURED_FALLBACK_STATUSES = (400, 422, 502)
+MODEL_ERROR_KINDS = frozenset(("unknown", "http", "timeout", "deadline", "cancelled", "connection", "tls",
+    "incomplete_response", "budget", "response_size", "completion_envelope", "completion_refused",
+    "completion_truncated", "invalid_json", "action_validation"))
 
 
 def reasoning_payload(effort, backend):
@@ -141,7 +144,7 @@ class ModelRequestError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
-        self.kind = kind
+        self.kind = kind if type(kind) is str and kind in MODEL_ERROR_KINDS else "unknown"
 
 
 def _json_decoder():
