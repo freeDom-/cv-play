@@ -1,0 +1,125 @@
+name: Publish v0.23.0
+on:
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+    branches: [main]
+permissions: {}
+concurrency:
+  group: publish-v0-23-0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+      TESTED_RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Publish only the validated release PR merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ && "$TESTED_RUN" =~ ^[0-9]+$ ]]
+          # This is deliberately a one-version publisher, not a generic
+          # privileged release hook. Never execute files from a tested run.
+          pr="$(gh api "repos/$GH_REPO/pulls/181")"
+          if ! jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
+            .merged == true and .merge_commit_sha == $sha and
+            .base.ref == "main" and .base.repo.full_name == $repo and
+            .head.ref == "release/v0.23.0" and .head.repo.full_name == $repo
+          ' <<< "$pr" >/dev/null; then
+            echo "Not the v0.23.0 release merge; nothing to publish."
+            exit 0
+          fi
+          # Verify the reviewed feature heads and recorded merge identities;
+          # a green release workflow alone is not the milestone gate.
+          while read -r number head merge; do
+            [[ "$head" =~ ^[0-9a-f]{40}$ && "$merge" =~ ^[0-9a-f]{40}$ ]]
+            feature="$(gh api "repos/$GH_REPO/pulls/$number")"
+            jq -e --arg head "$head" --arg merge "$merge" --arg repo "$GH_REPO" '
+              .merged == true and .head.sha == $head and .merge_commit_sha == $merge and
+              .base.ref == "main" and .base.repo.full_name == $repo and
+              .head.repo.full_name == $repo
+            ' <<< "$feature" >/dev/null
+          done <<'FEATURES'
+          175 9d2b438b97b4ca4832ba5cd231b9242e6e12cb4b 77e4ed0c259ab0a63206f7b73b78a2db668b5749
+          176 d2ef0e08b927f1fac8cb0e751ceb19f480d9e6f9 a713ed325b54b28a17436846d5cc8433557086e2
+          177 0066c43ba795a16c1c57905958922dbc2beea950 fce045ea0c3afefd6e4c12ed4d70a0f38361f705
+          178 f03593b5bf8bd917b6c2af32dd2970e5900910d8 ed046c07901a4234b8293c9a0a7d8d6e0ac01c5e
+          179 f7d9314e0cfa2d6a44593def00aa060dadd1c49e 3bc018ae4c11ccb5f10327d3221534e0b1a61965
+          180 a2935f2e34bb230e589c7bf2317a996c3052923e 7d21f220efd3f1ab380f3c98a7cedb5361f7e14b
+          FEATURES
+          # Verify the exact integrated feature push and release PR head.
+          verify_jobs() {
+            local id="$1" sha="$2" event="$3" attempt run
+            run="$(gh api "repos/$GH_REPO/actions/runs/$id")"
+            jq -e --arg sha "$sha" --arg event "$event" --arg repo "$GH_REPO" '
+              .head_sha == $sha and .event == $event and
+              .head_repository.full_name == $repo and .conclusion == "success" and
+              .path == ".github/workflows/ci.yml"
+            ' <<< "$run" >/dev/null
+            attempt="$(jq -er '.run_attempt' <<< "$run")"
+            [[ "$attempt" =~ ^[0-9]+$ ]]
+            gh api "repos/$GH_REPO/actions/runs/$id/attempts/$attempt/jobs?per_page=100" |
+              jq -e '.total_count == 7 and (.jobs | length == 7 and all(.[]; .conclusion == "success"))' >/dev/null
+          }
+          verify_jobs 49105816391 9d2b438b97b4ca4832ba5cd231b9242e6e12cb4b pull_request
+          verify_jobs 49140021329 d2ef0e08b927f1fac8cb0e751ceb19f480d9e6f9 pull_request
+          verify_jobs 49140153383 0066c43ba795a16c1c57905958922dbc2beea950 pull_request
+          verify_jobs 49140453493 f03593b5bf8bd917b6c2af32dd2970e5900910d8 pull_request
+          verify_jobs 49140734355 f7d9314e0cfa2d6a44593def00aa060dadd1c49e pull_request
+          verify_jobs 49141387040 a2935f2e34bb230e589c7bf2317a996c3052923e pull_request
+          integrated_sha=7d21f220efd3f1ab380f3c98a7cedb5361f7e14b
+          integrated_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$integrated_sha&event=push&branch=main&per_page=100" |
+            jq -er '[.workflow_runs[] | select(.conclusion == "success")] | first | .id')"
+          verify_jobs "$integrated_run" "$integrated_sha" push
+          release_head="$(jq -er '.head.sha' <<< "$pr")"
+          [[ "$release_head" =~ ^[0-9a-f]{40}$ ]]
+          release_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$release_head&event=pull_request&per_page=100" |
+            jq -er '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "release/v0.23.0")] | first | .id')"
+          # GitHub may omit pull_requests for merged PR runs. The exact
+          # head SHA, source branch, event, repository and CI path bind the run.
+          verify_jobs "$release_run" "$release_head" pull_request
+          run="$(gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN")"
+          jq -e --arg sha "$TESTED_SHA" --arg repo "$GH_REPO" '
+            .head_sha == $sha and .event == "push" and .head_branch == "main" and
+            .head_repository.full_name == $repo and .conclusion == "success" and
+            .path == ".github/workflows/ci.yml"
+          ' <<< "$run" >/dev/null
+          attempt="$(jq -er '.run_attempt' <<< "$run")"
+          [[ "$attempt" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN/attempts/$attempt/jobs?per_page=100" |
+            jq -e '.total_count == 7 and (.jobs | length == 7 and all(.[]; .conclusion == "success"))' >/dev/null
+          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          [[ "$current" == "$TESTED_SHA" ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for file in pyproject.toml cvplay/__init__.py docs/releases/v0.23.0.md; do
+            gh api "repos/$GH_REPO/contents/$file?ref=$TESTED_SHA" --jq .content |
+              base64 --decode > "$tmp/${file##*/}"
+          done
+          grep -Fxq 'version = "0.23.0"' "$tmp/pyproject.toml"
+          grep -Fxq '__version__ = "0.23.0"' "$tmp/__init__.py"
+          test -s "$tmp/v0.23.0.md"
+          if grep -Fq "DRAFT_PENDING_EVIDENCE" "$tmp/v0.23.0.md"; then
+            echo "Release notes still provisional; refusing publication." >&2
+            exit 1
+          fi
+          if gh release view v0.23.0 >/dev/null 2>&1; then
+            echo "Release already exists; not modifying it."
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/v0.23.0" >/dev/null 2>&1; then
+            echo "Tag exists without a release; refusing to overwrite." >&2
+            exit 1
+          fi
+          [[ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" == "$TESTED_SHA" ]]
+          gh release create v0.23.0 --target "$TESTED_SHA" --title "v0.23.0 — Native Live gameplay stabilization" --notes-file "$tmp/v0.23.0.md"
