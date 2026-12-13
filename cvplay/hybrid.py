@@ -60,6 +60,10 @@ class Reasoner:
         with self.condition:
             return not self.busy and self.pending is None and self.result is None
 
+    def waiting(self):
+        with self.condition:
+            return (self.busy or self.pending is not None) and self.result is None and self.failure is None
+
     def _run(self):
         while True:
             with self.condition:
@@ -102,7 +106,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -118,12 +122,15 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
     live_budget_bound=False
     report=None
     start=None
+    reasoning_wait_skips=0
     generation=ticks=local_actions=reasoning_actions=0
     native_dispatch=None
     mailbox = LatestFrame()
     try:
         if (type(seconds) not in (int,float) or not .1 <= seconds <= 120 or
                 type(interval_ms) is not int or not 10 <= interval_ms <= 1000 or
+                type(reasoning_capture_ms) is not int or not 0<=reasoning_capture_ms<=1000 or
+                (session_mode is not None and session_mode not in ("preview","play","model","explore","hybrid","continuous","learn","evaluate")) or
                 type(max_age_ms) is not int or not 10 <= max_age_ms <= 1000 or
                 type(max_actions) is not int or not 1 <= max_actions <= 256 or
                 type(max_requests) is not int or not 0 <= max_requests <= 256 or
@@ -205,9 +212,17 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         proposal_ages = []
         last_action = None
         native_dispatch=None
+        # Never slow a local policy/catalog. Model-only sessions may monitor
+        # at a lower rate while the reasoning worker has no result ready.
+        monitor_interval=reasoning_capture_ms if not skills and local_policy is None else 0
+        next_monitor=0.
+        previous_monitor_digest=None
         if recording is not None:
             recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
+                            scheduler="hybrid",
+                            **({"session_mode":session_mode} if session_mode is not None else {}),
+                            **({"reasoning_capture_ms":monitor_interval} if monitor_interval else {}),
                             max_requests=max_requests,objective=objective.describe() if objective else None,
                             **({"max_reasoning_age_ms":max_reasoning_age_ms} if max_reasoning_age_ms is not None else {}),
                             **({"exploration":reward_policy.policy_name,"learning":not reward_policy.frozen} if reward_policy is not None else
@@ -241,15 +256,26 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
 
         while ticks < MAX_TICKS and not stopping() and generation < max_actions:
             tick_start = time.monotonic()
+            if monitor_interval and worker.waiting() and tick_start<next_monitor:
+                reasoning_wait_skips+=1
+                # Recheck cancellation/watchdog and ready results at <=50 ms.
+                time.sleep(min(.05,next_monitor-tick_start,max(0.,deadline-tick_start)))
+                continue
             ticks += 1
             stage="capture"
             frame = mailbox.publish(telemetry.timed("capture",env.observe))
+            if monitor_interval:
+                changed=previous_monitor_digest is not None and previous_monitor_digest!=frame.digest
+                interval=min(150,monitor_interval) if changed else monitor_interval
+                next_monitor=time.monotonic()+interval/1000
+                previous_monitor_digest=frame.digest
             if status is not None:
                 status(elapsed_seconds=round(time.monotonic()-start,3),ticks=ticks,actions=generation,
                        local_actions=local_actions,reasoning_actions=reasoning_actions,
                        reasoning_requests=worker.requests,request_budget=max_requests,
                        stale_skips=stale,conflicts=conflicts,reward=reward if known else None,
                        last_action=last_action,automatic_promotion=False,session_telemetry=telemetry.describe(),
+                       **({"reasoning_wait_skips":reasoning_wait_skips} if monitor_interval else {}),
                        **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,"repeat_refusals":repeat_refusals,
                            "stale_reasons":dict(stale_reasons),"revalidated":dict(revalidated),
                            "insufficient_time":insufficient_time} if model_history else {}),
@@ -447,6 +473,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
                     reward=reward if known else None,stop=stop,
                     elapsed_seconds=time.monotonic()-start,promotion=False,session_telemetry=telemetry.describe(),
+                    **({"reasoning_wait_skips":reasoning_wait_skips} if monitor_interval else {}),
                     **({"native_dispatch":native_dispatch} if native_dispatch is not None else {}),
                     **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,"repeat_refusals":repeat_refusals,
                         "stale_reasons":dict(stale_reasons),"revalidated":dict(revalidated),
@@ -461,7 +488,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         primary_error=exc
         exc._cvplay_live_progress=dict(stage=stage,actions=generation,ticks=ticks,local_actions=local_actions,
             reasoning_actions=reasoning_actions,reasoning_requests=worker.requests if worker is not None else 0,
-            native_dispatch=native_dispatch,session_telemetry=telemetry.describe())
+            native_dispatch=native_dispatch,session_telemetry=telemetry.describe(),reasoning_wait_skips=reasoning_wait_skips)
         raise
     finally:
         # Preserve the primary failure if cleanup also fails. Attempt every
