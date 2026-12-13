@@ -862,7 +862,8 @@ $("live-form").addEventListener("submit",guard(async()=>{
 $("live-stop").addEventListener("click",guard(async()=>{if(liveJob){await api("jobs/"+liveJob+"/cancel",{});$("live-state").textContent="Stop requested";}}));
 function showLiveTelemetry(t){
     const r=t.rewards,v=t.visual_effects;
-    $("live-telemetry").textContent=r.known+" known rewards · "+r.unknown+" unknown · "+r.positive+" positive · "+r.negative+" negative · "+r.zero+" zero · "+v.changed+"/"+v.paired+" changed recorded frame pairs (not causal proof)";
+    const c=t.captures;
+    $("live-telemetry").textContent=r.known+" known rewards · "+r.unknown+" unknown · "+r.positive+" positive · "+r.negative+" negative · "+r.zero+" zero · "+v.changed+"/"+v.paired+" changed recorded frame pairs (not causal proof)"+(c?" · captures "+c.capture+" / recaptures "+c.recapture+" / post-action "+c.post_capture:"");
 }
 async function pollLive(){
     clearTimeout(liveTimer);
@@ -899,6 +900,15 @@ async function pollLive(){
         }
         if(row.state==="running"){liveTimer=setTimeout(pollLive,350);return;}
         if(row.result?.http_requests!==undefined)$("live-reasoning").textContent="Model requests: "+row.result.http_requests+" · model actions: "+(row.result.reasoning_actions??0)+(row.result.stale_reasons?" · stale: "+JSON.stringify(row.result.stale_reasons)+" · revalidated: "+JSON.stringify(row.result.revalidated):"");
+        const finalModel=row.failure?.model_telemetry||row.result?.model_telemetry;
+        if(finalModel?.http_attempts){
+            const h=finalModel.http_attempts,last=h.recent.at(-1);
+            $("live-reasoning").textContent="HTTP attempts: "+h.completed+"/"+h.started+" completed"+(h.mean_ms==null?"":" · mean "+h.mean_ms+" ms")+(last?" · last "+last.kind+(last.status==null?"":" HTTP "+last.status)+" · "+last.elapsed_ms+" ms":"")+(row.failure?.model_error_kind?" · error "+row.failure.model_error_kind:"");
+        }
+        if(row.result?.control_observations){
+            const c=row.result.control_observations;
+            $("live-learning-progress").textContent="Native visual observations: "+c.persistence+" · "+Object.keys(c.session_counts).length+" observed tap keys · "+(row.result.exploration?.prior_supported_taps??0)+" prior-supported taps · no causal or reward proof";
+        }
         if(row.result?.learning_after){const l=row.result.learning_after;$("live-learning-progress").textContent=(row.result.learning_variant||"relative-v1")+" · "+l.trials+" committed trials · "+l.qualified_rules+" repeated nonconflicting rules · no promotion";}
         if(row.result?.metrics){const m=row.result.metrics;const pct=v=>v==null?"n/a":(100*v).toFixed(1)+"%";$("live-learning-progress").textContent=(row.result.learning_variant||"relative-v1")+" · Frozen "+pct(m.frozen.positive_rate)+" vs exploration "+pct(m.exploration.positive_rate)+" positive actions · "+row.result.completed_pairs+" paired episodes · click "+pct(m.frozen.by_kind.click?.positive_rate)+" · drag "+pct(m.frozen.by_kind.drag?.positive_rate)+" · tap "+pct(m.frozen.by_kind.tap?.positive_rate)+" · hold "+pct(m.frozen.by_kind.hold?.positive_rate)+" · mean reward "+(m.frozen.mean_reward?.toFixed(2)??"n/a")+" · terminals "+pct(m.frozen.terminal_rate)+" · "+(row.result.moving_acceptance_passed===true?"fixture thresholds passed":row.result.moving_acceptance_passed===false?"fixture thresholds not passed":"no acceptance verdict");}
         if(row.result?.session_telemetry||row.failure?.session_telemetry)showLiveTelemetry(row.result?.session_telemetry||row.failure.session_telemetry);
