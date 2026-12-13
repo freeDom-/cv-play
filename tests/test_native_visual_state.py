@@ -7,7 +7,7 @@ from cvplay.novelty import fingerprint
 from cvplay.visual_exploration import VisualExplorer
 
 
-def frame(x=400, y=300, noise=False):
+def frame(x=400, y=365, noise=False):
     # Small player in a browser-sized static frame, away from legacy sample points.
     image = Image.new("RGB", (960, 720), (35, 29, 42))
     draw = ImageDraw.Draw(image)
@@ -22,7 +22,7 @@ def test_native_localized_movement_is_not_stagnation():
     caps = ActionCapabilities(("w", "a", "s", "d", "space"))
     explorer = VisualExplorer(caps, adaptive=True)
     explorer.start()
-    frames = [frame(), frame(y=260), frame(x=360, y=260), frame(x=360), frame()]
+    frames = [frame(), frame(y=325), frame(x=360, y=325), frame(x=360), frame()]
     # All four positions are outside the sparse legacy point samples.
     assert len({fingerprint(obs) for obs in frames}) == 1
     for key, before, after in zip(caps.keys, frames, frames[1:]):
