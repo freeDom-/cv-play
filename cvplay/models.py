@@ -548,16 +548,24 @@ class OpenAIModel:
                   "color (RGB array or null). Omit uncertain objects. No actions, code, or instructions.")
         return Scene.parse(self._chat(obs, {}, system, 2400), obs.digest, "multimodal")
 
+    def _parse_live_decision(self, parser, raw):
+        try:
+            return parser(raw)
+        except ValueError:
+            if self._live_deadline is None:
+                raise
+            raise ModelRequestError("Model action failed validation", kind="action_validation") from None
+
     def decide(self, obs: Observation, allowed_keys: tuple[str, ...], history: list[dict], goal: str) -> Decision:
         context = {"goal": goal, "authorized_keys": allowed_keys, "current_frame_hash": obs.digest,
                    "current_center_rgb": obs.pixel(.5, .5), "recent_evidence": history[-20:]}
-        return Decision.parse(self._chat(obs, context, SYSTEM, 800), allowed_keys)
+        return self._parse_live_decision(lambda raw: Decision.parse(raw, allowed_keys), self._chat(obs, context, SYSTEM, 800))
 
     def decide_action(self, obs, capabilities, history, goal):
         system = action_system(capabilities)
         context = {"goal": goal, "action_capabilities": capabilities.describe(), "authorized_keys": capabilities.keys,
                    "current_frame_hash": obs.digest, "recent_evidence": history[-20:]}
-        return capabilities.parse_decision(self._chat(obs, context, system, 1000), obs)
+        return self._parse_live_decision(lambda raw: capabilities.parse_decision(raw, obs), self._chat(obs, context, system, 1000))
 
     def decide_menu(self, obs, capabilities, history):
         """One visually grounded menu action; never a blind native click."""
@@ -573,7 +581,7 @@ class OpenAIModel:
                      action_capabilities=capabilities.describe(),authorized_keys=capabilities.keys,
                      current_frame_hash=obs.digest,recent_evidence=history[-8:])
         raw=self._chat(obs,context,system,1000)
-        decision=capabilities.parse_decision(raw,obs)
+        decision=self._parse_live_decision(lambda value: capabilities.parse_decision(value,obs),raw)
         from .actions import ExtendedAction
         if isinstance(decision.action,ExtendedAction) and (decision.action.kind!="click" or decision.action.button!="left"):
             return Decision(None,"Menu intent abstained from non-click pointer action")
