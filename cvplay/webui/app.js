@@ -734,7 +734,7 @@ function liveProfileChanged(){
     if(liveSetupProfile!==profile?.id){
         liveSetupProfile=profile?.id;
         $("live-learning-variant").value="relative-v1";
-        $("live-catalog").value="";$("window").replaceChildren();liveWindows=[];
+        $("live-catalog").value="";$("live-capture-region").value="";$("window").replaceChildren();liveWindows=[];
         $("live-authorize").checked=false;
     }
     liveModeChanged();
@@ -743,6 +743,8 @@ function liveProfileChanged(){
 function liveModeChanged(){
     const mode=$("live-mode").value,continuous=mode==="continuous",learning=mode==="learn",evaluating=mode==="evaluate";
     const menu=mode==="model"&&$("live-model-intent").value==="menu";
+    const regionEnabled=["preview","explore","model"].includes(mode)&&managedProfiles.find(p=>p.id===$("live-profile").value)?.game==="windows";
+    $("capture-region-options").hidden=!regionEnabled;$("live-capture-region").disabled=!regionEnabled;
     $("catalog-options").hidden=(mode!=="play"&&mode!=="model"&&!continuous)||menu;
     $("model-live-options").hidden=mode!=="model";
     $("menu-guard-options").hidden=!menu;$("live-menu-guard").disabled=!menu;
@@ -799,11 +801,12 @@ $("live-model-intent").addEventListener("change",liveModeChanged);
 for(const id of ["live-seconds","live-episodes","live-actions","live-holdout-episodes","live-holdout-steps"]){$(id).addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});}
 for(const id of ["live-request-timeout","live-menu-guard"]){$(id).addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});}
 $("list-windows").addEventListener("click",guard(async()=>{
-    liveWindows=await api("live/windows");$("window").replaceChildren();
+    liveWindows=await api("live/windows");$("window").replaceChildren();$("live-capture-region").value="";
     for(const row of liveWindows){const option=document.createElement("option");option.value=row.hwnd;option.textContent=row.title+" · "+row.hwnd;$("window").append(option);}
     $("live-authorize").checked=false;$("live-authorize-model").checked=false;
 }));
-$("window").addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
+$("window").addEventListener("change",()=>{$("live-capture-region").value="";$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
+$("live-capture-region").addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
 $("live-form").addEventListener("submit",guard(async()=>{
     if(liveStarting||liveJob)return;
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);if(!profile)return;
@@ -814,6 +817,14 @@ $("live-form").addEventListener("submit",guard(async()=>{
     const catalog=(mode==="play"||mode==="continuous"||(mode==="model"&&intent!=="menu"))&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
     if(profile.game==="windows"&&!window)throw Error("Select an authorized window first");
     const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:$("live-authorize").checked};
+    const regionInput=$("live-capture-region");
+    if(!regionInput.disabled&&regionInput.value.trim()){
+        const parts=regionInput.value.split(",").map(v=>v.trim());
+        const bounds=parts.map(Number);
+        if(parts.length!==4||parts.some(v=>!v)||bounds.some(v=>!Number.isFinite(v)||v<0||v>1)||bounds[2]-bounds[0]<.05||bounds[3]-bounds[1]<.05)throw Error("Enter four normalized region coordinates with at least 5% width and height.");
+        if(catalog.length)throw Error("Remove the full-frame catalog before using a capture region.");
+        body.capture_region=bounds;
+    }
     if(mode==="model"){
         if(!profile.model)throw Error("Save model settings first.");
         if(!$("live-authorize-model").checked)throw Error("Authorize screenshot/model requests separately.");
