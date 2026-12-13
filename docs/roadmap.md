@@ -783,3 +783,18 @@ Phase 6 implementation #160–166 is merged. #162–166 each passed seven exact-
 | Native operator retest | Collect actual DPI/monitor and endpoint reports, then reproduce dashboard catalog start and model-assisted play under supervision. |
 
 Do not tune on the published replication holdout seeds. No automatic promotion or native qualification claim from offline results.
+
+
+### Phase 7 implementation sequence (v0.22.0)
+
+| PR | Scope |
+|---|---|
+| #168 | Visual ambiguity and abstention diagnostics (merged after seven green jobs) |
+| #169 | Versioned mixed keyboard and relative pointer candidate contract |
+| #170 | Bounded causal visual context |
+| #171 | Explicit persisted mixed-v2 variant and isolated evidence scope |
+| #172 | Fresh matched seed comparison and measured CI report |
+| #173 | Dashboard variant selection, separate knowledge views and supervised retest integration |
+| #174 | Release candidate, measured evidence and exact publication gate |
+
+v0.21.0 publication verified. #169–173 are proposed dependent feature changes; final merge identities, successful CI and measured comparison remain pending. Retarget each stacked PR to main after its predecessor merges and validate the resulting tree. No publication before reviewed feature and release CI, successful exact integrated main push and measured release notes. Do not mark native qualification as completed without actual operator evidence.

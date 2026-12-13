@@ -1,6 +1,6 @@
 # Development status
 
-Current milestone: #151–166 merged; v0.21.0 release candidate. Phase 4–6 software work and independent pointer replication complete. Integrated release CI and publication are pending. Interactive Windows, real endpoint and representative NTFS tests remain outstanding. See [measured release notes](releases/v0.21.0.md) and [roadmap](roadmap.md).
+Current milestone: v0.21.0 published, #168 merged. Phase 7 #169–173 proposed; v0.22.0 draft release candidate pending reviewed feature integration, measured replication and release CI. Interactive Windows, real endpoint and CUDA remain unverified. See [roadmap](roadmap.md).
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
