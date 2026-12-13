@@ -1,7 +1,10 @@
 """Persistent evidence and immutable session recordings."""
 from __future__ import annotations
 
+import errno
 import json
+import os
+import tempfile
 import math
 import sqlite3
 import time
@@ -234,6 +237,23 @@ class Profile:
 DEFAULT_RECORDING_BYTES = 64 * 1024 * 1024
 
 
+def storage_full(exc):
+    return ((isinstance(exc, OSError) and
+             (exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)) or
+              getattr(exc, "winerror", None) in (39, 112))) or
+            (isinstance(exc, sqlite3.Error) and
+             getattr(exc, "sqlite_errorcode", 0) & 255 == sqlite3.SQLITE_FULL))
+
+
+class RecordingWriteError(RuntimeError):
+    """Sanitized, latched recording I/O failure; never retry the trajectory."""
+    def __init__(self, session, operation, cause):
+        super().__init__("Session recording write failed")
+        self.session = session
+        self.operation = operation
+        self.disk_full = storage_full(cause)
+
+
 class Recording:
     def __init__(self, root: Path, max_bytes: int = DEFAULT_RECORDING_BYTES, *, terminal_reserve=0):
         if type(terminal_reserve) is not int or not 0<=terminal_reserve<max_bytes:
@@ -241,11 +261,25 @@ class Recording:
         self.terminal_reserve=terminal_reserve
         self.id = uuid.uuid4().hex
         self.path = root / "sessions" / self.id
-        self.path.mkdir(parents=True)
         self.max_bytes = max_bytes
         self.used = 0
         self.started = time.monotonic()
+        self._write_failure = None
+        try:
+            self.path.mkdir(parents=True)
+        except OSError as exc:
+            self._fail("directory", exc)
         self.event("session_start", utc=time.time())
+
+    def _fail(self, operation, exc):
+        self._write_failure = RecordingWriteError(self.id, operation, exc)
+        raise self._write_failure from exc
+
+    def _ensure_writable(self):
+        if self._write_failure is not None:
+            # Do not append a misleading terminal record to a damaged log.
+            raise RecordingWriteError(self.id, self._write_failure.operation,
+                                      self._write_failure.__cause__) from self._write_failure
 
     def _charge(self, n: int, *, terminal=False):
         limit=self.max_bytes if terminal else self.max_bytes-self.terminal_reserve
@@ -253,16 +287,54 @@ class Recording:
             raise RuntimeError("Session recording quota exceeded")
         self.used += n
 
+    @staticmethod
+    def _write_all(handle, data):
+        if handle.write(data) != len(data):
+            raise OSError(errno.EIO, "Short recording write")
+
     def event(self, kind: str, **fields):
+        self._ensure_writable()
         data = (canonical({"event": kind, "elapsed": time.monotonic() - self.started, **fields}) + "\n").encode()
         self._charge(len(data),terminal=kind in ("session_end","session_error"))
-        with (self.path / "events.jsonl").open("ab") as fp:
-            fp.write(data)
+        path = self.path / "events.jsonl"
+        offset = None
+        try:
+            with path.open("ab", buffering=0) as fp:
+                offset = fp.tell()
+                self._write_all(fp, data)
+        except OSError as exc:
+            # Best-effort removal of only the failed append. Never remove prior
+            # events; even if truncation fails the recording is latched failed.
+            if offset is not None:
+                try:
+                    with path.open("r+b", buffering=0) as fp:
+                        fp.truncate(offset)
+                except OSError:
+                    pass
+            self._fail("event", exc)
 
     def frame(self, obs: Observation) -> str:
+        self._ensure_writable()
         name = obs.digest + ".png"
         path = self.path / name
-        if not path.exists():
-            self._charge(len(obs.png))
-            path.write_bytes(obs.png)
+        temp = None
+        try:
+            if not path.exists():
+                self._charge(len(obs.png))
+                # Publish only a fully written frame; a failed write cannot
+                # leave a partial digest-named PNG eligible for reuse.
+                with tempfile.NamedTemporaryFile(mode="wb", buffering=0, dir=self.path,
+                        prefix=".frame-", suffix=".tmp", delete=False) as fp:
+                    temp = Path(fp.name)
+                    self._write_all(fp, obs.png)
+                os.replace(temp, path)
+                temp = None
+        except OSError as exc:
+            self._fail("frame", exc)
+        finally:
+            if temp is not None:
+                try:
+                    temp.unlink()
+                except OSError:
+                    pass
         return name
