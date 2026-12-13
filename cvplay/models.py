@@ -299,15 +299,16 @@ class OpenAIModel:
             self.calls += 1
             attempt_started=time.monotonic()
             headers_ms=None
+            response_status=None
             retry_after = 0.0
             status = None
             kind = "unknown"
             try:
                 with self.opener.open(req, timeout=min(self.timeout, remaining)) as response:
                     headers_ms=round(max(0.,(time.monotonic()-attempt_started)*1000),3)
-                    response_status=getattr(response,"status",None)
-                    if type(response_status) is int and 100<=response_status<=599:
-                        status=response_status
+                    received_status=getattr(response,"status",None)
+                    if type(received_status) is int and 100<=received_status<=599:
+                        response_status=received_status
                     # read1 returns after at most one underlying buffered read.
                     # Check the wall clock between chunks instead of allowing an
                     # endless trickle to keep one large read alive indefinitely.
@@ -359,7 +360,8 @@ class OpenAIModel:
                 elapsed=max(0.,(time.monotonic()-attempt_started)*1000)
                 count,total,maximum=self._http_timing
                 self._http_timing=(count+1,total+elapsed,max(maximum,elapsed))
-                row=dict(attempt=self.calls,kind=kind,status=status if type(status) is int and 100<=status<=599 else None,
+                recorded_status=status if type(status) is int and 100<=status<=599 else response_status
+                row=dict(attempt=self.calls,kind=kind,status=recorded_status,
                          elapsed_ms=round(elapsed,3),response_headers_ms=headers_ms)
                 self._recent_attempts=(self._recent_attempts+(row,))[-8:]
             self._check_budget(end)
