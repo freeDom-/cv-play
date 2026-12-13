@@ -165,7 +165,8 @@ class Watchdog:
 def watchdog_demo(*, timeout_ms=500):
     """Fault injection with no desktop capture, input or external endpoint."""
     with Watchdog(timeout_ms=timeout_ms) as monitor:
-        monitor.pulse()
+        # start() has already sent the initial owner heartbeat. Withhold
+        # further pulses deliberately, rather than racing the monitor expiry.
         start = time.monotonic()
         deadline = start+timeout_ms/1000+3
         while not monitor.stopped() and time.monotonic()<deadline:
