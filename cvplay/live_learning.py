@@ -280,7 +280,8 @@ class LearningLedger:
         if type(count) is not int or not 1<=count<=8:
             raise ValueError("Invalid live learning seed count")
         if initial_seed is not None and (type(initial_seed) is not int or
-                not (310000000 if self.variant=="relative-v1" else 320000000)<=initial_seed<=(319999999 if self.variant=="relative-v1" else 329999999)-count+1):
+                not ((310000000 if self.variant=="relative-v1" else 320000000)<=initial_seed<=(319999999 if self.variant=="relative-v1" else 329999999)-count+1
+                     or 330000000<=initial_seed<=339999999-count+1)):
             raise ValueError("Invalid independent learning seed start")
         with closing(self.profile.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
