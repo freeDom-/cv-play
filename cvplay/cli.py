@@ -139,6 +139,7 @@ def _main(argv=None):
     explore_live.add_argument("--stagnation-limit",type=int,default=4,help="Maximum consecutive visually unchanged authorized holds after scoped taps")
     explore_live.add_argument("--settle-ms",type=int,default=150)
     explore_live.add_argument("--capture-region",help="Optional client-relative x1,y1,x2,y2 (0..1)")
+    explore_live.add_argument("--remember-controls",action="store_true",help="Explicitly reuse and persist native tap-change observations, not rewards or skills")
     explore_live.add_argument("--authorize",action="store_true",required=True)
     explore_live.add_argument("--seconds",type=int,default=10)
     explore_live.add_argument("--max-actions",type=int,default=12)
@@ -1020,7 +1021,7 @@ def _main(argv=None):
             report=run_native_hybrid(profile,args.hwnd,caps,(),goal="Explore visible changes",
                     authorize=args.authorize,seconds=args.seconds,max_actions=args.max_actions,
                     max_requests=0,expected_identity=identity,local_policy=VisualExplorer(caps,adaptive=True,
-                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms,capture_region=region)
+                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms,capture_region=region,remember_controls=args.remember_controls)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
