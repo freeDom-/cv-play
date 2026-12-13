@@ -84,7 +84,8 @@ def _trace(recording,report,caps):
             or bool(trace and trace[-1]["terminal"]) is not report["terminal"]):
         raise ValueError("Holdout summary differs from recorded outcomes")
     return dict(session=recording.id,initial_frame=first,trace=trace,terminal=report["terminal"],
-                stop=report["stop"],reward=sum(r["reward"] for r in trace),http_requests=0)
+                stop=report["stop"],reward=sum(r["reward"] for r in trace),http_requests=0,
+                **({"learning":report["learning"]} if "learning" in report else {}))
 
 
 def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,

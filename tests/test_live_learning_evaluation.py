@@ -16,6 +16,8 @@ def test_frozen_moving_holdout_measures_generalization_and_no_learning(tmp_path)
     assert result["holdout_evaluated"] and result["completed_pairs"]==8
     assert set(e["seed"] for e in trained["episodes"]).isdisjoint(HOLDOUT_SEEDS)
     assert result["moving_acceptance_passed"],result["metrics"]
+    assert all(row["learning"]["abstention_code"] is None and row["learning"]["frozen"]
+               for row in result["results"]["frozen"])
     assert result["metrics"]["exploration"]["actions"]>0
     assert result["metrics"]["frozen"]["positive_rate"]>result["metrics"]["exploration"]["positive_rate"]
     assert result["unseen_action_metrics"]["frozen"]["by_kind"]["click"]["actions"]>0

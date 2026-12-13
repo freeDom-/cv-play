@@ -59,7 +59,8 @@ def replicate(root,*,authorize_learning=False,authorize_evaluation=False):
                      reserved_training_seeds=list(spec["train_seeds"]),
                      holdout_seeds=list(spec["holdout_seeds"]),
                      training=dict(episodes=[dict(seed=e["seed"],actions=e["actions"],committed=e["committed"],
-                         reward=e["reward"],terminal=e["terminal"],stop=e["stop"]) for e in result["episodes"]],
+                         reward=e["reward"],terminal=e["terminal"],stop=e["stop"],
+                         learning=e["learning"]) for e in result["episodes"]],
                          actions=result["actions"],stop=result["stop"],seconds=result["elapsed_seconds"],
                          ledger=snapshot[1]),
                      learning_snapshot=sha256(canonical(snapshot[0]).encode()).hexdigest())
@@ -81,6 +82,8 @@ def replicate(root,*,authorize_learning=False,authorize_evaluation=False):
             summary["evaluation"]={k:report[k] for k in (
                 "completed_pairs","requested_pairs","holdout_evaluated","metrics","training_frame_overlap",
                 "unseen_action_metrics","paired_reward_deltas","moving_acceptance_passed","elapsed_seconds")}
+            summary["evaluation"]["frozen_decisions"]=[dict(seed=row["seed"],stop=row["stop"],learning=row["learning"])
+                for row in report["results"]["frozen"]]
             summary["evaluation_status"]="complete" if report["holdout_evaluated"] else "incomplete"
         if ledger.snapshot()!=snapshot or ledger.training_frames()!=frames or profile.champion()!=(None,[]) or profile.history():
             raise RuntimeError("Independent evaluation mutated learning or reviewed skills")

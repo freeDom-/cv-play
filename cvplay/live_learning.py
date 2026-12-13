@@ -31,9 +31,24 @@ def visual_context(visible):
 
 def candidates(obs,caps):
     """Enumerate uniquely resolved observed regions, not fixed coordinates."""
+    context,pool,_=candidate_diagnostics(obs,caps)
+    return context,pool
+
+
+def candidate_diagnostics(obs,caps):
+    """Same v1 proposal pool, plus bounded non-authoritative diagnostics."""
     visible=regions(obs)
+    context=visual_context(visible)
+    colors=Counter(r.color for r in visible)
+    unique=sum(r.valid and colors[r.color]==1 for r in visible)
+    diagnostic=dict(regions=len(visible),ambiguous_color_groups=sum(n>1 for n in colors.values()),
+                    invalid_samples=sum(not r.valid for r in visible),unique_valid_regions=unique,
+                    candidate_count=0,reason_code=None,
+                    unsupported_action_kinds=sorted((set(caps.extended)-{"click","drag"})|
+                                                    ({"tap"} if caps.keys else set())))
     if len(visible)>MAX_REGIONS:
-        return visual_context(visible),()
+        diagnostic["reason_code"]="region_limit"
+        return context,(),diagnostic
     points=tuple(r.point for r in visible if r.valid)
     actions=[]
     if "click" in caps.extended:
@@ -48,7 +63,21 @@ def candidates(obs,caps):
         skill=RelativeSkill.from_action(obs,action,visible=visible)
         if skill is not None:
             rules[canonical(skill.to_dict())]=action
-    return visual_context(visible),tuple(sorted(rules.items()))
+    pool=tuple(sorted(rules.items()))
+    diagnostic["candidate_count"]=len(pool)
+    if not pool:
+        if not set(caps.extended)&{"click","drag"}:
+            code="unsupported_action_family"
+        elif not visible:
+            code="no_visible_region"
+        elif not unique:
+            code="ambiguous_regions" if diagnostic["ambiguous_color_groups"] else "invalid_region_samples"
+        elif "click" not in caps.extended and unique<2:
+            code="insufficient_distinct_drag_anchors"
+        else:
+            code="no_resolvable_relative_action"
+        diagnostic["reason_code"]=code
+    return context,pool,diagnostic
 
 
 def _validate_context(value):
@@ -91,6 +120,8 @@ class RegionLearner:
         self.counts,self.positive_seeds=_counts(rows)
         self.pending=[]
         self.reason=None
+        self.proposal_diagnostics=None
+        self.abstention_code=None
         self.started=False
         self.actions=0
         self.last=None
@@ -109,15 +140,20 @@ class RegionLearner:
             raise ValueError("Live learning capability scope changed")
         if self.reason is not None:
             return None
-        context,pool=candidates(obs,caps)
+        context,pool,diagnostic=candidate_diagnostics(obs,caps)
+        self.proposal_diagnostics=diagnostic
         if not pool:
+            self.abstention_code=diagnostic["reason_code"]
             self.reason="no unambiguous relative proposal"
             return None
         known=[(rule,a) for rule,a in pool if self.counts.get((context,rule),{}).get("positive",0)>0
                and not self.counts.get((context,rule),{}).get("nonpositive",0)]
+        diagnostic["positive_nonconflicting_candidates"]=len(known)
         if self.frozen:
             known=[(rule,a) for rule,a in known if len(self.positive_seeds[context,rule])>=MIN_POSITIVE]
+            diagnostic["qualified_candidates"]=len(known)
             if not known:
+                self.abstention_code="no_qualified_rule"
                 self.reason="no qualified relative rule"
                 return None
         if known:
@@ -143,6 +179,7 @@ class RegionLearner:
         if reward is None:
             self.unknown+=1
             self.reason="unknown offline reward"
+            self.abstention_code="unknown_reward"
         elif type(reward) not in (int,float) or not math.isfinite(reward) or abs(reward)>1e6:
             raise ValueError("Invalid live learning reward")
         else:
@@ -161,7 +198,9 @@ class RegionLearner:
     def report(self):
         return dict(policy="relative-reward-v1",frozen=self.frozen,actions=self.actions,positive=self.positive,
                     nonpositive=self.nonpositive,unknown=self.unknown,by_kind={k:dict(positive=v["positive"],nonpositive=v["nonpositive"]) for k,v in self.kinds.items()},
-                    staged_trials=len(self.pending),stop_reason=self.reason,automatic_promotion=False)
+                    staged_trials=len(self.pending),stop_reason=self.reason,abstention_code=self.abstention_code,
+                    proposal_diagnostics=None if self.proposal_diagnostics is None else dict(self.proposal_diagnostics),
+                    automatic_promotion=False)
 
 
 class LearningLedger:
