@@ -81,7 +81,10 @@ jobs:
             gh api "repos/$GH_REPO/actions/runs/$id/attempts/$attempt/jobs?per_page=100" |
               jq -e '.total_count == 7 and (.jobs | length == 7 and all(.[]; .conclusion == "success"))' >/dev/null
           }
-          verify_jobs 49045271557 98ce38b6e9efc9649c44f4466eebabd42c489feb push
+          integrated_sha=98ce38b6e9efc9649c44f4466eebabd42c489feb
+          integrated_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$integrated_sha&event=push&branch=main&per_page=100" |
+            jq -er '[.workflow_runs[] | select(.conclusion == "success")] | first | .id')"
+          verify_jobs "$integrated_run" "$integrated_sha" push
           release_head="$(jq -er '.head.sha' <<< "$pr")"
           [[ "$release_head" =~ ^[0-9a-f]{40}$ ]]
           release_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$release_head&event=pull_request&per_page=100" |
