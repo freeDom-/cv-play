@@ -21,6 +21,13 @@ MAX_CONTEXTS=128
 MAX_REGIONS=12
 MAX_EPISODE_ACTIONS=32
 MIN_POSITIVE=2
+VARIANTS=("relative-v1","mixed-v2")
+
+
+def policy_name(variant):
+    if variant not in VARIANTS:
+        raise ValueError("Invalid live learning variant")
+    return "relative-reward-v1" if variant=="relative-v1" else "mixed-reward-v2"
 SESSION=re.compile(r"[a-f0-9]{32}")
 DIGEST=re.compile(r"[a-f0-9]{64}")
 
@@ -80,7 +87,11 @@ def candidate_diagnostics(obs,caps):
     return context,pool,diagnostic
 
 
-def _validate_context(value):
+def _validate_context(value,variant="relative-v1"):
+    if variant=="mixed-v2":
+        from .mixed_live_context import validate_context
+        validate_context(value)
+        return
     if type(value) is not str or len(value)>2048:
         raise ValueError("Invalid live learning context")
     colors=json.loads(value)
@@ -90,7 +101,11 @@ def _validate_context(value):
         raise ValueError("Invalid live learning context")
 
 
-def _validate_rule(value,caps):
+def _validate_rule(value,caps,variant="relative-v1"):
+    if variant=="mixed-v2":
+        from .mixed_live_actions import validate_mixed_rule
+        validate_mixed_rule(value,caps)
+        return
     if type(value) is not str or len(value)>4096:
         raise ValueError("Invalid live learning rule")
     skill=RelativeSkill.parse(json.loads(value))
@@ -111,12 +126,18 @@ def _counts(rows):
 
 class RegionLearner:
     """A session-local learner, with an immutable baseline plus staged trials."""
-    def __init__(self,caps,rows=(),*,frozen=False):
+    def __init__(self,caps,rows=(),*,frozen=False,variant="relative-v1"):
+        self.policy_name=policy_name(variant)
+        self.variant=variant
         if (type(caps) is not ActionCapabilities or not set(caps.extended)&{"click","drag"}
                 or type(frozen) is not bool):
             raise ValueError("Invalid live learning scope")
         self.caps=caps
         self.frozen=frozen
+        self.causal=None
+        if variant=="mixed-v2":
+            from .mixed_live_context import CausalContext
+            self.causal=CausalContext()
         self.counts,self.positive_seeds=_counts(rows)
         self.pending=[]
         self.reason=None
@@ -135,16 +156,26 @@ class RegionLearner:
             raise ValueError("Live learner is single-use")
         self.started=True
 
+    def proposal_pool(self,obs):
+        if self.causal is None:
+            return candidate_diagnostics(obs,self.caps)
+        from .mixed_live_actions import mixed_candidates
+        context=self.causal.describe(obs)
+        pool,diagnostic=mixed_candidates(obs,self.caps)
+        diagnostic["reason_code"]="region_limit" if context is None else (
+            None if pool else diagnostic["pointer"]["reason_code"])
+        return context,pool if context is not None else (),diagnostic
+
     def propose(self,obs,caps):
         if caps!=self.caps:
             raise ValueError("Live learning capability scope changed")
         if self.reason is not None:
             return None
-        context,pool,diagnostic=candidate_diagnostics(obs,caps)
+        context,pool,diagnostic=self.proposal_pool(obs)
         self.proposal_diagnostics=diagnostic
         if not pool:
             self.abstention_code=diagnostic["reason_code"]
-            self.reason="no unambiguous relative proposal"
+            self.reason="no unambiguous relative proposal" if self.causal is None else "no bounded mixed proposal"
             return None
         known=[(rule,a) for rule,a in pool if self.counts.get((context,rule),{}).get("positive",0)>0
                and not self.counts.get((context,rule),{}).get("nonpositive",0)]
@@ -154,7 +185,7 @@ class RegionLearner:
             diagnostic["qualified_candidates"]=len(known)
             if not known:
                 self.abstention_code="no_qualified_rule"
-                self.reason="no qualified relative rule"
+                self.reason="no qualified relative rule" if self.causal is None else "no qualified mixed rule"
                 return None
         if known:
             rule,action=min(known,key=lambda x:(-self.counts[context,x[0]]["positive"],x[0]))
@@ -186,17 +217,19 @@ class RegionLearner:
             positive=reward>0
             self.positive+=int(positive)
             self.nonpositive+=int(not positive)
-            self.kinds[action.kind]["positive" if positive else "nonpositive"]+=1
+            self.kinds[action_dict(action)["kind"]]["positive" if positive else "nonpositive"]+=1
             if not self.frozen:
                 self.pending.append((self.actions-1,before.digest,after.digest,context,rule,action.key,reward,int(outcome.terminal)))
                 self.counts[context,rule]["positive" if positive else "nonpositive"]+=1
+            if self.causal is not None:
+                self.causal.advance(action,reward,self.caps)
         return dict(frame_changed=before.digest!=after.digest, reward=reward,
                     offline_reward_observed=reward is not None,learning_staged=reward is not None and not self.frozen,
                     reward_source="native" if reward is not None else "unknown",
                     native_evidence=False,causal=False,reward_inferred=False)
 
     def report(self):
-        return dict(policy="relative-reward-v1",frozen=self.frozen,actions=self.actions,positive=self.positive,
+        return dict(policy=self.policy_name,frozen=self.frozen,actions=self.actions,positive=self.positive,
                     nonpositive=self.nonpositive,unknown=self.unknown,by_kind={k:dict(positive=v["positive"],nonpositive=v["nonpositive"]) for k,v in self.kinds.items()},
                     staged_trials=len(self.pending),stop_reason=self.reason,abstention_code=self.abstention_code,
                     proposal_diagnostics=None if self.proposal_diagnostics is None else dict(self.proposal_diagnostics),
@@ -205,7 +238,9 @@ class RegionLearner:
 
 class LearningLedger:
     """Append-only episode transactions, separate from reviewed skill versions."""
-    def __init__(self,profile,game,caps,*,read_only=False):
+    def __init__(self,profile,game,caps,*,read_only=False,variant="relative-v1"):
+        self.policy_name=policy_name(variant)
+        self.variant=variant
         from .knowledge_library import environments
         from .actions import capabilities_for
         root=profile.root
@@ -222,7 +257,7 @@ class LearningLedger:
         if not read_only:
             profile.bind_environment(game)
         self.profile,self.game,self.caps=profile,game,caps
-        self.scope=canonical(dict(version=1,game=game,capabilities=caps.describe()))
+        self.scope=canonical(dict(version=1 if variant=="relative-v1" else 2,game=game,capabilities=caps.describe()))
         if read_only:
             return
         with closing(profile.connect()) as db,db:
@@ -245,7 +280,7 @@ class LearningLedger:
         if type(count) is not int or not 1<=count<=8:
             raise ValueError("Invalid live learning seed count")
         if initial_seed is not None and (type(initial_seed) is not int or
-                not 310000000<=initial_seed<=319999999-count+1):
+                not (310000000 if self.variant=="relative-v1" else 320000000)<=initial_seed<=(319999999 if self.variant=="relative-v1" else 329999999)-count+1):
             raise ValueError("Invalid independent learning seed start")
         with closing(self.profile.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
@@ -253,7 +288,7 @@ class LearningLedger:
             if initial_seed is not None and (row is not None or db.execute(
                     "SELECT 1 FROM live_learning_episodes WHERE scope=? LIMIT 1",(self.scope,)).fetchone()):
                 raise ValueError("Independent learning seed start requires a fresh ledger")
-            start=row[0] if row else (initial_seed if initial_seed is not None else 300000000)
+            start=row[0] if row else (initial_seed if initial_seed is not None else (300000000 if self.variant=="relative-v1" else 320000000))
             if type(start) is not int or not 300000000<=start<=400000000-count:
                 raise ValueError("Live learning seed space exhausted")
             db.execute("INSERT OR REPLACE INTO live_learning_cursor VALUES (?,?)",(self.scope,start+count))
@@ -263,7 +298,7 @@ class LearningLedger:
         with closing(self.profile.connect()) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            return _snapshot(db,self.scope,self.caps)
+            return _snapshot(db,self.scope,self.caps,self.variant)
 
     def rows(self):
         return self.snapshot()[0]
@@ -279,7 +314,7 @@ class LearningLedger:
         return frozenset(h for h,step in rows if step==0),frozenset(h for h,step in rows)
 
     def learner(self,*,frozen=False):
-        return RegionLearner(self.caps,self.rows(),frozen=frozen)
+        return RegionLearner(self.caps,self.rows(),frozen=frozen,variant=self.variant)
 
     def summary(self):
         return self.snapshot()[1]
@@ -300,7 +335,7 @@ class LearningLedger:
             raise InterruptedError("Offline learning cancelled before evidence commit")
         if (type(session) is not str or not SESSION.fullmatch(session) or type(seed) is not int
                 or not 300000000<=seed<400000000 or type(policy) is not RegionLearner
-                or policy.caps!=self.caps or policy.frozen or policy.unknown
+                or policy.caps!=self.caps or policy.variant!=self.variant or policy.frozen or policy.unknown
                 or not policy.pending or len(policy.pending)!=policy.actions
                 or report.get("actions")!=policy.actions or report.get("stop") in ("cancelled","error","interrupted")):
             raise ValueError("Incomplete or unqualified live learning episode")
@@ -311,7 +346,7 @@ class LearningLedger:
         if (not events or events[-1].get("event")!="session_end" or len(contexts)!=1
                 or contexts[0].get("environment")!=self.game or contexts[0].get("seed")!=seed
                 or contexts[0].get("learning_authorized") is not True or contexts[0].get("mode")!="learn"
-                or len(configs)!=1 or configs[0].get("exploration")!="relative-reward-v1"
+                or len(configs)!=1 or configs[0].get("exploration")!=self.policy_name
                 or configs[0].get("learning") is not True or configs[0].get("action_capabilities")!=self.caps.describe()
                 or configs[0].get("max_requests")!=0
                 or any(e.get("event") in ("session_error","action_skipped") for e in events)
@@ -325,6 +360,7 @@ class LearningLedger:
         pairs=[e for e in events if e.get("event") in ("action_request","action_result")]
         if len(pairs)!=2*policy.actions:
             raise ValueError("Live learning recording action count differs")
+        verifier=RegionLearner(self.caps,variant=self.variant)
         for i,row in enumerate(policy.pending):
             step,before,after,context,rule,key,reward,terminal=row
             req,res=pairs[2*i:2*i+2]
@@ -334,15 +370,17 @@ class LearningLedger:
                     or res.get("reward")!=reward or res.get("reward_source")!="native"
                     or res.get("terminal") is not bool(terminal) or (terminal and i!=policy.actions-1)):
                 raise ValueError("Live learning recording differs from staged outcome")
-            _validate_context(context)
-            _validate_rule(rule,self.caps)
+            _validate_context(context,self.variant)
+            _validate_rule(rule,self.caps,self.variant)
             action=_action(key,self.caps)
             frame=_frame(path,req.get("before"),before)
             obs=Observation(frame,0)
-            observed_context,pool=candidates(obs,self.caps)
+            observed_context,pool,_=verifier.proposal_pool(obs)
             if observed_context!=context or dict(pool).get(rule)!=action or req.get("action")!=action_dict(action):
                 raise ValueError("Live learning rule differs from recorded visual action")
             _frame(path,res.get("after"),after)
+            if verifier.causal is not None:
+                verifier.causal.advance(action,reward,self.caps)
             if i and before!=policy.pending[i-1][2]:
                 raise ValueError("Noncontiguous live learning recording")
         with closing(self.profile.connect()) as db,db:
@@ -363,11 +401,11 @@ class LearningLedger:
                 raise InterruptedError("Offline learning cancelled before evidence commit")
             db.execute("INSERT INTO live_learning_episodes VALUES (?,?,?,?)",(self.scope,session,seed,policy.actions))
             db.executemany("INSERT INTO live_learning_trials VALUES (?,?,?,?,?,?,?,?,?)",[(session,*r) for r in policy.pending])
-            _,summary=_snapshot(db,self.scope,self.caps)
+            _,summary=_snapshot(db,self.scope,self.caps,self.variant)
         return summary
 
 
-def _snapshot(db,scope,caps):
+def _snapshot(db,scope,caps,variant="relative-v1"):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='live_learning_episodes'").fetchone():
         return (),dict(episodes=0,trials=0,positive=0,nonpositive=0,contexts=0,hypotheses=0,
                        qualified_rules=0,conflicting_rules=0,automatic_promotion=False)
@@ -378,8 +416,8 @@ def _snapshot(db,scope,caps):
     if len(rows)>MAX_TRIALS or len({r[0] for r in rows})>MAX_CONTEXTS:
         raise ValueError("Live learning ledger exceeds limits")
     for context,rule,reward,seed in rows:
-        _validate_context(context)
-        _validate_rule(rule,caps)
+        _validate_context(context,variant)
+        _validate_rule(rule,caps,variant)
         if type(seed) is not int or not 300000000<=seed<400000000:
             raise ValueError("Invalid stored live learning seed")
         if type(reward) not in (int,float) or not math.isfinite(reward) or abs(reward)>1e6:

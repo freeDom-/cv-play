@@ -16,6 +16,7 @@ from .live_storage_admission import batch_boundary
 from .visual_exploration import VisualExplorer
 
 HOLDOUT_SEEDS=tuple(range(700000000,700000008))
+MIXED_HOLDOUT_SEEDS=tuple(range(720000000,720000008))
 MAX_STEPS=32
 EPISODE_SECONDS=10
 
@@ -90,15 +91,17 @@ def _trace(recording,report,caps):
 
 
 def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
-             progress=None,workflow="cli",admission=None,holdout_seeds=None):
+             progress=None,workflow="cli",admission=None,holdout_seeds=None,variant="relative-v1"):
     if authorize is not True:
         raise ValueError("Explicit frozen holdout authorization required")
     if type(episodes) is not int or not 1<=episodes<=len(HOLDOUT_SEEDS) or type(steps) is not int or not 1<=steps<=MAX_STEPS:
         raise ValueError("Invalid live holdout budget")
+    from .live_learning import policy_name
+    policy_name(variant)
     if holdout_seeds is None:
-        holdout_seeds=HOLDOUT_SEEDS[:episodes]
+        holdout_seeds=(HOLDOUT_SEEDS if variant=="relative-v1" else MIXED_HOLDOUT_SEEDS)[:episodes]
     elif (type(holdout_seeds) is not tuple or len(holdout_seeds)!=episodes or
-            any(type(seed) is not int or not 710000000<=seed<720000000 for seed in holdout_seeds) or
+            any(type(seed) is not int or not (710000000 if variant=="relative-v1" else 720000000)<=seed<(720000000 if variant=="relative-v1" else 730000000) for seed in holdout_seeds) or
             len(set(holdout_seeds))!=episodes):
         raise ValueError("Invalid independent holdout seeds")
     if any(fn is not None and not callable(fn) for fn in (cancelled,progress,admission)):
@@ -107,7 +110,7 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
     if factory is None:
         raise ValueError("Live learning requires a registered offline pointer game")
     caps=capabilities_for(factory)
-    ledger=LearningLedger(profile,game,caps,read_only=True)
+    ledger=LearningLedger(profile,game,caps,read_only=True,variant=variant)
     rows,before=ledger.snapshot()
     if not rows:
         raise ValueError("No committed live learning evidence")
@@ -131,7 +134,7 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
             recording=Recording(profile.root,terminal_reserve=8192)
             metadata=context(environment=game,workflow=workflow,mode="evaluate",network_authorized=False)
             metadata.update(seed=seed,split="holdout",arm=arm,learning_authorized=False,
-                            learning_snapshot=snapshot)
+                            learning_snapshot=snapshot,learning_variant=variant)
             env=None
             handed_off=False
             try:
@@ -143,7 +146,7 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
                 if progress is not None:
                     progress(stage="learning-holdout",episode=i+1,arm=arm,actions=0)
                 options={"local_policy":VisualExplorer(caps)} if arm=="exploration" else {
-                    "reward_policy":RegionLearner(caps,rows,frozen=True)}
+                    "reward_policy":RegionLearner(caps,rows,frozen=True,variant=variant)}
                 handed_off=True
                 report=run_hybrid(env,(),lambda obs:None,seconds=EPISODE_SECONDS,
                     max_actions=steps,max_requests=0,max_age_ms=1000,cancelled=stopping,
@@ -195,7 +198,7 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
             and kinds.get("drag",{}).get("positive_rate",0)>=.9
             and unseen["frozen"]["by_kind"].get("click",{}).get("positive_rate",0)>=.95
             and unseen["frozen"]["by_kind"].get("drag",{}).get("positive_rate",0)>=.9)
-    return dict(schema_version=1,game=game,learning_snapshot=snapshot,training=before,
+    return dict(schema_version=1,game=game,learning_snapshot=snapshot,training=before,learning_variant=variant,
                 requested_pairs=episodes,completed_pairs=len(arms["frozen"]),holdout_seeds=list(holdout_seeds),
                 holdout_evaluated=complete,cancelled=latched,metrics=metrics,results=arms,
                 training_frame_overlap=overlap,unseen_action_metrics=unseen,

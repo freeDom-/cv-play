@@ -120,6 +120,7 @@ def _main(argv=None):
     sub.add_parser("learning-status", help="Inspect a durable learning run")
     learn_live=sub.add_parser("learn-live-offline",help="Explicit persistent visual reward learning on registered pointer fixtures")
     learn_live.add_argument("--game",required=True)
+    learn_live.add_argument("--variant",choices=("relative-v1","mixed-v2"),default="relative-v1")
     learn_live.add_argument("--authorize",action="store_true",required=True)
     learn_live.add_argument("--authorize-learning",action="store_true",required=True)
     learn_live.add_argument("--seconds",type=int,default=60)
@@ -127,6 +128,7 @@ def _main(argv=None):
     learn_live.add_argument("--max-actions",type=int,default=64)
     evaluate_live=sub.add_parser("evaluate-live-offline",help="Paired frozen holdout evaluation of committed relative learning")
     evaluate_live.add_argument("--game",required=True)
+    evaluate_live.add_argument("--variant",choices=("relative-v1","mixed-v2"),default="relative-v1")
     evaluate_live.add_argument("--authorize",action="store_true",required=True)
     evaluate_live.add_argument("--episodes",type=int,default=8)
     evaluate_live.add_argument("--steps",type=int,default=32)
@@ -972,7 +974,7 @@ def _main(argv=None):
         if default_profile:
             parser.error("Separate offline learning profile required")
         try:
-            report=evaluate(Profile(args.profile),args.game,authorize=args.authorize,episodes=args.episodes,steps=args.steps)
+            report=evaluate(Profile(args.profile),args.game,authorize=args.authorize,episodes=args.episodes,steps=args.steps,variant=args.variant)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
@@ -983,7 +985,7 @@ def _main(argv=None):
             parser.error("Separate offline learning profile required")
         try:
             report=run(Profile(args.profile),args.game,authorize=args.authorize,authorize_learning=args.authorize_learning,
-                       seconds=args.seconds,episodes=args.episodes,actions=args.max_actions)
+                       seconds=args.seconds,episodes=args.episodes,actions=args.max_actions,variant=args.variant)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
