@@ -174,13 +174,13 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             local_policy=reward_policy
         worker = Reasoner(decide,with_history=model_history)
         history=deque(maxlen=8)
-        from .novelty import fingerprint
         if native_history and stop_on_abstain:
             from .native_visual_state import NativeVisualStates
             history_states=NativeVisualStates()
             history_state=history_states.identify
         else:
             def history_state(obs, *, remember=False):
+                from .novelty import fingerprint
                 return fingerprint(obs)
         unchanged_local=0
         fallback_state=None
