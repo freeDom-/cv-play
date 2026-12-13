@@ -12,6 +12,7 @@ from .core import Action, Observation, Outcome
 from .actions import ActionCapabilities
 from .integration import stop_requested
 from .capture_quality import capture_quality
+from .capture_region import validate_region, region_geometry, region_point
 from . import win_input
 
 SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
@@ -19,7 +20,7 @@ SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
 
 
 class WindowsGame:
-    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None, external_stop=None, expected_identity=None, capture_only=False):
+    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None, external_stop=None, expected_identity=None, capture_only=False, capture_region=None):
         if sys.platform != "win32":
             raise RuntimeError("Native Windows Python is required")
         if (not allowed_keys and not extended) or "f12" in allowed_keys:
@@ -32,6 +33,8 @@ class WindowsGame:
         if type(capture_only) is not bool:
             raise ValueError("Invalid capture-only option")
         self._capture_only = capture_only
+        self._capture_region = validate_region(capture_region)
+        self._observed_region = None
         self._capture_diagnostics = None
         self._dispatch_diagnostics = None
         self._geometry = None
@@ -189,17 +192,22 @@ class WindowsGame:
 
     def observe(self):
         self._geometry=None
+        self._observed_region=None
         self._observed_at=None
         self._capture_diagnostics=dict(backend="pillow-client-desktop",geometry=None,
                                        occlusion_check="higher-Z-order rectangles and nine client samples",quality=None)
         self._check()
         geometry=self._client_geometry()
         self._capture_diagnostics["geometry"]=geometry
+        region=getattr(self,"_capture_region",None)
+        cropped=region_geometry(geometry,region)
+        if region is not None:
+            self._capture_diagnostics.update(capture_region=region,capture_geometry=cropped)
         self._check_capture_area(geometry)
         captured_at=time.monotonic()
-        image=ImageGrab.grab(bbox=geometry,all_screens=True)
+        image=ImageGrab.grab(bbox=cropped,all_screens=True)
         self._check()
-        if self._client_geometry()!=geometry or image.size!=(geometry[2]-geometry[0],geometry[3]-geometry[1]):
+        if self._client_geometry()!=geometry or image.size!=(cropped[2]-cropped[0],cropped[3]-cropped[1]):
             raise RuntimeError("Client geometry changed during capture")
         self._check_capture_area(geometry)
         quality=capture_quality(image)
@@ -208,6 +216,7 @@ class WindowsGame:
             raise RuntimeError("Native capture is suspect blank; use capture-only preview and verify the target")
         obs=replace(Observation.from_image(image),geometry=geometry,captured_at=captured_at)
         self._geometry=geometry
+        self._observed_region=cropped
         self._observed_at=captured_at
         return obs
 
@@ -280,8 +289,10 @@ class WindowsGame:
         geometry = self._client_geometry()
         if self._geometry is None or geometry != self._geometry:
             raise RuntimeError("Client geometry changed since observation")
-        x, y, right, bottom = geometry
-        target = (x + round(point[0] * (right-x-1)), y + round(point[1] * (bottom-y-1)))
+        cropped=region_geometry(geometry,getattr(self,"_capture_region",None))
+        if getattr(self,"_observed_region",cropped)!=cropped:
+            raise RuntimeError("Capture region changed since observation")
+        target=region_point(cropped,point)
         if self.user.GetAncestor(self.user.WindowFromPoint(wintypes.POINT(*target)), 2) != self.hwnd:
             raise RuntimeError("Pointer target is not in the authorized game")
         return target

@@ -138,11 +138,13 @@ def _main(argv=None):
     explore_live.add_argument("--allow-holds",action="store_true",help="Explicitly authorize bounded 125/250/500 ms holds")
     explore_live.add_argument("--stagnation-limit",type=int,default=4,help="Maximum consecutive visually unchanged authorized holds after scoped taps")
     explore_live.add_argument("--settle-ms",type=int,default=150)
+    explore_live.add_argument("--capture-region",help="Optional client-relative x1,y1,x2,y2 (0..1)")
     explore_live.add_argument("--authorize",action="store_true",required=True)
     explore_live.add_argument("--seconds",type=int,default=10)
     explore_live.add_argument("--max-actions",type=int,default=12)
     hybrid_live = sub.add_parser("hybrid-live", help="Supervised native hybrid gameplay (experimental)")
     hybrid_live.add_argument("--hwnd", type=int, required=True)
+    hybrid_live.add_argument("--capture-region",help="Optional client-relative x1,y1,x2,y2 (0..1), model-only without a catalog/objective")
     hybrid_live.add_argument("--keys", default="", help="Optional comma-separated authorized keys")
     hybrid_live.add_argument("--actions", default="")
     hybrid_live.add_argument("--buttons", default="")
@@ -994,6 +996,7 @@ def _main(argv=None):
         from .actions import ActionCapabilities
         from .native_hybrid import run_native_hybrid,supported
         from .visual_exploration import VisualExplorer
+        from .capture_region import parse_region
         from .windows import window_identity
         if default_profile or not supported():
             parser.error("Separate profile and native Windows Python required")
@@ -1006,6 +1009,7 @@ def _main(argv=None):
                 raise ValueError("Invalid adaptive exploration settings")
             if not caps.keys or "f12" in caps.keys:
                 raise ValueError("Explicit key allowlist required; F12 is reserved")
+            region=parse_region(args.capture_region)
             identity=window_identity(args.hwnd)
             profile=Profile(args.profile)
             profile.check_environment("windows")
@@ -1016,7 +1020,7 @@ def _main(argv=None):
             report=run_native_hybrid(profile,args.hwnd,caps,(),goal="Explore visible changes",
                     authorize=args.authorize,seconds=args.seconds,max_actions=args.max_actions,
                     max_requests=0,expected_identity=identity,local_policy=VisualExplorer(caps,adaptive=True,
-                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms)
+                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms,capture_region=region)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
@@ -1024,6 +1028,7 @@ def _main(argv=None):
     if args.command == "hybrid-live":
         from .actions import ActionCapabilities
         from .native_hybrid import run_native_hybrid, supported
+        from .capture_region import parse_region
         from .reactive import load_catalog
         from .objectives import VisualObjective
         if default_profile or not supported():
@@ -1037,7 +1042,10 @@ def _main(argv=None):
                                       tuple(k.strip() for k in args.buttons.split(",") if k.strip()))
             profile = Profile(args.profile)
             profile.check_environment("windows")
-            skills = load_catalog(args.skills) if args.skills else profile.champion()[1]
+            region=parse_region(args.capture_region)
+            if region is not None and (args.skills or args.objective or not args.authorize_model):
+                raise ValueError("Capture region requires model-only play without a catalog or objective")
+            skills = load_catalog(args.skills) if args.skills else () if region is not None else profile.champion()[1]
             objective = VisualObjective.load(args.objective) if args.objective else None
             model = None
             if args.authorize_model:
@@ -1050,7 +1058,7 @@ def _main(argv=None):
                 authorize=args.authorize,model=model,authorize_model=args.authorize_model,
                 objective=objective,seconds=args.seconds,interval_ms=args.interval_ms,
                 max_age_ms=args.max_age_ms,max_actions=args.max_actions,
-                max_requests=args.max_requests,watchdog_ms=args.watchdog_ms)
+                max_requests=args.max_requests,watchdog_ms=args.watchdog_ms,capture_region=region)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))

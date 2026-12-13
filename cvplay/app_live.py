@@ -113,7 +113,7 @@ class LiveDashboard:
         if type(body) is not dict:
             raise ValueError("Invalid supervised session")
         options=body.get("exploration_options")
-        fields=set(body)-{"exploration_options","model_intent","reasoning_options","learning_variant"}
+        fields=set(body)-{"exploration_options","model_intent","reasoning_options","learning_variant","capture_region"}
         if fields not in (required,required|{"episodes","actions"},required|model_fields,required|learn_fields,required|evaluation_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
@@ -178,6 +178,12 @@ class LiveDashboard:
             if revalidation=="guarded_menu_edges" and not left_click:
                 raise ValueError("Guarded menu revalidation requires authorized left click")
             native=info["game"]=="windows"
+            from .capture_region import validate_region
+            region=None
+            if "capture_region" in body:
+                if not native or mode not in ("preview","explore","model") or body["capture_region"] is None or body["catalog"]:
+                    raise ValueError("Capture region requires native preview, exploration or model-only play")
+                region=validate_region(body["capture_region"])
             if (learning or evaluating) and (native or not set(caps.extended)&{"click","drag"}):
                 raise ValueError("Live learning requires a registered offline pointer game")
             if evaluating:
@@ -207,7 +213,7 @@ class LiveDashboard:
             elif intent!="menu":
                 if body["catalog"]:
                     skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
-                elif not continuous:
+                elif not continuous and region is None:
                     champion=profile.champion()[1]
                     if not champion and not assisted:
                         raise ValueError("No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.")
@@ -288,6 +294,8 @@ class LiveDashboard:
                     if window_identity(hwnd)!=identity:
                         raise ValueError("Authorized window identity changed")
                     check_storage()
+                    if region is not None:
+                        extra["capture_region"]=region
                     try:
                         report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
                             authorize=True,seconds=seconds,max_requests=max_requests,max_actions=32,

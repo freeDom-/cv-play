@@ -20,7 +20,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -50,6 +50,10 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             type(max_requests) is not int or not 0 <= max_requests <= 256 or
             type(watchdog_ms) is not int or not 2000 <= watchdog_ms <= 10000):
         raise ValueError("Invalid native gameplay limits")
+    from .capture_region import validate_region
+    capture_region=validate_region(capture_region)
+    if capture_region is not None and (skills or objective is not None):
+        raise ValueError("Cropped native sessions cannot reuse full-frame catalogs or objectives")
     frozen = freeze(skills,caps) if skills else ()
     if (type(preview_only) is not bool or (stop_event is not None and not isinstance(stop_event,threading.Event)) or
             (preview is not None and not callable(preview)) or (preview_only and (frozen or model is not None))):
@@ -85,6 +89,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             metadata["model_intent"]=model_intent
             metadata["revalidation"]=revalidation
             metadata["request_window_ms"]=request_window_ms
+        if capture_region is not None:
+            metadata["capture_region"]=capture_region
         recording.event("session_context",**metadata)
         with Watchdog(timeout_ms=watchdog_ms) as monitor:
             monitor.pulse()
@@ -95,6 +101,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 extra["expected_identity"]=expected_identity
             if preview_only:
                 extra["capture_only"]=True
+            if capture_region is not None:
+                extra["capture_region"]=capture_region
             env = WindowsGame(hwnd,caps.keys,extended=caps.extended,buttons=caps.buttons,
                               stop_file=monitor.stop_file,**extra)
             # The backend has revalidated the identity on the owner thread.
