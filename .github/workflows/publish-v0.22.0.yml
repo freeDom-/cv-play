@@ -1,4 +1,4 @@
-name: Publish v0.22.0
+name: Publish or recover v0.22.0
 on:
   workflow_run:
     workflows: ["Tests"]
@@ -20,14 +20,20 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
-      TESTED_RUN: ${{ github.event.workflow_run.id }}
+      # Pin the original release merge and its successful main push run.
+      # A later green main run may retry publication but cannot retarget it.
+      TESTED_SHA: 7a50eae2089d341fe21162c15084eea387598672
+      TESTED_RUN: '49139373342'
     steps:
       - name: Publish only the validated release PR merge
         shell: bash
         run: |
           set -euo pipefail
           [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ && "$TESTED_RUN" =~ ^[0-9]+$ ]]
+          if gh release view v0.22.0 >/dev/null 2>&1; then
+            echo "Release already exists; not modifying it."
+            exit 0
+          fi
           # This is deliberately a one-version publisher, not a generic
           # privileged release hook. Never execute files from a tested run.
           pr="$(gh api "repos/$GH_REPO/pulls/174")"
@@ -98,8 +104,16 @@ jobs:
           [[ "$attempt" =~ ^[0-9]+$ ]]
           gh api "repos/$GH_REPO/actions/runs/$TESTED_RUN/attempts/$attempt/jobs?per_page=100" |
             jq -e '.total_count == 7 and (.jobs | length == 7 and all(.[]; .conclusion == "success"))' >/dev/null
-          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
-          [[ "$current" == "$TESTED_SHA" ]]
+          # Historical recovery is allowed only for the exact release merge
+          # that is still an ancestor of main, never for a later source tree.
+          verify_ancestry() {
+            local current comparison
+            current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+            [[ "$current" =~ ^[0-9a-f]{40}$ ]]
+            comparison="$(gh api "repos/$GH_REPO/compare/$TESTED_SHA...$current")"
+            jq -e --arg sha "$TESTED_SHA" '.behind_by == 0 and .merge_base_commit.sha == $sha and (.status == "ahead" or .status == "identical")' <<< "$comparison" >/dev/null
+          }
+          verify_ancestry
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           for file in pyproject.toml cvplay/__init__.py docs/releases/v0.22.0.md; do
@@ -121,5 +135,6 @@ jobs:
             echo "Tag exists without a release; refusing to overwrite." >&2
             exit 1
           fi
-          [[ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" == "$TESTED_SHA" ]]
-          gh release create v0.22.0 --target "$TESTED_SHA" --title "v0.22.0 — Mixed-action offline learning" --notes-file "$tmp/v0.22.0.md"
+          verify_ancestry
+          # Historical recovery must not replace a newer release as latest.
+          gh release create v0.22.0 --latest=false --target "$TESTED_SHA" --title "v0.22.0 — Mixed-action offline learning" --notes-file "$tmp/v0.22.0.md"

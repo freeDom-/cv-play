@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.22.0 adds opt-in mixed keyboard/pointer offline learning, bounded causal visual context, separate verified evidence and matched variant evaluation. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.23.0 improves native Live gameplay reliability, localized visual recognition, supervised exploration, capture regions, opt-in control observations and model request telemetry. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -547,6 +547,10 @@ Use Diagnostics → Inspect storage for logical and unique file bytes, or Review
 ### v0.21.0
 See [measured release notes](docs/releases/v0.21.0.md), [offline learning](docs/live-learning.md), [storage maintenance](docs/storage-maintenance.md), and [native qualification](docs/native-windows-qualification.md).
 
+
+### v0.23.0
+
+Native Live gameplay stabilization following the December 13 session review. See [release notes](docs/releases/v0.23.0.md), [native visual states](docs/native-visual-state.md), [capture regions](docs/native-capture-region.md), [control observations](docs/native-control-observations.md) and [live telemetry](docs/native-live-telemetry.md). Control observations are opt-in and do not establish causal control mappings or game rewards. Real Windows and provider qualification remain outstanding.
 
 ### v0.22.0
 See [mixed-action learning](docs/mixed-live-learning.md), [causal context](docs/mixed-causal-context.md), and [measured release notes](docs/releases/v0.22.0.md).
