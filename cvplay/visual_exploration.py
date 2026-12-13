@@ -12,6 +12,9 @@ MAX_ACTIONS = 32
 MAX_SECONDS = 30
 MAX_PROPOSALS = 32
 MAX_STAGNANT = 4
+MAX_PRODUCTIVE_STREAK = 3
+# Soft preferences only: custom games may bind these keys differently.
+INVERSE_TAPS = {"w":"s","s":"w","a":"d","d":"a","up":"down","down":"up","left":"right","right":"left"}
 
 
 class VisualExplorer:
@@ -44,6 +47,12 @@ class VisualExplorer:
         self.recent = deque(maxlen=8)
         self.stagnant = 0
         self.unchanged_holds=0
+        self.productive_streak=0
+        self.last_productive_tap=None
+        self.last_next_state=None
+        self.productive_taps=0
+        self.productive_repeats=0
+        self.changed_visits=set()
         self.changed = 0
         self.coarse_changed = 0
         self.actions = 0
@@ -77,7 +86,8 @@ class VisualExplorer:
             return None
         # Key-only native input does not require connected-component analysis.
         if self.adaptive:
-            # Try every authorized tap before optional explicitly authorized holds.
+            # Try unvisited authorized taps in each state before optional holds.
+            # A bounded productive streak explores beyond an initial one-tile loop.
             # Never expand the scope or repeat the same action in this state.
             taps=tuple(Action(key) for key in caps.keys)
             holds=tuple(ExtendedAction("hold",keys=(key,),duration_ms=ms)
@@ -85,9 +95,14 @@ class VisualExplorer:
             pool=taps+holds
             untested_taps=[a for a in taps if not self.visits[state,a.key]]
             if untested_taps:
-                return min(untested_taps,key=lambda a:self.global_visits[a.key])
+                previous=self.last_productive_tap if self.last_next_state==state else None
+                if previous is not None and self.productive_streak<MAX_PRODUCTIVE_STREAK and previous in untested_taps:
+                    return previous
+                inverse=INVERSE_TAPS.get(previous.key) if previous is not None else None
+                return min(untested_taps,key=lambda a:(a.key==inverse,self.global_visits[a.key]))
             if not holds:
-                self.reason="visual stagnation after scoped taps" if self.stagnant else "no untested scoped action in visual state"
+                self.reason=("visual stagnation after scoped taps" if not any((state,a.key) in self.changed_visits for a in taps)
+                             else "no untested scoped action in visual state")
                 return None
             if self.unchanged_holds>=self.stagnation_limit:
                 self.reason="visual stagnation after authorized holds"
@@ -124,6 +139,20 @@ class VisualExplorer:
         self.changed += int(changed)
         self.coarse_changed += int(coarse)
         self.stagnant = 0 if coarse else self.stagnant + 1
+        if self.adaptive:
+            if coarse:
+                self.changed_visits.add((state,action.key))
+            if coarse and isinstance(action,Action):
+                self.productive_taps+=1
+                repeated=self.last_productive_tap==action and self.last_next_state==state
+                self.productive_repeats+=int(repeated)
+                self.productive_streak=self.productive_streak+1 if repeated else 1
+                self.last_productive_tap=action
+                self.last_next_state=next_state
+            else:
+                self.productive_streak=0
+                self.last_productive_tap=None
+                self.last_next_state=None
         if coarse:
             self.unchanged_holds=0
         elif isinstance(action,ExtendedAction) and action.kind=="hold":
@@ -138,7 +167,8 @@ class VisualExplorer:
                     frame_changes=self.changed, coarse_state_changes=self.coarse_changed,
                     stop_reason=self.reason, native_authority=False, promotion=False,
                     automatic_restart=False,
-                    **({"policy":"adaptive-native-v2","state_representation":"native-pooled-v1","stagnation_limit":self.stagnation_limit,
+                    **({"policy":"adaptive-native-v3","state_representation":"native-pooled-v1","stagnation_limit":self.stagnation_limit,
+                        "productive_taps":self.productive_taps,"productive_repeats":self.productive_repeats,
                         "consecutive_unchanged":self.stagnant,"unchanged_holds":self.unchanged_holds,"authorized_taps":len(self.caps.keys),
                         "holds_authorized":"hold" in self.caps.extended} if self.adaptive else {}),
                     **({"operator_hint_matches":self.hint_actions,"operator_artifact":self.hints.ident}
