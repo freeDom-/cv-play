@@ -20,7 +20,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False):
     """No automatic learning: native Windows rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -67,12 +67,21 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 or type(expected_identity) is not tuple or len(expected_identity)!=2
                 or any(type(v) is not int or not 1<=v<=2**32-1 for v in expected_identity)):
             raise ValueError("Native exploration requires an exact window identity and key-only scope (optional authorized holds in adaptive mode)")
+    if type(remember_controls) is not bool or remember_controls and (local_policy is None or not local_policy.adaptive):
+        raise ValueError("Persistent native control observations require explicit adaptive exploration")
     if not preview_only and not frozen and local_policy is None and (model is None or max_requests == 0):
         raise ValueError("A local catalog or authorized model is required")
     if not supported():
         raise RuntimeError("Native Windows Python is required")
     profile.check_environment("windows")
     profile.bind_environment("windows")
+    memory=None
+    prior={}
+    if remember_controls:
+        from .native_control_memory import ControlMemory
+        memory=ControlMemory(profile,caps,capture_region)
+        prior=memory.load()
+        local_policy.set_control_hints(prior)
     from .models import OpenAIModel
     from .windows import WindowsGame
     recording = Recording(profile.root,terminal_reserve=8192)
@@ -91,6 +100,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             metadata["request_window_ms"]=request_window_ms
         if capture_region is not None:
             metadata["capture_region"]=capture_region
+        if remember_controls:
+            metadata["remember_controls"]=True
         recording.event("session_context",**metadata)
         with Watchdog(timeout_ms=watchdog_ms) as monitor:
             monitor.pulse()
@@ -172,7 +183,24 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                           reasoning_backend=model.reasoning_backend)
         if isinstance(model,OpenAIModel):
             report["model_telemetry"]=model.telemetry()
+        if memory is not None:
+            summary=local_policy.control_summary()
+            eligible=bool(summary and report["actions"]==local_policy.actions and report["stop"]!="cancelled"
+                          and not watchdog_stopped and not (stop_event is not None and stop_event.is_set()))
+            report["control_observations"]=dict(prior=prior,session_counts=summary,commit_eligible=eligible,
+                                                causal=False,reward_inferred=False,promotion=False)
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
+        if memory is not None:
+            # Commit only after the terminal recording has been written successfully.
+            # A failed persistence operation must not invalidate an already complete trace.
+            import sqlite3
+            observations=report["control_observations"]
+            observations["persistence"]="skipped"
+            if eligible:
+                try:
+                    observations["persistence"]=memory.commit(recording.id,summary)
+                except (sqlite3.Error,OSError,ValueError):
+                    observations["persistence"]="failed"
         return report
     except BaseException as exc:
         record_failure(recording,exc,stage=stage,context=metadata,
