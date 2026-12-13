@@ -803,3 +803,19 @@ v0.21.0 publication verified. #168–173 reviewed and merged into main, with 42 
 ## Phase 8 — proposed priorities after v0.22.0
 
 Prioritize the outstanding supervised Windows capture/input matrix, real endpoint retest, and realistic NTFS measurements. For offline learning, add a relocated mixed-action fixture with genuinely novel holdout visuals and report unseen-frame performance; use new development and holdout seeds, not the published comparison. Measure context aliasing and failure recovery before any promotion or expansion of desktop authority.
+
+
+### December 13 native test follow-up (v0.21.0 archive)
+
+The 17-session archive contained six failed model-assisted sessions, false native visual stagnation, no committed learning evidence, and excessive capture overhead. These finding IDs refer to the December 13 archive, not the earlier December 11 report. Do not equate mocked CI with interactive qualification.
+
+| Work package | Findings | PR / acceptance |
+|---|---|---|
+| Request lifecycle | F01, F03–F05, F07 | #175 merged after seven green jobs; real endpoint consecutive decisions, deadline/cancellation and sanitized error retest required. |
+| Local visual state | F02, F12 | #176: replay all eight recorded movement transitions and distinguish unchanged Space actions; retain exact dispatch checks. |
+| Adaptive exploration | F08 | #177: bounded productive tap streaks, state/action novelty and inverse preference; semantic menu detection remains unverified. |
+| Capture region | F11, F12 | #178: explicit region preview, safe coordinate mapping, no full-frame catalog reuse; actual DPI and multi-monitor retest. |
+| Native observation memory | F06 | #179: opt-in persistence and later reuse of repeated visual tap observations; no inferred causal control mapping, reward or promotion. |
+| Capture/diagnostics | F09–F10 | #180: throttle pending model-only monitoring, bounded safe request timings and effective configuration; measure capture overhead on Windows. |
+
+The #176–180 branches are stacked for review. Require seven successful exact-head CI jobs per PR, retarget in dependency order and verify integrated main CI. The private screenshot replay recognized 8/8 movements and 0/2 unchanged Space actions as changed, yielding four states per session. Synthetic fixtures, not the user's screenshots, are committed. The source fixes do not close actual native or endpoint acceptance. After integration, prioritize a supervised Marble Age menu test with at least three model decisions, Roguelike exploration and cross-session observation reuse, and the original DPI/focus/stop tests before expanding learning authority or making a release claim.
