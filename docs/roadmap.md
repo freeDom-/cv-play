@@ -797,4 +797,9 @@ Do not tune on the published replication holdout seeds. No automatic promotion o
 | #173 | Dashboard variant selection, separate knowledge views and supervised retest integration |
 | #174 | Release candidate, measured evidence and exact publication gate |
 
-v0.21.0 publication verified. #169–173 are proposed dependent feature changes; final merge identities, successful CI and measured comparison remain pending. Retarget each stacked PR to main after its predecessor merges and validate the resulting tree. No publication before reviewed feature and release CI, successful exact integrated main push and measured release notes. Do not mark native qualification as completed without actual operator evidence.
+v0.21.0 publication verified. #168–173 reviewed and merged into main, with 42 successful exact-head CI jobs; retargeted dependency bases and merged source trees were checked. Matched replication on the #173 tested tree completed 11 of 12 evaluations, with no committed evidence in one legacy Marker repetition. Mixed-v2 solved all eight Marker holdout episodes with 24/24 positive actions, but all their initial and action frames overlapped training. Both Moving variants passed the existing acceptance thresholds with zero exact frame overlap. See [measured v0.22.0 notes](releases/v0.22.0.md). No publication before reviewed feature and release CI, successful exact integrated main push and measured release notes. Do not mark native qualification as completed without actual operator evidence.
+
+
+## Phase 8 — proposed priorities after v0.22.0
+
+Prioritize the outstanding supervised Windows capture/input matrix, real endpoint retest, and realistic NTFS measurements. For offline learning, add a relocated mixed-action fixture with genuinely novel holdout visuals and report unseen-frame performance; use new development and holdout seeds, not the published comparison. Measure context aliasing and failure recovery before any promotion or expansion of desktop authority.

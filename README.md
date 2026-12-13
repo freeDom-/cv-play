@@ -548,5 +548,5 @@ Use Diagnostics → Inspect storage for logical and unique file bytes, or Review
 See [measured release notes](docs/releases/v0.21.0.md), [offline learning](docs/live-learning.md), [storage maintenance](docs/storage-maintenance.md), and [native qualification](docs/native-windows-qualification.md).
 
 
-### v0.22.0 release candidate
-See [mixed-action learning](docs/mixed-live-learning.md), [causal context](docs/mixed-causal-context.md), and [provisional release notes](docs/releases/v0.22.0.md).
+### v0.22.0
+See [mixed-action learning](docs/mixed-live-learning.md), [causal context](docs/mixed-causal-context.md), and [measured release notes](docs/releases/v0.22.0.md).
