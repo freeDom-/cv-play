@@ -23,7 +23,11 @@ def running(tmp_path):
 
 
 def request(server,method,path,body=None,headers=None,auth=True):
-    connection=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=5)
+    # The local handler can legitimately wait up to ten seconds on SQLite,
+    # plus filesystem work on loaded Windows runners. Keep the client bounded
+    # but do not time out before the server can report its actual result.
+    # Dedicated socket/body deadline tests retain their own short timeouts.
+    connection=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=20)
     options={"Authorization":"Bearer "+server.token} if auth else {}
     if body is not None:
         options.update({"Content-Type":"application/json","Origin":server.origin})

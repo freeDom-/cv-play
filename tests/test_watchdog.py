@@ -4,7 +4,10 @@ from cvplay.watchdog import Watchdog, watchdog_demo
 
 
 def test_independent_lost_heartbeat():
-    report=watchdog_demo(timeout_ms=300)
+    # Exercise a real spawned monitor without requiring the CI owner thread
+    # to be scheduled within a subsecond startup window.
+    report=watchdog_demo(timeout_ms=1500)
+    assert report["timeout_ms"]==1500
     assert report["stop_latched"]
     assert not report["input_dispatched"] and not report["input_cleanup_verified"]
 
