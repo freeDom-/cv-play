@@ -102,7 +102,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -174,6 +174,14 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             local_policy=reward_policy
         worker = Reasoner(decide,with_history=model_history)
         history=deque(maxlen=8)
+        if native_history and stop_on_abstain:
+            from .native_visual_state import NativeVisualStates
+            history_states=NativeVisualStates()
+            history_state=history_states.identify
+        else:
+            def history_state(obs, *, remember=False):
+                from .novelty import fingerprint
+                return fingerprint(obs)
         unchanged_local=0
         fallback_state=None
         fallback_requests=0
@@ -278,8 +286,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 elif result.action is not None:
                     caps.authorize(result.action)
                     if stop_on_abstain:
-                        from .novelty import fingerprint
-                        current_state=fingerprint(frame.observation)
+                        current_state=history_state(frame.observation)
                         if any(row.get("state")==current_state and not row.get("coarse_state_changed")
                                and row["action"]==action_dict(result.action) for row in history):
                             repeat_refusals+=1
@@ -392,8 +399,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                         reward_source="native" if outcome.reward is not None else "unknown",
                                         terminal=terminal,causal=False)
                                     if stop_on_abstain:
-                                        from .novelty import fingerprint
-                                        state,next_state=fingerprint(check.observation),fingerprint(after)
+                                        state=history_state(check.observation,remember=True)
+                                        next_state=history_state(after,remember=True)
                                         entry.update(state=state,coarse_state_changed=state!=next_state)
                                     history.append(entry)
                                     if fallback_after:

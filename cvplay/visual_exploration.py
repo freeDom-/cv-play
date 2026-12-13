@@ -6,6 +6,7 @@ from .actions import ActionCapabilities, ExtendedAction
 from .core import Action
 from .discovery import proposals
 from .novelty import fingerprint
+from .native_visual_state import NativeVisualStates
 
 MAX_ACTIONS = 32
 MAX_SECONDS = 30
@@ -32,6 +33,7 @@ class VisualExplorer:
         if adaptive and (hints is not None or not caps.keys or caps.buttons or set(caps.extended)-{"hold"}):
             raise ValueError("Adaptive native exploration requires keys and optional authorized holds")
         self.adaptive=adaptive
+        self.visual_states=NativeVisualStates() if adaptive else None
         self.stagnation_limit=stagnation_limit
         self.hints = hints
         self.hint_actions = 0
@@ -53,12 +55,17 @@ class VisualExplorer:
             raise ValueError("Visual exploration policy is single-use")
         self.started = True
 
+    def state(self, obs, *, remember=False):
+        if self.visual_states is not None:
+            return self.visual_states.identify(obs, remember=remember)
+        return fingerprint(obs)
+
     def propose(self, obs, caps):
         if caps != self.caps:
             raise ValueError("Visual exploration capability scope changed")
         if self.reason is not None:
             return None
-        state = fingerprint(obs)
+        state = self.state(obs)
         if self.actions >= MAX_ACTIONS:
             self.reason = "exploration action budget"
             return None
@@ -104,7 +111,8 @@ class VisualExplorer:
         self.caps.authorize(action)
         if self.actions >= MAX_ACTIONS:
             raise RuntimeError("Visual exploration action budget exceeded")
-        state, next_state = fingerprint(before), fingerprint(after)
+        state = self.state(before, remember=True)
+        next_state = self.state(after, remember=True)
         if self.hints is not None and self.hints.propose(before) == action:
             self.hint_actions += 1
         self.visits[state, action.key] += 1
@@ -130,7 +138,7 @@ class VisualExplorer:
                     frame_changes=self.changed, coarse_state_changes=self.coarse_changed,
                     stop_reason=self.reason, native_authority=False, promotion=False,
                     automatic_restart=False,
-                    **({"policy":"adaptive-native-v2","stagnation_limit":self.stagnation_limit,
+                    **({"policy":"adaptive-native-v2","state_representation":"native-pooled-v1","stagnation_limit":self.stagnation_limit,
                         "consecutive_unchanged":self.stagnant,"unchanged_holds":self.unchanged_holds,"authorized_taps":len(self.caps.keys),
                         "holds_authorized":"hold" in self.caps.extended} if self.adaptive else {}),
                     **({"operator_hint_matches":self.hint_actions,"operator_artifact":self.hints.ident}
