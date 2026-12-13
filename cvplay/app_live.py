@@ -341,7 +341,8 @@ class LiveDashboard:
                     report=run_hybrid(env,skills,decide,seconds=seconds,max_requests=max_requests,
                                       max_actions=32,max_age_ms=500,cancelled=stop.is_set,
                                       expected_capabilities=caps,preview=preview,recording=recording,
-                                      stop_on_abstain=intent=="menu",live_model=model if isinstance(model,OpenAIModel) else None,**extra)
+                                      stop_on_abstain=intent=="menu",live_model=model if isinstance(model,OpenAIModel) else None,
+                                      session_mode=mode,**extra)
                     if assisted:
                         report.update(model_intent=intent,network_authorized=True,http_requests=model.calls,
                                       model=model.model,reasoning_effort=model.reasoning_effort,
