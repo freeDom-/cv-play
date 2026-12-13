@@ -872,6 +872,7 @@ async function pollLive(){
         }
         $("live-start").disabled=row.state==="running";$("live-stop").disabled=row.state!=="running"||row.cancel_requested;
         $("live-profile").disabled=row.state==="running";$("live-mode").disabled=row.state==="running";
+        if(row.state==="running")$("live-learning-variant").disabled=true;
         $("live-state").textContent=row.cancel_requested&&row.state==="running"?"Stop requested":progress.stage==="focus-countdown"&&row.state==="running"?"Focus the authorized window now (5 seconds)":row.state+" · "+(progress.actions??0)+" actions"+(progress.episode?" · episode "+progress.episode:"");
         if(progress.preview_jpeg&&progress.sequence!==liveSequence){
             const bytes=Uint8Array.from(atob(progress.preview_jpeg),c=>c.charCodeAt(0));

@@ -59,3 +59,7 @@ def test_mixed_variant_dashboard_isolated_and_explicit(tmp_path):
         assert after["mixed_live_learning"]==before["mixed_live_learning"]
         assert after["mixed_live_learning_rules"]==before["mixed_live_learning_rules"]
         assert after["champion"] is None
+        native=call(server,"POST","profiles",{"label":"Native mixed refusal","game":"windows",
+            "capabilities":{"keys":["a"],"extended":["hold","click"],"buttons":["left"]}})
+        assert request(server,"POST","/api/v1/live/start",body|{"profile":native["id"]})[0]==400
+        assert request(server,"POST","/api/v1/live/start",evaluation|{"profile":native["id"],"learning_variant":"mixed-v2"})[0]==400
