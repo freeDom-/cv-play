@@ -50,3 +50,50 @@ def test_unchanged_hold_threshold_has_effect():
     assert policy.propose(obs,caps) is None
     assert policy.report()["stop_reason"]=="visual stagnation after authorized holds"
     assert policy.report()["unchanged_holds"]==1
+
+
+def moving_frame(x, y):
+    from PIL import ImageDraw
+    image=Image.new("RGB",(960,720),(35,29,42))
+    ImageDraw.Draw(image).rectangle((x,y,x+30,y+30),fill="white")
+    return Observation.from_image(image)
+
+
+def test_native_exploration_pursues_productive_tap_then_varies():
+    caps=ActionCapabilities(("w","a","s","d","space"))
+    policy=VisualExplorer(caps,adaptive=True)
+    before=moving_frame(400,400)
+    for y in (360,320,280):
+        action=policy.propose(before,caps)
+        assert action==Action("w")
+        after=moving_frame(400,y)
+        policy.observe(before,action,after)
+        before=after
+    assert policy.propose(before,caps)==Action("a")
+    assert policy.report()["productive_taps"]==3
+    assert policy.report()["productive_repeats"]==2
+
+
+def test_native_exploration_stops_repeating_blocked_tap():
+    caps=ActionCapabilities(("w","a","s","d"))
+    policy=VisualExplorer(caps,adaptive=True)
+    before=moving_frame(400,400)
+    after=moving_frame(400,360)
+    policy.observe(before,policy.propose(before,caps),after)
+    assert policy.propose(after,caps)==Action("w")
+    policy.observe(after,Action("w"),after)
+    assert policy.propose(after,caps)==Action("a")
+    assert policy.report()["consecutive_unchanged"]==1
+
+
+def test_native_exploration_defers_inverse_but_does_not_forbid_it():
+    caps=ActionCapabilities(("w","s","a"))
+    policy=VisualExplorer(caps,adaptive=True)
+    before=moving_frame(400,400)
+    after=moving_frame(400,360)
+    policy.observe(before,policy.propose(before,caps),after)
+    # A previous observation says this same action already ran at this state.
+    policy.visits[policy.state(after),"w"]=1
+    assert policy.propose(after,caps)==Action("a")
+    policy.observe(after,Action("a"),after)
+    assert policy.propose(after,caps)==Action("s")
