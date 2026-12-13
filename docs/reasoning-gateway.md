@@ -62,3 +62,16 @@ Real Strata testing is still needed. The reported local driver and raw responses
 were not supplied; regression fixtures reproduce the documented failure shapes.
 
 Review hardening: format fallback honors Retry-After within the same deadline. A completion must contain exactly one choice; refusal, tool-call and function-call channels cannot become gameplay decisions even if the provider omits finish_reason. Prompts include a complete nested JSON example constructed from authorized capabilities. Training rejects model-only flags when no model is selected.
+
+
+## Phase 6 operator endpoint qualification
+
+Use the actual configured endpoint and model, with the credential in the existing CV_PLAY_API_KEY environment variable. The standalone probe sends only generated colored images and simple synthetic pointer/menu fixtures; it never sends a desktop capture or executes an action.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/qualify_endpoint.py --endpoint http://127.0.0.1:47831/v1 --model YOUR_MODEL --reasoning-effort low --structured-json-mode auto --authorize
+```
+
+Repeat separately for the reasoning settings supported by the selected backend. The probe checks advertised model selection, two color responses, two key decisions, a pointer-only target, a visible START menu target and abstention on a blank synthetic screen. Physical requests are capped at 18, each completion has a bounded deadline, and the report contains only checks, counts, latency and sanitized failure codes (no endpoint, model identifier, credentials, raw responses or screenshot bytes). Failure or abstention remains a result, not a reason to bypass a scope guard.
+
+For actual dashboard qualification, separately test discovery/selection, reasoning configuration, capture-only and reviewed catalog/champion with zero model requests, then explicitly authorized model play/menu and Stop. Record first action, timeout/stale/cancellation, and distinguish catalog no-match from job startup failure. Keep native delivery and real-game outcomes separate from endpoint compatibility. CI uses a loopback test provider only; actual provider results require an operator run.
