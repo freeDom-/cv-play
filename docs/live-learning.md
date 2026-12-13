@@ -31,3 +31,14 @@ Moving fixture provisional targets: positive actions >=90%, click >=95%, drag >=
 | Total reward | -110 | +16 |
 
 All fixture thresholds passed. Paired reward deltas: 24, 4, 6, 24, 24, 2, 18, 24. Zero exact initial or action-frame overlap with training in either arm. No evidence mutation or promotion. This is measured on MovingPuzzle only, not a qualification of arbitrary games.
+
+
+## Phase 6 independent replication
+
+```bash
+python -m cvplay.live_learning_replication --workspace NEW_DIRECTORY --authorize-learning --authorize-evaluation
+```
+
+Six fresh profiles cover two fixed public seed bands for each of MovingPuzzle, AnchorPuzzle and MarkerPuzzle. Each run has at most six training episodes, 96 actions and 30 seconds; each paired evaluation uses four unseen public seed allocations, up to 24 actions and ten seconds per arm. All training is complete and verified before any holdout access. No policy selection or changes follow holdout, and no existing profile is reused. Training and evaluation seed ranges are separate from the Phase 4 evaluation and distinct between repetitions. Exact frame overlap is still measured: disjoint seeds alone do not ensure different pixels.
+
+Report actual training actions, committed episodes and elapsed time, paired per-arm terminal and positive action metrics, unseen frame metrics and per-kind results, including unsuccessful or absent evidence. MarkerPuzzle is a mixed pointer/hold stress fixture: the relative learner deliberately supports only click/drag, so it may fail or abstain on required holds. No threshold is retroactively selected and no cross-game reward aggregation or automatic promotion is performed. CI emits the full fixed comparison report in the Ubuntu Python 3.13 job. This is independent public-seed replication, not a secret benchmark or real-game qualification. Do not tune against these holdouts and relabel repeated tests as independent.

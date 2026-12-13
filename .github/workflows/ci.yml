@@ -43,6 +43,21 @@ jobs:
       - name: Measured frozen Live Play learning holdout
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         run: python -m pytest -q -s tests/test_live_learning_evaluation.py
+      - name: Independent pointer learning replication
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from cvplay.live_learning_replication import replicate
+          with TemporaryDirectory() as root:
+              report=replicate(Path(root)/"replication",authorize_learning=True,authorize_evaluation=True)
+              assert len(report["results"])==6 and report["all_training_frozen_before_holdout"]
+              assert not report["learning_mutated"] and not report["automatic_promotion"]
+              # Report unsuccessful/absent qualification, not a CI failure.
+              print("LIVE_POINTER_REPLICATION "+json.dumps(report,sort_keys=True))
+          PY
       - name: Local system qualification
         if: matrix.python == '3.11'
         run: python -m cvplay.cli system-qualify

@@ -200,15 +200,21 @@ class LearningLedger:
                     scope TEXT PRIMARY KEY, next_seed INTEGER NOT NULL);
             """)
 
-    def reserve(self,count):
+    def reserve(self,count,*,initial_seed=None):
         if self.read_only:
             raise ValueError("Frozen learning ledger is read-only")
         if type(count) is not int or not 1<=count<=8:
             raise ValueError("Invalid live learning seed count")
+        if initial_seed is not None and (type(initial_seed) is not int or
+                not 310000000<=initial_seed<=319999999-count+1):
+            raise ValueError("Invalid independent learning seed start")
         with closing(self.profile.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT next_seed FROM live_learning_cursor WHERE scope=?",(self.scope,)).fetchone()
-            start=row[0] if row else 300000000
+            if initial_seed is not None and (row is not None or db.execute(
+                    "SELECT 1 FROM live_learning_episodes WHERE scope=? LIMIT 1",(self.scope,)).fetchone()):
+                raise ValueError("Independent learning seed start requires a fresh ledger")
+            start=row[0] if row else (initial_seed if initial_seed is not None else 300000000)
             if type(start) is not int or not 300000000<=start<=400000000-count:
                 raise ValueError("Live learning seed space exhausted")
             db.execute("INSERT OR REPLACE INTO live_learning_cursor VALUES (?,?)",(self.scope,start+count))
