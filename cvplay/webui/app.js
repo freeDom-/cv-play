@@ -767,6 +767,7 @@ function liveModeChanged(){
     const nativeExplore=mode==="explore"&&managedProfiles.find(p=>p.id===$("live-profile").value)?.game==="windows";
     $("native-exploration-options").hidden=!nativeExplore;
     $("live-stagnation").disabled=!nativeExplore;$("live-settle").disabled=!nativeExplore;
+    $("live-remember-controls").disabled=!nativeExplore;$("live-remember-controls").checked=false;
     $("live-seconds").max=continuous||learning?120:30;
     if(!continuous&&!learning&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
     $("live-authorize").checked=false;
@@ -801,12 +802,13 @@ $("live-model-intent").addEventListener("change",liveModeChanged);
 for(const id of ["live-seconds","live-episodes","live-actions","live-holdout-episodes","live-holdout-steps"]){$(id).addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});}
 for(const id of ["live-request-timeout","live-menu-guard"]){$(id).addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});}
 $("list-windows").addEventListener("click",guard(async()=>{
-    liveWindows=await api("live/windows");$("window").replaceChildren();$("live-capture-region").value="";
+    liveWindows=await api("live/windows");$("window").replaceChildren();$("live-capture-region").value="";$("live-remember-controls").checked=false;
     for(const row of liveWindows){const option=document.createElement("option");option.value=row.hwnd;option.textContent=row.title+" · "+row.hwnd;$("window").append(option);}
     $("live-authorize").checked=false;$("live-authorize-model").checked=false;
 }));
-$("window").addEventListener("change",()=>{$("live-capture-region").value="";$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
-$("live-capture-region").addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
+$("window").addEventListener("change",()=>{$("live-capture-region").value="";$("live-remember-controls").checked=false;$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
+$("live-capture-region").addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;$("live-remember-controls").checked=false;});
+$("live-remember-controls").addEventListener("change",()=>{$("live-authorize").checked=false;});
 $("live-form").addEventListener("submit",guard(async()=>{
     if(liveStarting||liveJob)return;
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);if(!profile)return;
@@ -834,7 +836,10 @@ $("live-form").addEventListener("submit",guard(async()=>{
             if(body.seconds<body.reasoning_options.timeout+3)throw Error("Increase session duration for the selected model wait budget.");
         }
     }
-    if(mode==="explore"&&profile.game==="windows")body.exploration_options={stagnation_limit:Number($("live-stagnation").value),settle_ms:Number($("live-settle").value)};
+    if(mode==="explore"&&profile.game==="windows"){
+        body.exploration_options={stagnation_limit:Number($("live-stagnation").value),settle_ms:Number($("live-settle").value)};
+        if($("live-remember-controls").checked)body.remember_controls=true;
+    }
     if(mode==="continuous"||mode==="learn"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     if(mode==="learn"||mode==="evaluate")body.learning_variant=$("live-learning-variant").value;
     if(mode==="learn"){if(!$("live-authorize-learning").checked)throw Error("Authorize persistent offline learning separately.");body.authorize_learning=true;}
@@ -843,7 +848,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";$("live-telemetry").textContent="";
     try{
         const row=await api("live/start",body);
-        $("live-authorize").checked=false;$("live-authorize-model").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
+        $("live-authorize").checked=false;$("live-authorize-model").checked=false;$("live-remember-controls").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
         $("live-state").textContent="Session "+row.id+" started";
         await pollLive();
     }catch(error){
