@@ -3,6 +3,8 @@ import re
 import sys
 import platform
 import math
+import os
+from pathlib import Path
 from . import __version__
 
 SCHEMA_VERSION=2
@@ -43,17 +45,49 @@ KNOWN={
 }
 
 
+def build_revision(root=None):
+    """Best-effort source revision, never execute a command or log paths."""
+    supplied=os.environ.get("CV_PLAY_BUILD_REVISION","")
+    if re.fullmatch(r"[0-9a-f]{7,64}",supplied):
+        return supplied
+    git=(Path(root) if root is not None else Path(__file__).resolve().parent.parent)/".git"
+    try:
+        if not git.is_dir() or git.is_symlink():
+            return None
+        def read(path,limit):
+            if path.is_symlink() or not path.is_file():
+                return ""
+            with path.open("rb") as handle:
+                value=handle.read(limit+1)
+            return value.decode("ascii") if len(value)<=limit else ""
+        head=read(git/"HEAD",512).strip()
+        if head.startswith("ref: "):
+            ref=head[5:]
+            if not re.fullmatch(r"refs/heads/[A-Za-z0-9._/-]+",ref) or any(part in ("", ".", "..") for part in ref.split("/")):
+                return None
+            head=read(git/ref,512).strip()
+            if not head:
+                for line in read(git/"packed-refs",131072).splitlines():
+                    parts=line.split()
+                    if len(parts)==2 and parts[1]==ref:
+                        head=parts[0]
+                        break
+        return head if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})",head) else None
+    except (OSError,UnicodeError):
+        return None
+
+
 def context(*,environment,workflow,mode,network_authorized,window=None,model=None):
     if workflow not in ("dashboard","cli") or mode not in ("preview","play","model","explore","hybrid","continuous","learn","evaluate"):
         raise ValueError("Invalid live diagnostic context")
-    row=dict(schema_version=SCHEMA_VERSION,app_version=__version__,build_revision=None,
+    row=dict(schema_version=SCHEMA_VERSION,app_version=__version__,build_revision=build_revision(),
              python=platform.python_version(),platform=sys.platform,environment=environment,
              workflow=workflow,mode=mode,network_authorized=network_authorized)
     if window is not None:
         row["target_window"]=window
     if model is not None:
         # Never serialize endpoint URLs, credentials, raw provider output or model IDs.
-        from .models import REASONING_EFFORTS,REASONING_BACKENDS
+        from .models import REASONING_EFFORTS,REASONING_BACKENDS,STRUCTURED_MODES
         effort=getattr(model,"reasoning_effort","auto")
         backend=getattr(model,"reasoning_backend","auto")
         def bounded(name,limit):
@@ -63,12 +97,14 @@ def context(*,environment,workflow,mode,network_authorized,window=None,model=Non
             backend=backend if type(backend) is str and backend in REASONING_BACKENDS else "unknown",
             max_requests=bounded("max_calls",10000),timeout=bounded("timeout",300),deadline=bounded("deadline",600),
             retries=getattr(model,"retries",None) if type(getattr(model,"retries",None)) is int and 0<=model.retries<=10 else None,
-            max_tokens=bounded("max_tokens",32768))
+            max_tokens=bounded("max_tokens",32768),
+            adaptive_tokens=getattr(model,"adaptive_tokens",None) if type(getattr(model,"adaptive_tokens",None)) is bool else None,
+            structured_mode=getattr(model,"structured_json_mode",None) if getattr(model,"structured_json_mode",None) in STRUCTURED_MODES else None)
     return row
 
 
 def failure(exc,stage="live_setup"):
-    from .models import ModelRequestError
+    from .models import ModelRequestError, MODEL_ERROR_KINDS
     from .storage import RecordingWriteError, storage_full
     primary=exc
     if isinstance(exc.__cause__,ModelRequestError):
@@ -93,9 +129,7 @@ def failure(exc,stage="live_setup"):
     row=dict(error_type=type(exc).__name__,error_code=code,diagnostic=message,
              stage=stage,traceback_frames=frames[-12:])
     if isinstance(primary,ModelRequestError):
-        kinds={"http","timeout","deadline","cancelled","connection","tls","incomplete_response",
-               "budget","response_size","completion_envelope","completion_refused","completion_truncated","invalid_json","action_validation"}
-        kind=primary.kind if primary.kind in kinds else "unknown"
+        kind=primary.kind if type(primary.kind) is str and primary.kind in MODEL_ERROR_KINDS else "unknown"
         row.update(model_error_kind=kind,http_status=status)
         hints={"timeout":"Model transport timed out","deadline":"Model request exceeded its deadline",
                "connection":"Could not connect to the model endpoint","tls":"Model TLS verification failed",
