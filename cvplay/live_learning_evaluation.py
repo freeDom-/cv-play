@@ -101,7 +101,8 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
     if holdout_seeds is None:
         holdout_seeds=(HOLDOUT_SEEDS if variant=="relative-v1" else MIXED_HOLDOUT_SEEDS)[:episodes]
     elif (type(holdout_seeds) is not tuple or len(holdout_seeds)!=episodes or
-            any(type(seed) is not int or not (710000000 if variant=="relative-v1" else 720000000)<=seed<(720000000 if variant=="relative-v1" else 730000000) for seed in holdout_seeds) or
+            any(type(seed) is not int or not ((710000000 if variant=="relative-v1" else 720000000)<=seed<(720000000 if variant=="relative-v1" else 730000000)
+                or 730000000<=seed<740000000) for seed in holdout_seeds) or
             len(set(holdout_seeds))!=episodes):
         raise ValueError("Invalid independent holdout seeds")
     if any(fn is not None and not callable(fn) for fn in (cancelled,progress,admission)):

@@ -58,6 +58,20 @@ jobs:
               # Report unsuccessful/absent qualification, not a CI failure.
               print("LIVE_POINTER_REPLICATION "+json.dumps(report,sort_keys=True))
           PY
+      - name: Matched mixed-action learning replication
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from cvplay.mixed_live_replication import compare
+          with TemporaryDirectory() as root:
+              report=compare(Path(root)/"mixed",authorize_learning=True,authorize_evaluation=True)
+              assert len(report["results"])==12 and report["all_training_frozen_before_holdout"]
+              assert not report["learning_mutated"] and not report["automatic_promotion"]
+              print("LIVE_MIXED_REPLICATION "+json.dumps(report,sort_keys=True))
+          PY
       - name: Local system qualification
         if: matrix.python == '3.11'
         run: python -m cvplay.cli system-qualify

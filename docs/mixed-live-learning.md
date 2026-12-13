@@ -19,3 +19,10 @@ cv-play --profile data/markers-mixed learn-live-offline --game markers --variant
 cv-play --profile data/markers-mixed evaluate-live-offline --game markers --variant mixed-v2 --authorize --episodes 8 --steps 24
 ```
 The mixed variant has a distinct version-2 ledger scope, policy label and seed bands (320000000 training start; 720000000–720000007 default holdout). The legacy relative-v1 remains the default; the dashboard still selects v1. The existing offline-only broker admits the same trusted registered pointer fixtures, with scoped keyboard candidates and causal context. Commit verification rebuilds the context from each recorded observation and prior verified numeric outcome before inserting evidence. Frozen execution requires nonconflicting positive evidence from two distinct training seeds. Unknown rewards and cancellation remain nonqualifying; no automatic promotion. Do not select or tune using the default holdout. Performance is not established by this implementation.
+
+## Fresh matched variant replication
+
+```bash
+python -m cvplay.mixed_live_replication --workspace NEW_DIRECTORY --authorize-learning --authorize-evaluation
+```
+The fixed comparison trains both relative-v1 and mixed-v2 in separate fresh profiles on identical per-game/repetition seed sets in the 330M band, with paired holdout seeds in the 730M band. All 12 training ledgers are frozen and checked before any held-out adapter is opened. Both variants use the same ceilings, not necessarily the same actual action or time cost. Reports include actual training actions and evidence, per-kind outcomes, terminal counts, abstentions, exact frame overlap and unavailable evaluations. A zero-action return or absent evidence is not success. No selection using holdout, cross-game reward aggregation, promotion or native desktop qualification. These are new public seed bands, not secret benchmarks. Keep them out of future development tuning.
