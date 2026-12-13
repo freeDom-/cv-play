@@ -73,7 +73,7 @@ def build_revision(root=None):
                         head=parts[0]
                         break
         return head if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})",head) else None
-    except (OSError,UnicodeError):
+    except (OSError,UnicodeError,RuntimeError,ValueError):
         return None
 
 
