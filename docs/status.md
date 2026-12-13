@@ -1,6 +1,6 @@
 # Development status
 
-Current milestone: #136–149 merged and CI-qualified. Phase 1–3 Live Play software work complete; interactive Windows and actual endpoint qualification remain unperformed. #150 is the v0.20.0 release gate. Phase 4 targets explicit persistent offline learning and independent measurement; see the [roadmap](roadmap.md).
+Current milestone: #151–166 merged; v0.21.0 release candidate. Phase 4–6 software work and independent pointer replication complete. Integrated release CI and publication are pending. Interactive Windows, real endpoint and representative NTFS tests remain outstanding. See [measured release notes](releases/v0.21.0.md) and [roadmap](roadmap.md).
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 

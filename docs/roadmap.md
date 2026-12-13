@@ -768,3 +768,18 @@ Prioritize actual supervised Windows testing over additional learning algorithms
 Release gates: dedicated review per PR, seven green exact-head CI jobs, green main push CI, clean install and browser smoke; interactive Windows and real endpoint results reported separately with reproducible commands, sanitized evidence, and limitations. Do not equate visual change or input submission with game success. No unattended desktop input or implicit authorization. If interactive testing is unavailable, document it as outstanding rather than treating it as passed.
 
 Phase 6 implementation sequence (v0.21.0 target): #160 F19 profile-local quota accounting (merged, seven green PR jobs); #161 F20 remaining-budget admission at each managed episode/arm boundary; next, disk-full write recovery, NTFS metadata and performance checks, supervised Windows qualification, real model endpoint qualification, independent pointer learning evaluation, and guarded release. Native/endpoint acceptance remains operator-dependent. PR numbers after #161 are provisional.
+
+
+Phase 6 implementation #160–166 is merged. #162–166 each passed seven exact-head CI jobs and were reviewed. Integrated main CI and the release CI remain separate gates. See [measured v0.21.0 notes](releases/v0.21.0.md): Moving reproduced its positive results, Anchors tied the baseline, and Markers failed to solve. Actual Windows, real endpoint and representative NTFS performance remain outstanding.
+
+## Phase 7 — Mixed-action learning and native retest (v0.22.0 proposal)
+
+| Work package | Acceptance |
+|---|---|
+| Ambiguity diagnostics | Record bounded reasons for proposal abstention; distinguish no region, ambiguous regions, unsupported action family and no qualified rule. |
+| Mixed-action exploration | Bounded authorized tap/hold and relative click/drag candidates, native feedback only; no automatic live input or promotion. |
+| Temporal context | Disambiguate repeated visual regions using causal action history and measured native transitions; abstain when uncertain. |
+| Independent evaluation | Fresh seed bands, matched budgets, frozen policies, terminal and per-kind action metrics; explicitly report overlap and missing evidence. |
+| Native operator retest | Collect actual DPI/monitor and endpoint reports, then reproduce dashboard catalog start and model-assisted play under supervision. |
+
+Do not tune on the published replication holdout seeds. No automatic promotion or native qualification claim from offline results.

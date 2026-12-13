@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.20.0 adds supervised Live Play, model selection and thinking controls, guarded Windows client capture, checked input admission and intelligent menu navigation. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.21.0 adds persistent offline Live Play learning, recording storage maintenance and failure recovery, and supervised Windows and endpoint qualification tools. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -539,6 +539,10 @@ See [offline Live Play learning](docs/live-learning.md) for the explicit learnin
 
 ### Offline recording maintenance
 
-Stop the dashboard service and all external CLI writers before running `cv-play workspace-storage frame-dedup-plan --workspace .cv-play-app`. Inspect the estimate, then explicitly confirm the exact plan token with `cv-play workspace-storage frame-dedup --workspace .cv-play-app --confirm-plan TOKEN`. Only checksum-verified referenced frames in complete recordings of the same managed profile may share an inode. Existing paths and bytes are preserved; never edit these immutable PNGs in place. Unsupported filesystems may refuse hardlinks. Deduplication shares file metadata with the source inode; identical mode/owner fields are required, but platform-specific ACL equivalence is not independently verified. An interrupted operation may leave a temporary alias; `cv-play workspace-storage frame-dedup-recover --workspace .cv-play-app` removes only fully verified temporary aliases. Backups and restored workspaces retain independent copies. No recordings are deleted.
+Stop the dashboard service and all external CLI writers before running `cv-play workspace-storage frame-dedup-plan --workspace .cv-play-app`. Inspect the estimate, then explicitly confirm the exact plan token with `cv-play workspace-storage frame-dedup --workspace .cv-play-app --confirm-plan TOKEN`. Only checksum-verified referenced frames in complete recordings of the same managed profile may share an inode. Existing paths and bytes are preserved; never edit these immutable PNGs in place. Unsupported filesystems may refuse hardlinks. Deduplication shares file metadata with the source inode; identical mode/owner fields are required. On Windows, new links also require matching readable full security descriptors and attributes, with no named data streams; unverifiable metadata causes refusal. See [Windows storage qualification](docs/windows-storage-metadata.md). An interrupted operation may leave a temporary alias; `cv-play workspace-storage frame-dedup-recover --workspace .cv-play-app` removes only fully verified temporary aliases. Backups and restored workspaces retain independent copies. No recordings are deleted.
 
 Use Diagnostics → Inspect storage for logical and unique file bytes, or Review recording retention for an age/quantity inventory. `cv-play workspace-storage recording-retention-plan --workspace .cv-play-app --keep 10 --older-than-days 30` provides an offline review. All recordings remain protected; arbitrary research-artifact dependencies have not been exhaustively resolved. No automatic deletion or cleanup of raw evidence is enabled. See [storage maintenance](docs/storage-maintenance.md).
+
+
+### v0.21.0
+See [measured release notes](docs/releases/v0.21.0.md), [offline learning](docs/live-learning.md), [storage maintenance](docs/storage-maintenance.md), and [native qualification](docs/native-windows-qualification.md).
