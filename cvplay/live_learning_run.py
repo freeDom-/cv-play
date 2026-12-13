@@ -14,7 +14,7 @@ from .live_storage_admission import batch_boundary
 
 
 def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episodes=4,actions=64,
-        cancelled=None,preview=None,progress=None,workflow="cli",admission=None,initial_seed=None):
+        cancelled=None,preview=None,progress=None,workflow="cli",admission=None,initial_seed=None,variant="relative-v1"):
     if authorize is not True or authorize_learning is not True:
         raise ValueError("Explicit offline learning authorization required")
     validate_limits(seconds,episodes,actions)
@@ -29,7 +29,7 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
     if any(p.is_symlink() for p in (root,root/"sessions",root/"knowledge.sqlite3",
                                      root/"knowledge.sqlite3-wal",root/"knowledge.sqlite3-shm")):
         raise ValueError("Live learning requires local profile files")
-    ledger=LearningLedger(profile,game,caps)
+    ledger=LearningLedger(profile,game,caps,variant=variant)
     before=ledger.summary()
     start=time.monotonic()
     deadline=start+seconds
@@ -65,7 +65,7 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
         seed=first_seed+index
         policy=ledger.learner()
         metadata=context(environment=game,workflow=workflow,mode="learn",network_authorized=False)
-        metadata.update(batch_id=batch,episode=index+1,seed=seed,learning_authorized=True)
+        metadata.update(batch_id=batch,episode=index+1,seed=seed,learning_authorized=True,learning_variant=variant)
         recording=Recording(root,terminal_reserve=8192)
         env=None
         handed_off=False
@@ -134,7 +134,7 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
         if not committed or report["stop"] not in ("terminal","action budget"):
             stop="nonterminal or uncertain episode stop"
             break
-    return dict(game=game,batch_id=batch,episodes=reports,actions=total,stop=stop,
+    return dict(game=game,batch_id=batch,episodes=reports,actions=total,stop=stop,learning_variant=variant,
                 learning_before=before,learning_after=ledger.summary(),recording_complete=True,
                 automatic_promotion=False,holdout_evaluated=False,network_authorized=False,
                 http_requests=0,native_desktop=False,elapsed_seconds=time.monotonic()-start)

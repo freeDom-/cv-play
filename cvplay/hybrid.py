@@ -189,7 +189,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
                             max_requests=max_requests,objective=objective.describe() if objective else None,
                             **({"max_reasoning_age_ms":max_reasoning_age_ms} if max_reasoning_age_ms is not None else {}),
-                            **({"exploration":"relative-reward-v1","learning":not reward_policy.frozen} if reward_policy is not None else
+                            **({"exploration":reward_policy.policy_name,"learning":not reward_policy.frozen} if reward_policy is not None else
                                {"exploration":"adaptive-native-v2" if local_policy.adaptive else "visual-novelty-v1"} if local_policy is not None else {}),
                             **({"settle_ms":settle_ms} if settle_ms else {}),
                             **({"model_history_limit":8,"stop_on_abstain":stop_on_abstain,"fallback_after":fallback_after,
