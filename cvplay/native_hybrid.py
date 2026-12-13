@@ -69,6 +69,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         raise RuntimeError("Native Windows Python is required")
     profile.check_environment("windows")
     profile.bind_environment("windows")
+    from .models import OpenAIModel
     from .windows import WindowsGame
     recording = Recording(profile.root,terminal_reserve=8192)
     env=None
@@ -146,7 +147,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 recording=recording,objective=objective,preview=capture_preview if preview is not None else None,local_policy=local_policy,
                                 max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status,settle_ms=settle_ms,model_history=model_history,
                                 stop_on_abstain=model_intent=="menu",fallback_after=fallback_after,
-                                revalidation=revalidation,request_window_ms=request_window_ms)
+                                revalidation=revalidation,request_window_ms=request_window_ms,
+                                live_model=model if isinstance(model,OpenAIModel) else None)
             stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()
         capture=getattr(env,"capture_diagnostics",lambda:None)()
@@ -159,10 +161,12 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         if max_reasoning_age_ms is not None and model is not None:
             report.update(model_intent=model_intent,model=model.model,reasoning_effort=model.reasoning_effort,
                           reasoning_backend=model.reasoning_backend)
+        if isinstance(model,OpenAIModel):
+            report["model_telemetry"]=model.telemetry()
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
         return report
     except BaseException as exc:
         record_failure(recording,exc,stage=stage,context=metadata,
             capture=getattr(env,"capture_diagnostics",lambda:None)(),
-            dispatch=getattr(env,"dispatch_diagnostics",lambda:None)())
+            dispatch=getattr(env,"dispatch_diagnostics",lambda:None)(),model=model)
         raise
