@@ -252,6 +252,9 @@ class OpenAIModel:
         self.opener = build_opener(*handlers)
         self._live_deadline = None
         self._live_stop = threading.Event()
+        self._http_timing = (0,0.,0.)
+        self._recent_attempts = ()
+        self._recent_decisions = ()
 
     def start_live_budget(self, deadline):
         """A dedicated live client is single-use; do not renew its authority."""
@@ -291,11 +294,17 @@ class OpenAIModel:
             if remaining <= 0:
                 raise ModelRequestError("Model request deadline exceeded", kind="deadline")
             self.calls += 1
+            attempt_started=time.monotonic()
+            headers_ms=None
             retry_after = 0.0
             status = None
             kind = "unknown"
             try:
                 with self.opener.open(req, timeout=min(self.timeout, remaining)) as response:
+                    headers_ms=round(max(0.,(time.monotonic()-attempt_started)*1000),3)
+                    response_status=getattr(response,"status",None)
+                    if type(response_status) is int and 100<=response_status<=599:
+                        status=response_status
                     # read1 returns after at most one underlying buffered read.
                     # Check the wall clock between chunks instead of allowing an
                     # endless trickle to keep one large read alive indefinitely.
@@ -313,7 +322,11 @@ class OpenAIModel:
                         if len(data) > 1024*1024:
                             raise ModelRequestError("Model response too large", kind="response_size")
                     self._check_budget(end)
+                kind="success"
                 return bytes(data)
+            except ModelRequestError as exc:
+                kind=exc.kind
+                raise
             except HTTPError as exc:
                 status = exc.code
                 kind = "http"
@@ -339,6 +352,13 @@ class OpenAIModel:
                         "incomplete_response" if isinstance(reason, http.client.IncompleteRead) else "connection")
                 message = f"Model endpoint {self.endpoint_label}: " + (
                     "TLS error" if not transient else "connection error or timeout")
+            finally:
+                elapsed=max(0.,(time.monotonic()-attempt_started)*1000)
+                count,total,maximum=self._http_timing
+                self._http_timing=(count+1,total+elapsed,max(maximum,elapsed))
+                row=dict(attempt=self.calls,kind=kind,status=status if type(status) is int and 100<=status<=599 else None,
+                         elapsed_ms=round(elapsed,3),response_headers_ms=headers_ms)
+                self._recent_attempts=(self._recent_attempts+(row,))[-8:]
             self._check_budget(end)
             if status in early_statuses:
                 raise ModelRequestError(message, status=status, retry_after=retry_after, kind=kind) from None
@@ -433,14 +453,34 @@ class OpenAIModel:
                                       **({"action_request_ms":action_ms} if include_action_probe else {}))} if include_timings else {}))
 
     def telemetry(self):
+        count,total,maximum=self._http_timing
         return dict(completion_tokens=self.completion_tokens, reasoning_tokens=self.reasoning_tokens,
                     completions_with_usage=self.completions_with_usage,
                     completions_with_reasoning_usage=self.completions_with_reasoning_usage,
                     structured_fallbacks=self.structured_fallbacks, token_retries=self.token_retries,
-                    last_completion=self.last_completion)
+                    last_completion=self.last_completion,
+                    http_attempts=dict(started=self.calls,completed=count,mean_ms=round(total/count,3) if count else None,
+                                       maximum_ms=round(maximum,3) if count else None,recent=list(self._recent_attempts)),
+                    recent_completions=list(self._recent_decisions))
 
     def _chat(self, obs, context, system, max_tokens):
         self.decisions += 1
+        started=time.monotonic()
+        initial_calls=self.calls
+        kind="unexpected"
+        try:
+            result=self._chat_impl(obs,context,system,max_tokens)
+            kind="parsed_completion"
+            return result
+        except ModelRequestError as exc:
+            kind=exc.kind
+            raise
+        finally:
+            row=dict(completion=self.decisions,kind=kind,first_attempt=initial_calls+1 if self.calls>initial_calls else None,
+                     attempts=self.calls-initial_calls,elapsed_ms=round(max(0.,(time.monotonic()-started)*1000),3))
+            self._recent_decisions=(self._recent_decisions+(row,))[-8:]
+
+    def _chat_impl(self, obs, context, system, max_tokens):
         self.last_completion = None
         image = base64.b64encode(obs.png).decode("ascii")
         context = json.dumps(context, allow_nan=False)
