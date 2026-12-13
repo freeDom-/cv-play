@@ -53,11 +53,24 @@ class VisualExplorer:
         self.productive_taps=0
         self.productive_repeats=0
         self.changed_visits=set()
+        self.control_hints={}
+        self.tap_trials=Counter()
+        self.tap_changes=Counter()
+        self.prior_supported_taps=0
         self.changed = 0
         self.coarse_changed = 0
         self.actions = 0
         self.reason = None
         self.started = False
+
+    def set_control_hints(self, observations):
+        if not self.adaptive or self.started or self.actions or set(observations)-set(self.caps.keys):
+            raise ValueError("Invalid native control hints")
+        from .native_control_memory import hint_score
+        self.control_hints={key:score for key,counts in observations.items() if (score:=hint_score(counts))>0}
+
+    def control_summary(self):
+        return {key:(trials,self.tap_changes[key]) for key,trials in self.tap_trials.items()}
 
     def start(self):
         if self.started:
@@ -99,7 +112,7 @@ class VisualExplorer:
                 if previous is not None and self.productive_streak<MAX_PRODUCTIVE_STREAK and previous in untested_taps:
                     return previous
                 inverse=INVERSE_TAPS.get(previous.key) if previous is not None else None
-                return min(untested_taps,key=lambda a:(a.key==inverse,self.global_visits[a.key]))
+                return min(untested_taps,key=lambda a:(a.key==inverse,self.global_visits[a.key],-self.control_hints.get(a.key,0.)))
             if not holds:
                 self.reason=("visual stagnation after scoped taps" if not any((state,a.key) in self.changed_visits for a in taps)
                              else "no untested scoped action in visual state")
@@ -140,6 +153,10 @@ class VisualExplorer:
         self.coarse_changed += int(coarse)
         self.stagnant = 0 if coarse else self.stagnant + 1
         if self.adaptive:
+            if isinstance(action,Action):
+                self.tap_trials[action.key]+=1
+                self.tap_changes[action.key]+=int(coarse)
+                self.prior_supported_taps+=int(action.key in self.control_hints)
             if coarse:
                 self.changed_visits.add((state,action.key))
             if coarse and isinstance(action,Action):
@@ -169,6 +186,7 @@ class VisualExplorer:
                     automatic_restart=False,
                     **({"policy":"adaptive-native-v3","state_representation":"native-pooled-v1","stagnation_limit":self.stagnation_limit,
                         "productive_taps":self.productive_taps,"productive_repeats":self.productive_repeats,
+                        "prior_supported_taps":self.prior_supported_taps,
                         "consecutive_unchanged":self.stagnant,"unchanged_holds":self.unchanged_holds,"authorized_taps":len(self.caps.keys),
                         "holds_authorized":"hold" in self.caps.extended} if self.adaptive else {}),
                     **({"operator_hint_matches":self.hint_actions,"operator_artifact":self.hints.ident}
