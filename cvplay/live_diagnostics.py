@@ -55,7 +55,7 @@ def build_revision(root=None):
         if not git.is_dir() or git.is_symlink():
             return None
         def read(path,limit):
-            if path.is_symlink() or not path.is_file():
+            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(git.resolve()):
                 return ""
             with path.open("rb") as handle:
                 value=handle.read(limit+1)
