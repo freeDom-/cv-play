@@ -113,13 +113,16 @@ class LiveDashboard:
         if type(body) is not dict:
             raise ValueError("Invalid supervised session")
         options=body.get("exploration_options")
-        fields=set(body)-{"exploration_options","model_intent","reasoning_options"}
+        fields=set(body)-{"exploration_options","model_intent","reasoning_options","learning_variant"}
         if fields not in (required,required|{"episodes","actions"},required|model_fields,required|learn_fields,required|evaluation_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
         continuous=mode=="continuous"
         learning=mode=="learn"
         evaluating=mode=="evaluate"
+        variant=body.get("learning_variant","relative-v1")
+        if ("learning_variant" in body and not (learning or evaluating)) or type(variant) is not str or variant not in ("relative-v1","mixed-v2"):
+            raise ValueError("Invalid live learning variant")
         if learning!=(fields==required|learn_fields) or evaluating!=(fields==required|evaluation_fields):
             raise ValueError("Invalid live learning fields")
         if learning and body["authorize_learning"] is not True:
@@ -179,7 +182,7 @@ class LiveDashboard:
                 raise ValueError("Live learning requires a registered offline pointer game")
             if evaluating:
                 from .live_learning import LearningLedger
-                if not LearningLedger(profile,info["game"],caps,read_only=True).rows():
+                if not LearningLedger(profile,info["game"],caps,read_only=True,variant=variant).rows():
                     raise ValueError("No committed live learning evidence")
             if "exploration_options" in body and (not native or mode!="explore" or type(options) is not dict or
                     set(options)!={"stagnation_limit","settle_ms"} or type(options["stagnation_limit"]) is not int or
@@ -251,15 +254,15 @@ class LiveDashboard:
                     current={"episode":1,"learning":None}
                     def learning_progress(**values):
                         current.update(episode=values["episode"],learning=values["learning"])
-                        progress(**values)
-                    preview=Preview(lambda **values:progress(episode=current["episode"],learning=current["learning"],**values))
+                        progress(learning_variant=variant,**values)
+                    preview=Preview(lambda **values:progress(episode=current["episode"],learning=current["learning"],learning_variant=variant,**values))
                     return run(profile,info["game"],authorize=True,authorize_learning=True,seconds=seconds,
                                episodes=body["episodes"],actions=body["actions"],cancelled=stop.is_set,
-                               preview=preview,progress=learning_progress,workflow="dashboard",admission=remaining_admission)
+                               preview=preview,progress=learning_progress,workflow="dashboard",admission=remaining_admission,variant=variant)
                 if evaluating:
                     from .live_learning_evaluation import evaluate
                     return evaluate(profile,info["game"],authorize=True,episodes=body["episodes"],steps=body["steps"],
-                                    cancelled=stop.is_set,progress=progress,workflow="dashboard",admission=remaining_admission)
+                                    cancelled=stop.is_set,progress=lambda **values:progress(learning_variant=variant,**values),workflow="dashboard",admission=remaining_admission,variant=variant)
                 if continuous:
                     from .continuous_play import run
                     current={"episode":1}

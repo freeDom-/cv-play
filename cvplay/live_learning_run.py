@@ -100,7 +100,7 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
             record_failure(recording,exc,stage="offline_learning",context=metadata)
             if isinstance(exc,InterruptedError):
                 return dict(game=game,batch_id=batch,episodes=reports,actions=None,
-                            completed_actions=total,stop="interrupted recording",
+                            completed_actions=total,stop="interrupted recording",learning_variant=variant,
                             incomplete_session=recording.id,learning_before=before,learning_after=ledger.summary(),
                             recording_complete=False,automatic_promotion=False)
             raise

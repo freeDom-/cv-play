@@ -164,7 +164,11 @@ class RegionLearner:
         pool,diagnostic=mixed_candidates(obs,self.caps)
         diagnostic["reason_code"]="region_limit" if context is None else (
             None if pool else diagnostic["pointer"]["reason_code"])
-        return context,pool if context is not None else (),diagnostic
+        if context is None:
+            diagnostic["unusable_candidates"]=diagnostic["candidate_count"]
+            diagnostic["candidate_count"]=0
+            pool=()
+        return context,pool,diagnostic
 
     def propose(self,obs,caps):
         if caps!=self.caps:
@@ -347,6 +351,7 @@ class LearningLedger:
         if (not events or events[-1].get("event")!="session_end" or len(contexts)!=1
                 or contexts[0].get("environment")!=self.game or contexts[0].get("seed")!=seed
                 or contexts[0].get("learning_authorized") is not True or contexts[0].get("mode")!="learn"
+                or contexts[0].get("learning_variant","relative-v1")!=self.variant
                 or len(configs)!=1 or configs[0].get("exploration")!=self.policy_name
                 or configs[0].get("learning") is not True or configs[0].get("action_capabilities")!=self.caps.describe()
                 or configs[0].get("max_requests")!=0
@@ -441,12 +446,13 @@ def read_summary(db,game,caps):
     return _snapshot(db,scope,caps)[1]
 
 
-def read_overview(db,game,caps):
+def read_overview(db,game,caps,*,variant="relative-v1"):
     """Read-only bounded hypothesis detail, never a playable catalog."""
     if game=="windows" or not set(caps.extended)&{"click","drag"}:
         return None,[]
-    scope=canonical(dict(version=1,game=game,capabilities=caps.describe()))
-    rows,summary=_snapshot(db,scope,caps)
+    policy_name(variant)
+    scope=canonical(dict(version=1 if variant=="relative-v1" else 2,game=game,capabilities=caps.describe()))
+    rows,summary=_snapshot(db,scope,caps,variant)
     counts,seeds=_counts(rows)
     def qualified(key):
         return len(seeds[key])>=MIN_POSITIVE and not counts[key]["nonpositive"]
