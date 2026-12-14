@@ -132,8 +132,9 @@ def _main(argv=None):
     evaluate_live.add_argument("--authorize",action="store_true",required=True)
     evaluate_live.add_argument("--episodes",type=int,default=8)
     evaluate_live.add_argument("--steps",type=int,default=32)
-    explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on native Windows")
-    explore_live.add_argument("--hwnd",type=int,required=True)
+    explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on supported native desktops")
+    explore_live.add_argument("--hwnd","--target",dest="hwnd",type=int,required=True)
+    explore_live.add_argument("--backend",choices=("windows","linux-x11"),default="windows")
     explore_live.add_argument("--keys",required=True)
     explore_live.add_argument("--allow-holds",action="store_true",help="Explicitly authorize bounded 125/250/500 ms holds")
     explore_live.add_argument("--stagnation-limit",type=int,default=4,help="Maximum consecutive visually unchanged authorized holds after scoped taps")
@@ -144,7 +145,8 @@ def _main(argv=None):
     explore_live.add_argument("--seconds",type=int,default=10)
     explore_live.add_argument("--max-actions",type=int,default=12)
     hybrid_live = sub.add_parser("hybrid-live", help="Supervised native hybrid gameplay (experimental)")
-    hybrid_live.add_argument("--hwnd", type=int, required=True)
+    hybrid_live.add_argument("--hwnd","--target",dest="hwnd",type=int,required=True)
+    hybrid_live.add_argument("--backend",choices=("windows","linux-x11"),default="windows")
     hybrid_live.add_argument("--capture-region",help="Optional client-relative x1,y1,x2,y2 (0..1), model-only without a catalog/objective")
     hybrid_live.add_argument("--keys", default="", help="Optional comma-separated authorized keys")
     hybrid_live.add_argument("--actions", default="")
@@ -641,6 +643,8 @@ def _main(argv=None):
     native.add_argument("--test-key")
     native.add_argument("--authorize", action="store_true", required=True)
     sub.add_parser("windows", help="List available Windows game windows")
+    targets=sub.add_parser("native-targets",help="List visible targets for an explicit native backend")
+    targets.add_argument("--backend",choices=("windows","linux-x11"),required=True)
     for command in ("reactive-demo", "reactive-live"):
         reactive = sub.add_parser(command, help="Run bounded local reactive skills without a model")
         reactive.add_argument("--skills", type=Path, required=True)
@@ -998,9 +1002,12 @@ def _main(argv=None):
         from .native_hybrid import run_native_hybrid,supported
         from .visual_exploration import VisualExplorer
         from .capture_region import parse_region
+        from .native_backend import get_native_backend
         from .windows import window_identity
-        if default_profile or not supported():
-            parser.error("Separate profile and native Windows Python required")
+        backend=get_native_backend(args.backend)
+        identify=window_identity if args.backend=="windows" else backend.identity
+        if default_profile or not (supported() if args.backend=="windows" else backend.supported()):
+            parser.error("Separate profile and selected native backend required")
         try:
             if not 1<=args.seconds<=30 or not 1<=args.max_actions<=32 or args.hwnd<=0:
                 raise ValueError("Invalid supervised exploration limits")
@@ -1011,17 +1018,17 @@ def _main(argv=None):
             if not caps.keys or "f12" in caps.keys:
                 raise ValueError("Explicit key allowlist required; F12 is reserved")
             region=parse_region(args.capture_region)
-            identity=window_identity(args.hwnd)
+            identity=identify(args.hwnd)
             profile=Profile(args.profile)
-            profile.check_environment("windows")
+            profile.check_environment(args.backend)
             print("Focus the authorized offline game window now. Exploratory key taps and explicitly authorized holds may be sent; F12 stops input.",flush=True)
             time.sleep(5)
-            if window_identity(args.hwnd)!=identity:
+            if identify(args.hwnd)!=identity:
                 raise ValueError("Authorized window identity changed")
             report=run_native_hybrid(profile,args.hwnd,caps,(),goal="Explore visible changes",
                     authorize=args.authorize,seconds=args.seconds,max_actions=args.max_actions,
                     max_requests=0,expected_identity=identity,local_policy=VisualExplorer(caps,adaptive=True,
-                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms,capture_region=region,remember_controls=args.remember_controls)
+                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms,capture_region=region,remember_controls=args.remember_controls,environment=args.backend)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
@@ -1032,8 +1039,10 @@ def _main(argv=None):
         from .capture_region import parse_region
         from .reactive import load_catalog
         from .objectives import VisualObjective
-        if default_profile or not supported():
-            parser.error("Separate profile and native Windows Python required")
+        from .native_backend import get_native_backend
+        backend=get_native_backend(args.backend)
+        if default_profile or not (supported() if args.backend=="windows" else backend.supported()):
+            parser.error("Separate profile and selected native backend required")
         from .model_config import MODEL_OPTIONS
         if (args.endpoint or args.model or any(getattr(args,k,None) is not None for k in MODEL_OPTIONS)) and not args.authorize_model:
             parser.error("--authorize-model is required for external requests")
@@ -1042,7 +1051,8 @@ def _main(argv=None):
                                       tuple(k.strip() for k in args.actions.split(",") if k.strip()),
                                       tuple(k.strip() for k in args.buttons.split(",") if k.strip()))
             profile = Profile(args.profile)
-            profile.check_environment("windows")
+            profile.check_environment(args.backend)
+            identity=backend.identity(args.hwnd) if args.backend!="windows" else None
             region=parse_region(args.capture_region)
             if region is not None and (args.skills or args.objective or not args.authorize_model):
                 raise ValueError("Capture region requires model-only play without a catalog or objective")
@@ -1055,11 +1065,14 @@ def _main(argv=None):
                 model = configured_model(profile,args,max_calls=args.max_requests)
             print("Focus the authorized offline game window now. F12 stops input.",flush=True)
             time.sleep(5)
+            if identity is not None and backend.identity(args.hwnd)!=identity:
+                raise ValueError("Authorized window identity changed")
             report = run_native_hybrid(profile,args.hwnd,caps,skills,goal=args.goal,
                 authorize=args.authorize,model=model,authorize_model=args.authorize_model,
                 objective=objective,seconds=args.seconds,interval_ms=args.interval_ms,
                 max_age_ms=args.max_age_ms,max_actions=args.max_actions,
-                max_requests=args.max_requests,watchdog_ms=args.watchdog_ms,capture_region=region)
+                max_requests=args.max_requests,watchdog_ms=args.watchdog_ms,capture_region=region,
+                expected_identity=identity,environment=args.backend)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
@@ -1680,6 +1693,18 @@ def _main(argv=None):
         print("Focus the authorized test window now. F12 stops input.", flush=True)
         time.sleep(5)
         print(json.dumps(capture_probe(args.hwnd, args.test_key), indent=2))
+        return
+    if args.command == "native-targets":
+        from .native_backend import get_native_backend
+        backend=get_native_backend(args.backend)
+        if not backend.supported():
+            parser.error("Selected native backend is unavailable")
+        try:
+            rows=[dict(title=title,**backend.target_metadata(target,backend.identity(target)))
+                  for target,title in backend.list_targets()[:100]]
+        except (RuntimeError,ValueError,OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(rows,indent=2))
         return
     if args.command == "windows":
         from .windows import list_windows
