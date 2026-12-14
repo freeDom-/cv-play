@@ -18,9 +18,17 @@ class NativeBackend:
     target_field: str
     identity_fields: tuple[str, ...]
     identity_limits: tuple[int, ...]
+    availability_check: str | None = None
 
     def supported(self):
-        return sys.platform == self.platform
+        if sys.platform != self.platform:
+            return False
+        if self.availability_check is None:
+            return True
+        try:
+            return bool(getattr(import_module(self.module),self.availability_check)())
+        except (ImportError,RuntimeError,OSError):
+            return False
 
     def valid_identity(self, identity):
         return (type(identity) is tuple and len(identity) == len(self.identity_fields)
@@ -57,6 +65,8 @@ class NativeBackend:
 
 WINDOWS = NativeBackend("windows","cvplay.windows","WindowsGame","win32","hwnd",
                         ("tid","pid"),(2**32-1,2**32-1))
+X11 = NativeBackend("linux-x11","cvplay.x11","X11Game","linux","xid",
+                    ("pid","process_start_ticks"),(2**32-1,2**64-1),"available")
 
 
 def get_native_backend(environment):
@@ -64,4 +74,6 @@ def get_native_backend(environment):
     # arbitrary module from a profile, model or request.
     if environment == "windows":
         return WINDOWS
+    if environment == "linux-x11":
+        return X11
     raise ValueError("Unsupported native backend")
