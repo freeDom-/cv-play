@@ -14,40 +14,102 @@ pytestmark=pytest.mark.skipif(sys.platform!="linux" or os.environ.get("CVPLAY_OP
                               reason="requires explicitly selected disposable Xvfb/Openbox display")
 
 
-def until(predicate,seconds=5):
+def until(predicate,description,*,diagnostics=lambda:None,seconds=10):
     deadline=time.monotonic()+seconds
     while time.monotonic()<deadline:
         result=predicate()
         if result:
             return result
         time.sleep(.025)
-    pytest.fail("Openbox fixture did not reach expected state")
+    pytest.fail(f"Openbox fixture timed out: {description}; state={diagnostics()!r}")
 
 
-@pytest.fixture
-def desktop():
-    from Xlib import X,Xatom,display
+def xid(value):
+    return getattr(value,"id",value)
+
+
+def client_ids(root,clients):
+    from Xlib import Xatom
+    prop=root.get_property(clients,Xatom.WINDOW,0,256)
+    if prop is None:
+        return None
+    assert prop.format==32 and not prop.bytes_after
+    return tuple(int(value) for value in prop.value)
+
+
+@pytest.fixture(scope="module")
+def openbox_desktop(tmp_path_factory):
+    """One WM and control connection for the entire disposable X server.
+
+    Restarting Openbox between tests races server reset/WM teardown. Keep the
+    control connection alive until the WM exits, with per-test clients below.
+    """
+    from Xlib import X,Xatom,display,error
     conn=display.Display()
     root=conn.screen().root
     supporting=conn.intern_atom("_NET_SUPPORTING_WM_CHECK")
     clients=conn.intern_atom("_NET_CLIENT_LIST")
-    assert root.get_property(supporting,Xatom.WINDOW,0,1) is None, "Use a fresh disposable Xvfb server"
-    wm=subprocess.Popen(["openbox","--sm-disable","--config-file","/etc/xdg/openbox/rc.xml"],
-                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    selection=conn.intern_atom("WM_S0")
+    log=tmp_path_factory.mktemp("openbox")/"wm.log"
+    wm=None
+    def state():
+        return dict(wm_exit=wm.poll() if wm is not None else None,
+                    wm_owner=xid(conn.get_selection_owner(selection)),
+                    clients=client_ids(root,clients),
+                    root_event_mask=root.get_attributes().all_event_masks,
+                    log_tail=log.read_bytes()[-4096:].decode("utf-8","replace") if log.exists() else "")
+    def ready():
+        if wm.poll() is not None:
+            pytest.fail(f"Openbox exited during initialization: {state()!r}")
+        prop=root.get_property(supporting,Xatom.WINDOW,0,1)
+        if (prop is None or prop.format!=32 or len(prop.value)!=1 or prop.bytes_after or
+                xid(conn.get_selection_owner(selection))==X.NONE or
+                not root.get_attributes().all_event_masks & X.SubstructureRedirectMask):
+            return False
+        # EWMH requires the supporting WM window to point back to itself.
+        try:
+            check=conn.create_resource_object("window",int(prop.value[0]))
+            own=check.get_property(supporting,Xatom.WINDOW,0,1)
+        except error.XError:
+            return False
+        return (own is not None and own.format==32 and not own.bytes_after and
+                list(own.value)==[check.id] and client_ids(root,clients)==())
     try:
-        until(lambda: wm.poll() is None and root.get_property(supporting,Xatom.WINDOW,0,1))
-        until(lambda: root.get_property(clients,Xatom.WINDOW,0,256))
-        yield conn,root,clients
+        assert root.get_property(supporting,Xatom.WINDOW,0,1) is None, "Use a fresh disposable Xvfb server"
+        assert xid(conn.get_selection_owner(selection))==X.NONE, "An existing WM owns this display"
+        with log.open("wb") as stream:
+            wm=subprocess.Popen(["openbox","--sm-disable","--config-file","/etc/xdg/openbox/rc.xml"],
+                                stdout=stream,stderr=subprocess.STDOUT)
+            until(ready,"WM selection, redirect and EWMH initialization",diagnostics=state)
+            yield conn,root,clients,wm,state
     finally:
         try:
-            conn.close()
+            if wm is not None:
+                if wm.poll() is None:
+                    wm.terminate()
+                try:
+                    wm.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    wm.kill()
+                    wm.wait(timeout=5)
         finally:
-            wm.terminate()
-            try:
-                wm.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                wm.kill()
-                wm.wait(timeout=5)
+            conn.close()
+
+
+@pytest.fixture
+def desktop(openbox_desktop):
+    from Xlib import display
+    _,control_root,clients,wm,state=openbox_desktop
+    assert wm.poll() is None,state()
+    until(lambda:client_ids(control_root,clients)==(),"empty client list before test",diagnostics=state)
+    conn=display.Display()
+    try:
+        yield conn,conn.screen().root,clients
+    finally:
+        # Closing only this test's X client destroys its windows. The WM and
+        # control client remain connected and process the destroy notifications.
+        conn.close()
+        until(lambda:client_ids(control_root,clients)==(),"client cleanup after test",diagnostics=state)
 
 
 def managed_window(desktop,title):
@@ -72,13 +134,19 @@ def managed_window(desktop,title):
         return (prop is not None and window.id in prop.value and
                 window.get_attributes().map_state==X.IsViewable and
                 window.query_tree().parent.id!=root.id)
-    until(ready)
+    def state():
+        attributes=window.get_attributes()
+        return dict(title=title,xid=window.id,clients=client_ids(root,clients),
+                    map_state=attributes.map_state,parent=xid(window.query_tree().parent),
+                    focus=xid(conn.get_input_focus().focus))
+    until(ready,f"map and manage {title}",diagnostics=state)
     # Fixture owns the disposable desktop; production backend never activates a target.
     window.set_input_focus(X.RevertToParent,X.CurrentTime)
     gc=window.create_gc(foreground=0xabcdef)
     window.fill_rectangle(gc,20,20,120,110)
     conn.sync()
-    until(lambda: getattr(conn.get_input_focus().focus,"id",None)==window.id)
+    until(lambda: xid(conn.get_input_focus().focus)==window.id,
+          f"focus {title}",diagnostics=state)
     return window
 
 
@@ -120,8 +188,10 @@ def test_openbox_native_capture_crop_and_delivery(desktop):
 
 
 def test_openbox_focus_loss_refuses_input(desktop):
+    from Xlib import X
     from cvplay import x11
     from cvplay.core import Action
+    from test_native_x11 import events
     conn,root,_=desktop
     window=managed_window(desktop,"CV Play first fixture")
     game=x11.X11Game(window.id,("w",),expected_identity=x11.window_identity(window.id))
@@ -129,8 +199,11 @@ def test_openbox_focus_loss_refuses_input(desktop):
         game.observe()
         other=managed_window(desktop,"CV Play second fixture")
         assert other.id!=window.id
+        assert xid(conn.get_input_focus().focus)==other.id
+        events(conn)  # Drain unrelated WM events before the refusal assertion.
         with pytest.raises(RuntimeError,match="foreground"):
             game.act(Action("w"))
         assert game.dispatch_diagnostics()["attempted_events"]==0
+        assert not any(kind in (X.KeyPress,X.KeyRelease) for kind,_ in events(conn))
     finally:
         game.close()
