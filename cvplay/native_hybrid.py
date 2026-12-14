@@ -83,11 +83,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     profile.bind_environment(environment)
     memory=None
     prior={}
-    if remember_controls:
-        from .native_control_memory import ControlMemory
-        memory=ControlMemory(profile,caps,capture_region,environment=environment)
-        prior=memory.load()
-        local_policy.set_control_hints(prior)
+    prior_status=None
     from .models import OpenAIModel
     recording = Recording(profile.root,terminal_reserve=8192)
     env=None
@@ -107,6 +103,15 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
         if remember_controls:
             metadata["remember_controls"]=True
         recording.event("session_context",**metadata)
+        if remember_controls:
+            stage="native_control_load"
+            from .native_control_memory import ControlMemory
+            memory=ControlMemory(profile,caps,capture_region,environment=environment)
+            prior_status=memory.inspect()
+            prior=prior_status["observations"]
+            local_policy.set_control_hints(prior)
+            recording.event("control_observations_loaded",**prior_status)
+        stage="native_setup"
         with Watchdog(timeout_ms=watchdog_ms) as monitor:
             monitor.pulse()
             extra={}
@@ -189,10 +194,14 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             report["model_telemetry"]=model.telemetry()
         if memory is not None:
             summary=local_policy.control_summary()
-            eligible=bool(summary and report["actions"]==local_policy.actions and report["stop"]!="cancelled"
-                          and not watchdog_stopped and not (stop_event is not None and stop_event.is_set()))
+            interrupted=report["stop"]=="cancelled" or watchdog_stopped or (stop_event is not None and stop_event.is_set())
+            reason=("interrupted" if interrupted else "incomplete_action_pairs" if report["actions"]!=local_policy.actions
+                    else "no_tap_observations" if not summary else None)
+            eligible=reason is None
             report["control_observations"]=dict(prior=prior,session_counts=summary,commit_eligible=eligible,
-                                                causal=False,reward_inferred=False,promotion=False)
+                skip_reason=reason,matching_prior_sessions=prior_status["matching_sessions"],
+                profile_prior_sessions=prior_status["profile_sessions"],prior_eligible_keys=prior_status["eligible_keys"],
+                causal=False,reward_inferred=False,promotion=False)
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
         if memory is not None:
             # Commit only after the terminal recording has been written successfully.
@@ -203,8 +212,10 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             if eligible:
                 try:
                     observations["persistence"]=memory.commit(recording.id,summary)
-                except (sqlite3.Error,OSError,ValueError):
+                except (sqlite3.Error,OSError,ValueError) as exc:
                     observations["persistence"]="failed"
+                    observations["persistence_error"]=("database" if isinstance(exc,sqlite3.Error) else
+                                                       "storage" if isinstance(exc,OSError) else "invalid_evidence")
         return report
     except BaseException as exc:
         record_failure(recording,exc,stage=stage,context=metadata,

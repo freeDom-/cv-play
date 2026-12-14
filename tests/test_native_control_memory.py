@@ -91,3 +91,36 @@ def test_failed_terminal_record_never_commits_observations(tmp_path,mocked_nativ
         explore(profile,True,3)
     assert ControlMemory(profile,CAPS,None).load()=={}
     assert Moving.instances[-1].closed
+
+
+def test_control_inspection_counts_and_crop_mismatch(tmp_path):
+    profile=Profile(tmp_path)
+    memory=ControlMemory(profile,CAPS,None)
+    assert memory.inspect()["matching_sessions"]==0
+    assert memory.commit("a"*32,{"w":(2,2),"a":(1,0)})=="committed"
+    status=memory.inspect()
+    assert status["matching_sessions"]==status["profile_sessions"]==1
+    assert status["eligible_keys"]==["w"]
+    assert status["capacity_remaining"]==255
+    assert status["observations"]=={"a":(1,0),"w":(2,2)}
+    assert not status["causal"] and not status["reward_inferred"] and not status["promotion"]
+    crop=ControlMemory(profile,CAPS,(.1,.1,.9,.9)).inspect()
+    assert crop["matching_sessions"]==0 and crop["profile_sessions"]==1
+    assert not crop["observations"] and not crop["eligible_keys"]
+
+
+def test_persistence_failure_is_reported_without_invalidating_recording(tmp_path,mocked_native,monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(windows,"WindowsGame",Moving)
+    def failed_commit(*args,**kwargs):
+        raise sqlite3.OperationalError("private database detail")
+    monkeypatch.setattr(ControlMemory,"commit",failed_commit)
+    profile=Profile(tmp_path)
+    report=explore(profile,True,3)
+    assert report["control_observations"]["commit_eligible"]
+    assert report["control_observations"]["persistence"]=="failed"
+    assert report["control_observations"]["persistence_error"]=="database"
+    assert "private database detail" not in json.dumps(report)
+    events=[json.loads(line) for line in (profile.root/"sessions"/report["session"]/"events.jsonl").read_text().splitlines()]
+    assert events[-1]["event"]=="session_end"
+    assert not ControlMemory(profile,CAPS,None).load()
