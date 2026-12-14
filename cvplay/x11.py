@@ -103,7 +103,10 @@ def _managed_clients(connection):
         return ()
     if prop.format!=32 or prop.bytes_after or len(prop.value)>MAX_WINDOWS:
         raise RuntimeError("Cannot verify X11 managed client list")
-    return tuple(int(value) for value in prop.value)
+    clients=tuple(int(value) for value in prop.value)
+    if any(not 1<=value<=2**32-1 for value in clients) or len(set(clients))!=len(clients):
+        raise RuntimeError("Cannot verify X11 managed client list")
+    return clients
 
 
 def _client_frame(connection,window,managed=None):
@@ -291,8 +294,13 @@ class X11Game:
                 self._stopped.set()
                 raise RuntimeError("Authorized window identity changed")
         _require_uncomposited(self._display)
-        if (_identity(self._display,self.window)!=self._window_identity or
-                xid(_client_frame(self._display,self.window))!=xid(self.frame)):
+        try:
+            unchanged=(_identity(self._display,self.window)==self._window_identity and
+                       xid(_client_frame(self._display,self.window))==xid(self.frame))
+        except (RuntimeError,error.XError):
+            self._stopped.set()
+            raise
+        if not unchanged:
             self._stopped.set()
             raise RuntimeError("Authorized window identity changed")
         focus=self._display.get_input_focus().focus
