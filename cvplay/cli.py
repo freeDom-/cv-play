@@ -89,7 +89,7 @@ def _main(argv=None):
     app=sub.add_parser("serve",help="Start local-only application service")
     app.add_argument("--port",type=int,default=8765)
     app.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
-    app.add_argument("--enable-native",action="store_true",help="Allow explicitly authorized supervised Windows sessions")
+    app.add_argument("--enable-native",action="store_true",help="Allow explicitly authorized supervised native desktop sessions")
     app.add_argument("--live-recording-quota-mib",type=int,default=0,help="Per-profile logical Live Play recording admission cap (0 disables)")
     app.add_argument("--live-min-free-mib",type=int,default=256,help="Free-space reserve beyond worst-case recording budget")
     strategy=sub.add_parser("strategy-train",help="Development-only curriculum and strategy selection")
