@@ -161,3 +161,33 @@ def test_native_admission_is_recorded_separately_from_reward(tmp_path,mocked_nat
     events=[json.loads(line) for line in (tmp_path/"sessions"/report["session"]/"events.jsonl").read_text().splitlines()]
     dispatch=next(e for e in events if e["event"]=="native_dispatch")
     assert dispatch["step"]==0 and dispatch["completed"] and not dispatch["game_delivery_verified"]
+
+
+def test_deadline_crossed_during_recording_refuses_dispatch(tmp_path,mocked_native,monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from cvplay import hybrid
+    from cvplay.storage import Recording
+    offset=[0.]
+    monkeypatch.setattr(hybrid,"time",SimpleNamespace(
+        monotonic=lambda:time.monotonic()+offset[0],sleep=time.sleep))
+    original=Recording.event
+    def delayed(self,kind,**kwargs):
+        original(self,kind,**kwargs)
+        if kind=="action_request":
+            offset[0]+=10.
+    monkeypatch.setattr(Recording,"event",delayed)
+    with pytest.raises(hybrid.DispatchInterrupted) as error:
+        native_hybrid.run_native_hybrid(Profile(tmp_path),1,ActionCapabilities(("a",)),
+            [Skill(.5,.5,(255,0,0),0,Action("a"))],goal="test",authorize=True,
+            seconds=2,max_age_ms=1000,max_actions=1)
+    assert error.value.reason=="deadline"
+    row=error.value._cvplay_session_failure
+    assert row["stop"]=="deadline before dispatch" and row["dispatch_refusal"]=="deadline"
+    assert row["http_requests"]==row["model_decisions"]==row["actions"]==0
+    assert not row["recording_complete"] and row["terminal_record_written"]
+    assert Game.instances[-1].closed and not Game.instances[-1].actions
+    events=[json.loads(line) for line in (tmp_path/"sessions"/row["session"]/"events.jsonl").read_text().splitlines()]
+    assert events[-2]["event"]=="action_skipped" and events[-2]["dispatch_refusal"]=="deadline"
+    assert events[-1]["event"]=="session_error"
+    assert not any(e["event"]=="action_result" for e in events)

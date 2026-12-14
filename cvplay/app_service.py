@@ -72,6 +72,12 @@ class JobQueue:
                     if len(data.encode())>MAX_RESPONSE//2:
                         raise ValueError("Job result exceeds limit")
                     final=dict(result=json.loads(data))
+                    # A native safety stop (including F12/watchdog) is not a
+                    # successful complete job even without an HTTP cancel call.
+                    if (kind.startswith("native-") and isinstance(value,dict) and
+                            value.get("recording_complete") is False and
+                            (value.get("error_code")=="stopped" or value.get("dispatch_refusal")=="cancelled")):
+                        final["state"]="cancelled"
                 except BaseException as exc:
                     final=dict(state="failed",error=type(exc).__name__)
                     from .models import ModelRequestError

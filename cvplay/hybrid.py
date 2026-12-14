@@ -18,6 +18,15 @@ class Proposal:
     generation: int
 
 
+class DispatchInterrupted(InterruptedError):
+    """Recorded request refused before any native input was admitted."""
+    def __init__(self,reason):
+        if reason not in ("deadline","cancelled","proposal_age","capture_age"):
+            raise ValueError("Invalid dispatch refusal reason")
+        super().__init__("Recorded proposal cancelled or stale before dispatch")
+        self.reason=reason
+
+
 class Reasoner:
     """One outstanding request and one result; never holds an environment."""
     def __init__(self, decide, *, with_history=False):
@@ -364,6 +373,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
                         caps.authorize(candidate.action)
+                        # Avoid starting a request record when the session is
+                        # already finished; still recheck after recording I/O.
+                        if stopping():
+                            break
                         if recording is not None:
                             recording.event("action_request",step=generation,
                                             before=recording.frame(check.observation),
@@ -374,7 +387,11 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                             **({"model_revalidation":validation} if local is None and model_history else {}))
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
-                        if not stopping() and fresh(candidate.frame,reasoning=local is None) and fresh(check):
+                        ended=stopping()
+                        refusal=("cancelled" if latched else "deadline") if ended else (
+                            "proposal_age" if not fresh(candidate.frame,reasoning=local is None) else
+                            "capture_age" if not fresh(check) else None)
+                        if refusal is None:
                             now=time.monotonic()
                             dispatch_ages.append((now-(check.observation.captured_at if max_reasoning_age_ms is not None else candidate.frame.observation.captured_at))*1000)
                             if local is None and max_reasoning_age_ms is not None:
@@ -458,8 +475,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         elif recording is not None:
                             # Do not let an unpaired request masquerade as a
                             # complete action trajectory in later analysis.
-                            recording.event("action_skipped",step=generation,reason="cancelled or stale before dispatch")
-                            raise InterruptedError("Recorded proposal cancelled or stale before dispatch")
+                            recording.event("action_skipped",step=generation,reason="cancelled or stale before dispatch",
+                                            dispatch_refusal=refusal)
+                            raise DispatchInterrupted(refusal)
             if ((max_reasoning_age_ms is not None or fallback_active) and max_requests>0 and candidate is None and local is None
                     and reasoning_budget_exhausted() and worker.idle()):
                 stop = "reasoning budget"

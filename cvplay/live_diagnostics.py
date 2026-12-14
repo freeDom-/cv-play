@@ -150,6 +150,13 @@ def failure(exc,stage="live_setup"):
     if isinstance(primary,RecordingWriteError):
         row.update(session=primary.session,recording_operation=primary.operation,
                    recording_complete=False,terminal_record_written=False)
+    from .hybrid import DispatchInterrupted
+    if isinstance(exc,DispatchInterrupted):
+        row["dispatch_refusal"]=exc.reason
+        if exc.reason=="deadline":
+            row["diagnostic"]="Session deadline elapsed before dispatch; no input was sent for the recorded request."
+        elif exc.reason=="cancelled":
+            row["diagnostic"]="Session stopped before dispatch; no input was sent for the recorded request."
     details=getattr(exc,"_cvplay_live_progress",None)
     if isinstance(details,dict):
         row.update(details)
@@ -162,6 +169,11 @@ def record_failure(recording,exc,*,stage,context=None,capture=None,dispatch=None
                stop="interrupted" if isinstance(exc,InterruptedError) else "error",
                native_delivery_verified=False,game_learning_verified=False)
     from .models import OpenAIModel
+    from .hybrid import DispatchInterrupted
+    if isinstance(exc,DispatchInterrupted) and exc.reason=="deadline":
+        row["stop"]="deadline before dispatch"
+    if model is None:
+        row.update(http_requests=0,model_decisions=0)
     if isinstance(model,OpenAIModel):
         row.update(http_requests=model.calls,model_decisions=model.decisions,model_telemetry=model.telemetry())
     if context is not None:
