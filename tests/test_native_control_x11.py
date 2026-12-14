@@ -36,7 +36,12 @@ def exploration(server,game,ident,*,remember=True,seconds=3):
 
 
 def test_native_control_memory_restart_and_scope(tmp_path):
-    with fixture("movement") as game:
+    exercise_control_memory(tmp_path)
+
+
+def exercise_control_memory(tmp_path,*,managed=False):
+    with fixture("movement",managed=managed) as game:
+        assert (game.frame is not None)==managed
         with native_server(tmp_path) as server:
             ident=create_profile(server,keys=("a","w"))["id"]
             empty=inspect(server,ident)
