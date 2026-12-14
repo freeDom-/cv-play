@@ -10,6 +10,13 @@ from . import __version__
 SCHEMA_VERSION=2
 # Only exact, application-authored messages may leave the exception boundary.
 KNOWN={
+    "Local native X11 display is required":("x11_display","A local X11 display is required; Wayland and remote displays are unsupported."),
+    "Unsupported X11 desktop composition or screen configuration":("x11_configuration","The initial X11 backend requires one uncomposited X screen."),
+    "X11 target must be a visible direct root-child window":("x11_target","The initial X11 backend requires a directly mapped visible root-child window."),
+    "X11 XTEST input extension is unavailable":("x11_xtest","The X server does not provide XTEST."),
+    "Unsupported X11 capture pixel format":("x11_format","The X server capture pixel format is unsupported."),
+    "Unsupported X11 keyboard mapping":("x11_keyboard","The selected key mapping is unsupported."),
+    "X11 server rejected a request":("input_rejected","The X server rejected a request."),
     "Native capture is suspect blank; use capture-only preview and verify the target":("capture_blank","Capture appears blank or near-uniform. Use capture-only preview and verify the target."),
     "Cannot verify client capture obstruction":("capture_obstruction_unknown","Cannot verify that the authorized client is unobstructed."),
     "Client capture area may be obstructed":("capture_obstructed","Client area may be obstructed. Uncover the authorized window."),
