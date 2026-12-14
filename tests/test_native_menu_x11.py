@@ -45,10 +45,14 @@ def gateway(mode="normal"):
                 with Image.open(BytesIO(base64.b64decode(url.split(",",1)[1],validate=True))) as image:
                     color=image.convert("RGB").getpixel((0,0))
                     stage=MENU_COLORS.index(int.from_bytes(bytes(color),"big"))
-                requests.append(dict(stage=stage,context=context))
+                requests.append(dict(stage=stage,context=context,structured="response_format" in body))
                 entered.set()
-                if mode=="blocked":
-                    release.wait(5)
+                if mode in ("blocked","timeout"):
+                    release.wait(8 if mode=="timeout" else 5)
+                if mode=="fallback" and "response_format" in body:
+                    self.send_response(502)
+                    self.end_headers()
+                    return
                 if mode=="http":
                     self.send_response(503)
                     self.end_headers()
@@ -157,4 +161,32 @@ def test_native_model_cancelled_response_is_discarded(tmp_path):
         assert row["state"]=="cancelled",row
         release.set()
         assert finished.wait(5)
+        assert not game.snapshot()["received"]
+
+
+def test_physical_retry_budget_is_not_false_menu_abstention(tmp_path):
+    from cvplay.storage import Profile
+    with fixture("menu") as game,gateway("fallback") as (endpoint,requests,_,_,_),native_server(tmp_path) as server:
+        body=model_body(server,game,endpoint,max_requests=2)
+        profile=Profile(tmp_path/"profiles"/body["profile"])
+        config=profile.setting("model_config")
+        profile.set_setting("model_config",config|{"structured_json_mode":"auto","structured_json":True})
+        row=wait(server,call(server,"POST","live/start",body)["id"])
+        assert row["state"]=="complete",row
+        result=row["result"]
+        assert result["reasoning_actions"]==1 and result["http_requests"]==2
+        assert result["reasoning_requests"]==1 and result["model_abstentions"]==0
+        assert result["stop"]=="reasoning budget"
+        assert [r["structured"] for r in requests]==[True,False]
+        assert game.snapshot()["stage"]==1
+
+
+def test_native_gateway_timeout_does_not_dispatch(tmp_path):
+    with fixture("menu") as game,gateway("timeout") as (endpoint,_,_,_,_),native_server(tmp_path) as server:
+        body=model_body(server,game,endpoint,seconds=10)
+        body["reasoning_options"]={"timeout":5,"revalidation":"exact"}
+        row=wait(server,call(server,"POST","live/start",body)["id"])
+        assert row["state"]=="failed",row
+        assert row["failure"]["model_error_kind"]=="timeout"
+        assert row["failure"]["http_requests"]==1
         assert not game.snapshot()["received"]
