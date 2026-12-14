@@ -66,6 +66,7 @@ jobs:
           186 5528f3fd873db31bc95d1ac8b2a9df692a61a071 954558c9e77867c8e5649f24c05e26124313ae4f
           187 18f7b5244d4719951c81bc9b8ef635ad134460f4 3ca4e05fa6c30c4b4cc7c22967d83c144a9bdd5f
           188 415f929a66c863ff4dad4831d5fb2208ec28a1a6 ee548d38ad90ffcb7c81099fd134e34b13b4a347
+          189 32294f3c1bf4efdd75f3f7f947251131e084f5e4 ff717628df52714ea3fd96213103b860a995c997
           FEATURES
           # Verify the exact integrated feature push and release PR head.
           verify_jobs() {
@@ -85,20 +86,23 @@ jobs:
           verify_jobs 49256122365 5528f3fd873db31bc95d1ac8b2a9df692a61a071 pull_request
           verify_jobs 49266005196 18f7b5244d4719951c81bc9b8ef635ad134460f4 pull_request
           verify_jobs 49266569362 415f929a66c863ff4dad4831d5fb2208ec28a1a6 pull_request
+          verify_jobs 49289445472 32294f3c1bf4efdd75f3f7f947251131e084f5e4 pull_request
           # The last feature is pinned to the reviewed candidate head. Its
           # exact successful run and merge identity must exist before release.
-          final_head=32294f3c1bf4efdd75f3f7f947251131e084f5e4
-          final_feature="$(gh api "repos/$GH_REPO/pulls/189")"
+          final_head=b36e08207ec20caf96242d3b17195b85f91f0cf4
+          final_feature="$(gh api "repos/$GH_REPO/pulls/193")"
           jq -e --arg head "$final_head" --arg repo "$GH_REPO" '
             .merged == true and .head.sha == $head and .base.ref == "main" and
             .base.repo.full_name == $repo and .head.repo.full_name == $repo
           ' <<< "$final_feature" >/dev/null
           final_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$final_head&event=pull_request&per_page=100" |
-            jq -er '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "fix/native-control-observation-diagnostics")] | first | .id')"
+            jq -er '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "fix/native-dispatch-boundary")] | first | .id')"
           verify_jobs "$final_run" "$final_head" pull_request
           integrated_sha="$(jq -er '.merge_commit_sha' <<< "$final_feature")"
           [[ "$integrated_sha" =~ ^[0-9a-f]{40}$ ]]
-          # The release must merge directly on the tested integrated feature tip.
+          fixed_commit="$(gh api "repos/$GH_REPO/commits/$integrated_sha")"
+          jq -e --arg base ff717628df52714ea3fd96213103b860a995c997 --arg head "$final_head" '.parents | length == 2 and .[0].sha == $base and .[1].sha == $head' <<< "$fixed_commit" >/dev/null
+          # The release must merge directly on the tested, corrected integrated tip.
           release_commit="$(gh api "repos/$GH_REPO/commits/$TESTED_SHA")"
           jq -e --arg base "$integrated_sha" '.parents | length == 2 and .[0].sha == $base' <<< "$release_commit" >/dev/null
           integrated_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$integrated_sha&event=push&branch=main&per_page=100" |
