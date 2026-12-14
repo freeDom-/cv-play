@@ -67,7 +67,12 @@ def test_native_linux_api_capture_catalog_and_scope(tmp_path,target,monkeypatch)
         row=wait(server,call(server,"POST","live/start",body|{"mode":"play","catalog":[skill]})["id"])
         assert row["state"]=="complete",row
         assert row["result"]["local_actions"]>0
-        assert row["result"]["http_requests"]==0 and not row["result"]["native_delivery_verified"]
+        result=row["result"]
+        assert result["http_requests"]==0 and not result["native_delivery_verified"],row
+        if result.get("recording_complete") is False:
+            # Deadline expiry between recording and admission is legitimate,
+            # but must be explicit, incomplete and without a dispatched pair.
+            assert result["dispatch_refusal"]=="deadline" and result["stop"]=="deadline before dispatch",row
         code=conn.keysym_to_keycode(XK.string_to_keysym("w"))
         assert (X.KeyPress,code) in events(conn)
 
