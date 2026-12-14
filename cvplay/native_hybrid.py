@@ -1,5 +1,4 @@
 """Opt-in native hybrid gameplay with an independent cooperative watchdog."""
-import sys
 import threading
 import time
 
@@ -9,10 +8,11 @@ from .reactive import freeze
 from .storage import Recording
 from .watchdog import Watchdog
 from .live_diagnostics import context,record_failure
+from .native_backend import get_native_backend
 
 
 def supported():
-    return sys.platform == "win32"
+    return get_native_backend("windows").supported()
 
 
 def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
@@ -20,17 +20,19 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False):
-    """No automatic learning: native Windows rewards are unknown.
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False, environment="windows"):
+    """No automatic learning: native desktop rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
     Operator-provided catalog playback and proxy observations are not proof of
     game learning or human demonstration capture.
     """
+    backend=get_native_backend(environment)
     if authorize is not True or type(authorize_model) is not bool or authorize_model != (model is not None):
         raise ValueError("Explicit window and model authorizations required")
-    if type(hwnd) is not int or hwnd <= 0 or type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
+    if type(hwnd) is not int or not 1<=hwnd<=2**64-1 or type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
         raise ValueError("Invalid native window or capabilities")
+    backend.target_metadata(hwnd,expected_identity)
     left_click="click" in caps.extended and "left" in caps.buttons
     if model_intent=="menu" and not (caps.keys or left_click):
         raise ValueError("Menu navigation requires authorized keys or left click")
@@ -64,36 +66,36 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 (set(caps.extended)-{"hold"} if local_policy.adaptive else caps.extended) or caps.buttons or not caps.keys or "f12" in caps.keys or
                 local_policy.started or local_policy.actions or local_policy.hints is not None or frozen or model is not None or preview_only or
                 objective is not None or max_requests or seconds > MAX_SECONDS or max_actions > MAX_ACTIONS
-                or type(expected_identity) is not tuple or len(expected_identity)!=2
-                or any(type(v) is not int or not 1<=v<=2**32-1 for v in expected_identity)):
+                or not backend.valid_identity(expected_identity)):
             raise ValueError("Native exploration requires an exact window identity and key-only scope (optional authorized holds in adaptive mode)")
     if type(remember_controls) is not bool or remember_controls and (local_policy is None or not local_policy.adaptive):
         raise ValueError("Persistent native control observations require explicit adaptive exploration")
     if not preview_only and not frozen and local_policy is None and (model is None or max_requests == 0):
         raise ValueError("A local catalog or authorized model is required")
-    if not supported():
-        raise RuntimeError("Native Windows Python is required")
-    profile.check_environment("windows")
-    profile.bind_environment("windows")
+    if environment=="windows":
+        if not supported():
+            raise RuntimeError("Native Windows Python is required")
+    elif not backend.supported():
+        raise RuntimeError("Selected native backend is unavailable")
+    profile.check_environment(environment)
+    profile.bind_environment(environment)
     memory=None
     prior={}
     if remember_controls:
         from .native_control_memory import ControlMemory
-        memory=ControlMemory(profile,caps,capture_region)
+        memory=ControlMemory(profile,caps,capture_region,environment=environment)
         prior=memory.load()
         local_policy.set_control_hints(prior)
     from .models import OpenAIModel
-    from .windows import WindowsGame
     recording = Recording(profile.root,terminal_reserve=8192)
     env=None
     stage="native_setup"
     metadata=None
     try:
         identity=expected_identity
-        metadata=context(environment="windows",workflow=workflow,
+        metadata=context(environment=environment,workflow=workflow,
             mode=session_mode or ("preview" if preview_only else "explore" if local_policy is not None else "model" if model is not None else "play"),
-            network_authorized=authorize_model,window=dict(hwnd=str(hwnd),tid=identity[0] if identity else None,
-            pid=identity[1] if identity else None),model=model)
+            network_authorized=authorize_model,window=backend.target_metadata(hwnd,identity),model=model)
         if model is not None:
             metadata["model_intent"]=model_intent
             metadata["revalidation"]=revalidation
@@ -114,18 +116,17 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 extra["capture_only"]=True
             if capture_region is not None:
                 extra["capture_region"]=capture_region
-            env = WindowsGame(hwnd,caps.keys,extended=caps.extended,buttons=caps.buttons,
-                              stop_file=monitor.stop_file,**extra)
+            env = backend.open(hwnd,caps,stop_file=monitor.stop_file,**extra)
             # The backend has revalidated the identity on the owner thread.
             # Include the observed PID/TID even for CLI sessions without an explicit expected identity.
-            actual=getattr(env,"_window_identity",None)
-            if actual is not None:
-                try:
-                    metadata["target_window"].update(tid=actual[0],pid=actual[1])
+            try:
+                actual=backend.observed_identity(env)
+                if actual is not None:
+                    metadata["target_window"]=backend.target_metadata(hwnd,actual)
                     recording.event("native_target",target_window=metadata["target_window"])
-                except BaseException:
-                    env.close()
-                    raise
+            except BaseException:
+                env.close()
+                raise
             last = 0.
             def cancelled():
                 nonlocal last
