@@ -10,7 +10,7 @@ for a trusted, single-screen uncomposited local X11 display with directly
 mapped root-child windows. It is not yet a general Linux desktop integration:
 reparenting window managers, compositors, remote displays, Wayland/XWayland,
 unsupported pixel formats and unverifiable target identity are refused.
-CLI/dashboard Linux target discovery and selection are the next work package.
+The dashboard and CLI now expose explicit Linux target discovery and selection; see below.
 
 ## Automated qualification
 
@@ -49,7 +49,33 @@ processing is not verified game delivery. Releases are attempted on error or
 stop; hard process/server crashes are not a guarantee of release. Native
 rewards remain unknown; no automatic skill promotion.
 
-Next: Linux profiles and application API/CLI selection, real native multi-step
+Next: real native multi-step
 menu fixture with scripted loopback model, and cross-session observation
 fixture with service restart and persisted evidence checks. Then qualify
 window-manager and compositor integration and interactive Linux games.
+
+## Application workflows
+
+Run `cv-play serve --enable-native` on a supported Linux desktop or the
+isolated display. Create a game profile with game ID `linux-x11`, choose
+its exact allowed keys/buttons, then list visible windows on Live gameplay.
+The backend is fixed by the profile; Windows and Linux identities and data
+are never interchangeable. The status API reports available native backends;
+the legacy Windows-only `native_enabled` flag remains compatible.
+
+CLI examples (use a separate profile and the actual listed XID):
+
+```bash
+cv-play native-targets --backend linux-x11
+cv-play --profile LINUX_PROFILE visual-explore-live --backend linux-x11 \\
+  --target XID --keys w,a,s,d,space --authorize --seconds 10
+cv-play --profile LINUX_PROFILE visual-explore-live --backend linux-x11 \\
+  --target XID --keys w,a,s,d,space --authorize --remember-controls
+```
+
+`hybrid-live` likewise accepts `--backend linux-x11 --target XID`, with
+its existing explicit catalog or model authorization and action limits.
+The `--hwnd` alias and Windows default are retained. The older Windows-only
+commands remain Windows-only. Application API regression tests exercise real
+Xvfb preview and catalog playback, invalid and mismatched target identities,
+backend opt-in and unknown reward provenance.
