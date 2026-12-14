@@ -93,3 +93,22 @@ activate a window or click decorations. Tests use real reparented X windows
 with a synthetic EWMH client list, not an actual window manager. Real desktop
 qualification (e.g. Openbox) remains required; compositors and nested frames
 still fail closed. These checks do not isolate hostile X11 peers.
+
+## Openbox qualification
+
+The additional Openbox fixture starts an actual non-compositing window manager
+on a fresh disposable Xvfb server, discovers the EWMH-managed client, verifies
+client/crop coordinates and actual key/button receipt, and refuses input after
+focus moves to a second managed window. Run only on an isolated test server:
+
+```bash
+# Install Xvfb, xauth and openbox via the distribution package manager.
+python -m pip install -e '.[dev,x11]'
+xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \\
+  env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 CVPLAY_OPENBOX_TEST=1 \\
+  python -m pytest -q tests/test_x11_openbox.py
+```
+
+This qualification is specific to the tested Openbox configuration and does
+not imply support for arbitrary window managers, compositors, XWayland or
+actual game delivery. The production backend never activates a target.
