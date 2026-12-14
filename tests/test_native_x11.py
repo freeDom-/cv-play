@@ -361,3 +361,34 @@ def test_unlisted_reparented_client_refused(managed_target):
     assert window.id not in dict(x11.list_windows())
     with pytest.raises(RuntimeError,match="managed client frame"):
         x11.window_identity(window.id)
+
+
+def test_managed_client_must_fit_inside_frame(managed_target):
+    from cvplay import x11
+    conn,window,frame=managed_target
+    frame.configure(width=200)
+    conn.sync()
+    game=x11.X11Game(window.id,("w",),expected_identity=x11.window_identity(window.id))
+    try:
+        with pytest.raises(RuntimeError,match="obstruction"):
+            game.observe()
+    finally:
+        game.close()
+
+
+def test_managed_client_list_removal_latches_stop(managed_target):
+    from cvplay import x11
+    from cvplay.core import Action
+    conn,window,frame=managed_target
+    game=x11.X11Game(window.id,("w",),expected_identity=x11.window_identity(window.id))
+    try:
+        game.observe()
+        conn.screen().root.delete_property(conn.intern_atom("_NET_CLIENT_LIST"))
+        conn.sync()
+        with pytest.raises(RuntimeError,match="managed client frame"):
+            game.act(Action("w"))
+        assert game.dispatch_diagnostics()["attempted_events"]==0
+        with pytest.raises(InterruptedError):
+            game.observe()
+    finally:
+        game.close()
