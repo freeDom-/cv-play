@@ -120,6 +120,8 @@ def exercise_menu(tmp_path,effort,*,managed=False):
         row=wait(server,call(server,"POST","live/start",body)["id"])
         assert row["state"]=="complete",row
         result=row["result"]
+        if managed:
+            assert result["capture"]["frame_xid"]==str(game.frame),row
         assert result["reasoning_actions"]==3 and result["http_requests"]==4
         assert result["stop"]=="model abstained" and result["model_abstentions"]==1
         assert result["reward"] is None and not result["native_delivery_verified"]
