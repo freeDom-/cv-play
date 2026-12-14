@@ -353,8 +353,18 @@ class LiveDashboard:
                                           reasoning_backend=model.reasoning_backend)
                         return catalog_report(mode,report)
                     except InterruptedError as exc:
-                        return getattr(exc,"_cvplay_session_failure",dict(stop="interrupted",actions=None,
-                                    recording_complete=False,native_delivery_verified=False))
+                        diagnostic=getattr(exc,"_cvplay_session_failure",None)
+                        # Only a requested/latched cooperative stop or an exact
+                        # deadline refusal is an expected end. Do not mask an
+                        # unexpected stale or I/O interruption as success.
+                        if not stop.is_set() and not (diagnostic and (
+                                diagnostic.get("dispatch_refusal") in ("deadline","cancelled") or
+                                diagnostic.get("error_code")=="stopped")):
+                            raise
+                        if diagnostic is None:
+                            diagnostic=dict(stop="interrupted",actions=None,recording_complete=False,
+                                            native_delivery_verified=False,http_requests=model.calls if assisted else 0)
+                        return diagnostic
                 if stop.is_set():
                     return dict(stop="cancelled before capture",actions=0)
                 env=environments()[info["game"]]()
