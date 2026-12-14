@@ -204,3 +204,42 @@ def test_wayland_and_remote_display_refused(monkeypatch):
     monkeypatch.delenv("WAYLAND_DISPLAY")
     monkeypatch.setenv("DISPLAY","remote.example:0")
     assert not x11.available()
+
+
+def test_mouse_only_crop_and_blank_preview(target):
+    from Xlib import X
+    from cvplay import x11
+    from cvplay.actions import ExtendedAction
+    from cvplay.core import Action
+    conn,window=target
+    identity=x11.window_identity(window.id)
+    game=x11.X11Game(window.id,(),extended=("click",),buttons=("left",),
+                     expected_identity=identity,capture_region=(.25,.25,.75,.75))
+    try:
+        game.observe()
+        with pytest.raises(ValueError,match="allowlist"):
+            game.act(Action("w"))
+        assert game.dispatch_diagnostics()["attempted_events"]==0
+        game.act(ExtendedAction.parse({"kind":"click","point":[.5,.5],"button":"left"}))
+        received=events(conn)
+        assert (X.ButtonPress,1) in received and (X.ButtonRelease,1) in received
+        assert not any(kind in (X.KeyPress,X.KeyRelease) for kind,_ in received)
+    finally:
+        game.close()
+    # The lower-right region is a uniform background, not a usable
+    # observation for model or catalog dispatch.
+    region=(.7,.7,.95,.95)
+    preview=x11.X11Game(window.id,(),extended=("click",),buttons=("left",),
+                        expected_identity=identity,capture_region=region,capture_only=True)
+    try:
+        preview.observe()
+        assert preview.capture_diagnostics()["quality"]["suspect"]
+    finally:
+        preview.close()
+    game=x11.X11Game(window.id,(),extended=("click",),buttons=("left",),
+                     expected_identity=identity,capture_region=region)
+    try:
+        with pytest.raises(RuntimeError,match="suspect blank"):
+            game.observe()
+    finally:
+        game.close()
