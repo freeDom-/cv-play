@@ -444,6 +444,7 @@ class X11Game:
             return
         if self.root.query_pointer().mask & BUTTON_MASK:
             raise RuntimeError("Mouse button already held; stopping")
+        self._fresh()
         if action.kind=="scroll":
             button=4 if action.ticks>0 else 5
             for _ in range(abs(action.ticks)):
@@ -493,7 +494,7 @@ class X11Game:
         self._require_owner()
         self._closed.set()
         try:
-            if self._watcher is not None:
+            if self._watcher is not None and self._watcher.is_alive():
                 self._watcher.join(timeout=1)
                 if self._watcher.is_alive():
                     raise RuntimeError("X11 stop watcher did not exit")
