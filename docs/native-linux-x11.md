@@ -1,0 +1,55 @@
+# Native Linux/X11 — first implementation slice
+
+The shared native session engine can explicitly select environment `linux-x11`.
+Windows remains the default and is unchanged. Install the optional X11 extra
+with native Linux Python. There is no implicit backend fallback.
+
+This first slice is deliberately intended for deterministic native fixture
+testing on an isolated local Xvfb server. It also exposes a Python adapter
+for a trusted, single-screen uncomposited local X11 display with directly
+mapped root-child windows. It is not yet a general Linux desktop integration:
+reparenting window managers, compositors, remote displays, Wayland/XWayland,
+unsupported pixel formats and unverifiable target identity are refused.
+CLI/dashboard Linux target discovery and selection are the next work package.
+
+## Automated qualification
+
+Install Xvfb and xauth using the distribution package manager, then run:
+
+```bash
+python -m pip install -e '.[dev,x11]'
+xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \
+  env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 CVPLAY_X11_TEST=1 \
+  python -m pytest -q tests/test_native_x11.py
+```
+
+Never set the test flag on an ordinary desktop. The fixture explicitly creates
+its own game-like window and sets focus on the disposable server, uses real
+X11 GetImage and XTEST requests, and checks received key/button events. CI
+runs this separately on Ubuntu Python 3.11 and 3.13; the seven-job release
+matrix stays intact. The fixture covers crop coordinates, pointer-only
+authorization, geometry/focus/occlusion refusal, lease, F12/external stop,
+and the shared scheduler. Actual interactive Linux and Windows qualification
+remains separate.
+
+## Safety and scope
+
+The adapter pins local PID and process start ticks using X11 properties and
+/proc; it subscribes to window structure events. X11 properties are advisory:
+this is not isolation from hostile clients on the same display. X11 focus
+and global input checks cannot eliminate all races or input-grab interference.
+The adapter never activates the target, bypasses compositor permissions, or
+uses privileged device access. Use an isolated display for unattended tests.
+
+Only a bounded selected client rectangle is requested with GetImage; normalized
+pointer coordinates map back into that region. The initial capture format is
+24-bit TrueColor, 32-bit padded little-endian RGB. Blank captures are preview
+only; stale geometry and unauthorized actions are refused. XTEST request
+processing is not verified game delivery. Releases are attempted on error or
+stop; hard process/server crashes are not a guarantee of release. Native
+rewards remain unknown; no automatic skill promotion.
+
+Next: Linux profiles and application API/CLI selection, real native multi-step
+menu fixture with scripted loopback model, and cross-session observation
+fixture with service restart and persisted evidence checks. Then qualify
+window-manager and compositor integration and interactive Linux games.
