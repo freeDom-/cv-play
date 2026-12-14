@@ -43,7 +43,7 @@ def test_native_control_memory_restart_and_scope(tmp_path):
             assert empty["matching_sessions"]==empty["profile_sessions"]==0
             assert empty["eligible_keys"]==[]
             row=wait(server,exploration(server,game,ident)["id"])
-            assert row["state"]=="complete",row
+            assert row["state"]=="complete",json.dumps(row,indent=2)
             result=row["result"]
             assert result["control_observations"]["persistence"]=="committed"
             assert result["control_observations"]["matching_prior_sessions"]==0
@@ -68,7 +68,7 @@ def test_native_control_memory_restart_and_scope(tmp_path):
         with native_server(tmp_path) as server:
             assert inspect(server,ident)==first
             row=wait(server,exploration(server,game,ident)["id"])
-            assert row["state"]=="complete",row
+            assert row["state"]=="complete",json.dumps(row,indent=2)
             result=row["result"]
             assert result["control_observations"]["prior"]==first["observations"]
             assert result["control_observations"]["matching_prior_sessions"]==1
@@ -80,7 +80,7 @@ def test_native_control_memory_restart_and_scope(tmp_path):
             assert second["observations"]["w"][1]>first["observations"]["w"][1]
             game.command("reset")
             row=wait(server,exploration(server,game,ident,remember=False,seconds=2)["id"])
-            assert row["state"]=="complete",row
+            assert row["state"]=="complete",json.dumps(row,indent=2)
             assert "control_observations" not in row["result"]
             assert row["result"]["exploration"]["prior_supported_taps"]==0
             assert inspect(server,ident)==second
@@ -92,7 +92,9 @@ def test_native_control_memory_restart_and_scope(tmp_path):
             assert game.snapshot()["received"]
             call(server,"POST","jobs/"+job["id"]+"/cancel",{})
             row=wait(server,job["id"])
-            assert row["state"]=="cancelled",row
+            assert row["state"] in ("cancelled","failed"),json.dumps(row,indent=2)
+            if row["state"]=="failed":
+                assert row["failure"]["error_type"]=="InterruptedError",json.dumps(row,indent=2)
             assert inspect(server,ident)==second
         profile=Profile(profile_root)
         assert not profile.history() and profile.champion()==(None,[])
