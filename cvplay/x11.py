@@ -53,13 +53,13 @@ def xid(value):
 
 
 def _require_uncomposited(connection):
-    if (connection.screen_count()!=1 or connection.has_extension("XWAYLAND")
+    if (connection.screen_count()!=1 or connection.query_extension("XWAYLAND") is not None
             or xid(connection.get_selection_owner(connection.intern_atom("_NET_WM_CM_S0")))!=X.NONE):
         raise RuntimeError("Unsupported X11 desktop composition or screen configuration")
 
 
-def _connect():
-    connection=display.Display(local_display())
+def _connect(name=None):
+    connection=display.Display(local_display() if name is None else name)
     try:
         _require_uncomposited(connection)
         if not connection.has_extension("XTEST"):
@@ -173,12 +173,13 @@ class X11Game:
         try:
             # One cooperative cv-play lease per local X server. Abstract Unix
             # sockets avoid filesystem symlink and stale-lock-file hazards.
+            self._name=local_display()
             self._lease=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)
             try:
-                self._lease.bind("\0cv-play-x11-v1-"+local_display())
+                self._lease.bind("\0cv-play-x11-v1-"+self._name)
             except OSError:
                 raise RuntimeError("Another cv-play input session is active") from None
-            self._display=_connect()
+            self._display=_connect(self._name)
             self._display.set_error_handler(self._on_error)
             self.root=self._display.screen().root
             self.window=_target(self._display,target)
@@ -218,7 +219,7 @@ class X11Game:
     def _watch_stop(self):
         connection=None
         try:
-            connection=display.Display(local_display())
+            connection=display.Display(self._name)
             while not self._closed.wait(.02):
                 if self._external_cancelled() or self._held(connection,self._f12):
                     self._stopped.set()
@@ -244,7 +245,11 @@ class X11Game:
         if self._held(self._display,self._f12):
             self._stopped.set()
             raise InterruptedError("F12 stop requested")
-        while self._display.pending_events():
+        pending=self._display.pending_events()
+        if pending>1024:
+            self._stopped.set()
+            raise RuntimeError("Cannot identify authorized game window")
+        for _ in range(pending):
             event=self._display.next_event()
             if event.type in (X.DestroyNotify,X.UnmapNotify,X.ReparentNotify):
                 self._stopped.set()
@@ -380,6 +385,7 @@ class X11Game:
         if len(set(codes))!=len(codes) or any(self._held(self._display,code) for code in codes):
             raise RuntimeError("Key already held; stopping")
         pressed=[]
+        self._fresh()
         try:
             for code in codes:
                 self._guard()
@@ -428,6 +434,7 @@ class X11Game:
             points=[tuple(a+(b-a)*i/count for a,b in zip(action.point,action.end)) for i in range(1,count+1)]
             for point in (action.point,*points):
                 self._pointer_target(point)
+        self._fresh()
         last=self._move(action.point)
         current=action.point
         def guard():
@@ -447,8 +454,8 @@ class X11Game:
                     self._send(X.ButtonRelease,button)
             return
         button={"left":1,"middle":2,"right":3}[action.button]
+        guard()
         try:
-            guard()
             self._send(X.ButtonPress,button)
             if action.kind=="click":
                 self._wait(.025,guard)
