@@ -134,6 +134,8 @@ def test_geometry_focus_obstruction_and_stop(target):
         other.destroy()
         other=None
         window.set_input_focus(X.RevertToParent,X.CurrentTime)
+        gc=window.create_gc(foreground=0xabcdef)
+        window.fill_rectangle(gc,20,20,120,110)
         conn.sync()
         game.observe()
         stop.set()
