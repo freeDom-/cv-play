@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.23.0 improves native Live gameplay reliability, localized visual recognition, supervised exploration, capture regions, opt-in control observations and model request telemetry. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.24.0 introduces limited native Linux/X11 Live gameplay, isolated native integration tests, and improvements to model-menu and persistent-control diagnostics. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -411,7 +411,7 @@ The Training page starts bounded durable reference jobs (pause/cancel after an i
 
 ## Distribution builds
 
-Use Python 3.11 or 3.13 and a virtual environment. Install the pinned build tools with `python -m pip install -r requirements-build.txt`, then build with `python -m build --no-isolation`. The wheel includes the local web UI; ordinary installation requires Pillow only. Optional extras: `[neural]` for PyTorch, `[external]` for Gymnasium/Pygame and `[dev]` for pytest. Native gameplay requires native Windows Python, not WSL. For CPU-only neural installations, install the matching CPU PyTorch wheel from its official CPU index first. GPU builds depend on the local driver and PyTorch platform support.
+Use Python 3.11 or 3.13 and a virtual environment. Install the pinned build tools with `python -m pip install -r requirements-build.txt`, then build with `python -m build --no-isolation`. The wheel includes the local web UI; ordinary installation requires Pillow only. Optional extras: `[neural]` for PyTorch, `[external]` for Gymnasium/Pygame and `[dev]` for pytest. Windows native gameplay requires native Windows Python, not WSL. The optional [x11] extra enables the limited native Linux backend; see [Linux X11 limitations and setup](docs/native-linux-x11.md). For CPU-only neural installations, install the matching CPU PyTorch wheel from its official CPU index first. GPU builds depend on the local driver and PyTorch platform support.
 
 Run `python scripts/verify_distribution.py` to build twice with fixed source epoch, compare archive member content, and install the wheel and source distribution in separate fresh environments outside the repository. This tests deterministic member contents in one environment, not byte-identical compressed archives across platforms or fully locked transitive runtime dependencies. CI runs this check on Linux and Windows.
 
@@ -547,6 +547,10 @@ Use Diagnostics → Inspect storage for logical and unique file bytes, or Review
 ### v0.21.0
 See [measured release notes](docs/releases/v0.21.0.md), [offline learning](docs/live-learning.md), [storage maintenance](docs/storage-maintenance.md), and [native qualification](docs/native-windows-qualification.md).
 
+
+### v0.24.0
+
+Native Linux/X11 testability and native Live gameplay diagnostics. See [release notes](docs/releases/v0.24.0.md), [Linux X11 setup](docs/native-linux-x11.md), and [operator retest guide](docs/native-stabilization-retest.md). The Linux backend is limited to a local, single-screen uncomposited display with directly mapped windows; Wayland and general window-manager support remain future work.
 
 ### v0.23.0
 
