@@ -13,6 +13,7 @@ from .knowledge_library import environments
 from .models import OpenAIModel, ModelRequestError
 from .model_config import _build, MODEL_OPTION_DEFAULTS
 from .storage import Profile,canonical
+from .native_backend import NATIVE_ENVIRONMENTS
 
 IDENT=re.compile(r"[a-f0-9]{32}")
 MAX_PROFILES=100
@@ -20,13 +21,14 @@ GOALS={"stages":"Complete three stages","gates":"Open four gates",
        "targets":"Complete three extended-action targets","markers":"Complete marker objectives",
        "anchors":"Locate and click the target","moving":"Complete relocated visual objectives",
        "tictactoe":"Achieve positive native outcomes","platformer":"Reach the flag",
-       "workshop":"Complete the visible objective","windows":"Play the authorized offline game"}
+       "workshop":"Complete the visible objective","windows":"Play the authorized offline game",
+       "linux-x11":"Play the authorized offline game"}
 
 
 def games():
     rows=[dict(id=name,goal=GOALS[name],capabilities=capabilities_for(factory).describe(),native=False)
           for name,factory in sorted(environments().items())]
-    rows.append(dict(id="windows",goal=GOALS["windows"],capabilities=None,native=True))
+    rows.extend(dict(id=name,goal=GOALS[name],capabilities=None,native=True) for name in NATIVE_ENVIRONMENTS)
     return rows
 
 
@@ -109,7 +111,7 @@ class ManagedProfiles:
         if (type(name) is not str or not 1<=len(name.strip())<=100 or any(ord(c)<32 for c in name) or
                 type(game) is not str or game not in GOALS):
             raise ValueError("Invalid game or label")
-        if game=="windows":
+        if game in NATIVE_ENVIRONMENTS:
             caps=parse_caps(scope)
         else:
             if scope is not None:
@@ -142,7 +144,7 @@ class ManagedProfiles:
             raise ValueError("Stored profile metadata exceeds limits")
         scope=json.loads(raw)
         caps=parse_caps({key:scope[key] for key in ("keys","extended","buttons")})
-        if caps.describe()!=scope or game not in GOALS or (game!="windows" and caps!=capabilities_for(environments()[game])):
+        if caps.describe()!=scope or game not in GOALS or (game not in NATIVE_ENVIRONMENTS and caps!=capabilities_for(environments()[game])):
             raise ValueError("Stored profile scope differs")
         path=self._path(ident)
         with closing(sqlite3.connect((path/"knowledge.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
