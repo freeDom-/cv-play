@@ -81,6 +81,12 @@ class Fixture:
                     else:
                         window.fill_rectangle(gc,30,30,260,180)
                 else:
+                    # A static, visually varied playfield is not a blank capture.
+                    # Keep the moving object small to exercise localized recognition.
+                    gc.change(foreground=0x456789)
+                    window.fill_rectangle(gc,16,16,288,16)
+                    window.fill_rectangle(gc,16,208,288,16)
+                    gc.change(foreground=0xabcdef)
                     window.fill_rectangle(gc,self.position,100,24,24)
                 conn.sync()
 
