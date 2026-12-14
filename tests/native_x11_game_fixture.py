@@ -16,11 +16,15 @@ MENU_POINTS=((60,60),(200,100),(115,180))
 
 
 class Fixture:
-    def __init__(self,kind):
+    def __init__(self,kind,*,managed=False):
         if os.environ.get("CVPLAY_X11_TEST")!="1":
             raise RuntimeError("Use only an isolated Xvfb test display")
+        if type(managed) is not bool or (managed and os.environ.get("CVPLAY_OPENBOX_TEST")!="1"):
+            raise RuntimeError("Managed fixtures require isolated Openbox qualification")
         self.kind=kind
+        self.managed=managed
         self.window=None
+        self.frame=None
         self.stage=0
         self.position=80
         self.received=[]
@@ -31,7 +35,7 @@ class Fixture:
         self.error=None
         self.thread=threading.Thread(target=self._run,daemon=True)
         self.thread.start()
-        if not self.ready.wait(5) or self.error:
+        if not self.ready.wait(15 if managed else 5) or self.error:
             self.close()
             raise RuntimeError("Native fixture setup failed") from self.error
 
@@ -52,7 +56,7 @@ class Fixture:
             raise RuntimeError("Native fixture did not stop")
 
     def _run(self):
-        from Xlib import X,Xatom,XK,display
+        from Xlib import X,Xatom,XK,Xutil,display
         conn=None
         try:
             conn=display.Display()
@@ -64,8 +68,46 @@ class Fixture:
             window.set_wm_name("cv-play disposable "+self.kind+" fixture")
             window.set_wm_client_machine(socket.gethostname())
             window.change_property(conn.intern_atom("_NET_WM_PID"),Xatom.CARDINAL,32,[os.getpid()])
+            if self.managed:
+                # Match the managed-client qualification: publish hints before
+                # mapping, then wait for the real WM to reparent the client.
+                clients=conn.intern_atom("_NET_CLIENT_LIST")
+                wm_owner=conn.get_selection_owner(conn.intern_atom("WM_S0"))
+                if not getattr(wm_owner,"id",wm_owner):
+                    raise RuntimeError("No Openbox window manager owns the isolated display")
+                window.set_wm_class("cvplay-test","CVPlayTest")
+                window.change_property(conn.intern_atom("_NET_WM_WINDOW_TYPE"),Xatom.ATOM,32,
+                                       [conn.intern_atom("_NET_WM_WINDOW_TYPE_NORMAL")])
+                window.set_wm_hints(flags=Xutil.InputHint,input=1)
+                window.set_wm_normal_hints(flags=Xutil.PMinSize|Xutil.PMaxSize,
+                    min_width=320,min_height=240,max_width=320,max_height=240)
+                conn.sync()
             window.map()
+            if self.managed:
+                conn.sync()
+                deadline=time.monotonic()+10
+                while not self.stop.is_set() and time.monotonic()<deadline:
+                    prop=root.get_property(clients,Xatom.WINDOW,0,256)
+                    parent=window.query_tree().parent
+                    if (prop is not None and prop.format==32 and not prop.bytes_after and
+                            window.id in prop.value and window.get_attributes().map_state==X.IsViewable and
+                            parent.id!=root.id and parent.query_tree().parent.id==root.id):
+                        self.frame=parent.id
+                        break
+                    self.stop.wait(.025)
+                if self.frame is None:
+                    raise RuntimeError("Managed gameplay fixture was not reparented")
             window.set_input_focus(X.RevertToParent,X.CurrentTime)
+            if self.managed:
+                conn.sync()
+                deadline=time.monotonic()+3
+                while not self.stop.is_set() and time.monotonic()<deadline:
+                    focus=conn.get_input_focus().focus
+                    if getattr(focus,"id",focus)==window.id:
+                        break
+                    self.stop.wait(.025)
+                else:
+                    raise RuntimeError("Managed gameplay fixture did not receive focus")
             gc=window.create_gc(foreground=0xffffff)
             conn.sync()
             self.window=window.id
@@ -137,8 +179,8 @@ class Fixture:
 
 
 @contextmanager
-def fixture(kind):
-    game=Fixture(kind)
+def fixture(kind,*,managed=False):
+    game=Fixture(kind,managed=managed)
     try:
         yield game
     finally:
