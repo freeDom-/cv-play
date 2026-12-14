@@ -14,6 +14,7 @@ from .native_hybrid import run_native_hybrid,supported
 from .reactive import freeze
 from .storage import Recording
 from .windows import list_windows,window_identity
+from .native_backend import NATIVE_ENVIRONMENTS,get_native_backend
 from .live_diagnostics import context,record_failure
 
 FOCUS_DELAY=5
@@ -28,6 +29,19 @@ def _window(raw):
             any(type(raw[k]) is not int or not 1<=raw[k]<=2**32-1 for k in ("tid","pid"))):
         raise ValueError("Invalid authorized window")
     return int(raw["hwnd"]),(raw["tid"],raw["pid"])
+
+
+def _linux_window(raw):
+    # Process start ticks cross JSON/JavaScript as decimal strings, never floats.
+    if (type(raw) is not dict or set(raw)!={"xid","pid","process_start_ticks"} or
+            any(type(raw[k]) is not str or re.fullmatch(r"[1-9][0-9]{0,19}",raw[k]) is None
+                for k in ("xid","process_start_ticks")) or int(raw["xid"])>2**32-1):
+        raise ValueError("Invalid authorized window")
+    target=int(raw["xid"])
+    identity=(raw["pid"],int(raw["process_start_ticks"]))
+    if not get_native_backend("linux-x11").valid_identity(identity):
+        raise ValueError("Invalid authorized window")
+    return target,identity
 
 
 def catalog_report(mode,report):
@@ -89,7 +103,30 @@ class LiveDashboard:
         self.storage_admission=LiveRecordingAdmission(profiles.root,quota_mib=recording_quota_mib,min_free_mib=min_free_mib)
 
     def native_enabled(self):
+        # Legacy Windows-only capability flag retained for old clients.
         return self.enabled and supported()
+
+    def native_backends(self):
+        return {name:(self.native_enabled() if name=="windows" else
+                      self.enabled and get_native_backend(name).supported())
+                for name in NATIVE_ENVIRONMENTS}
+
+    def targets(self,environment):
+        if environment=="windows":
+            return self.windows()
+        if environment not in NATIVE_ENVIRONMENTS or not self.native_backends().get(environment):
+            raise ValueError("Selected native backend is unavailable")
+        if self.jobs.active is not None:
+            raise ValueError("List windows before starting a session")
+        backend=get_native_backend(environment)
+        rows=[]
+        for target,title in backend.list_targets()[:MAX_WINDOWS]:
+            try:
+                pid,ticks=backend.identity(target)
+            except RuntimeError:
+                continue
+            rows.append(dict(xid=str(target),title=title[:250],pid=pid,process_start_ticks=str(ticks)))
+        return rows
 
     def windows(self):
         if not self.native_enabled():
@@ -177,7 +214,8 @@ class LiveDashboard:
                 raise ValueError("Menu navigation requires authorized keys or left click")
             if revalidation=="guarded_menu_edges" and not left_click:
                 raise ValueError("Guarded menu revalidation requires authorized left click")
-            native=info["game"]=="windows"
+            environment=info["game"]
+            native=environment in NATIVE_ENVIRONMENTS
             remember_controls=body.get("remember_controls",False)
             if "remember_controls" in body and (not native or mode!="explore" or type(remember_controls) is not bool):
                 raise ValueError("Persistent native control observations require adaptive exploration")
@@ -200,10 +238,11 @@ class LiveDashboard:
             if native:
                 if continuous:
                     raise ValueError("Continuous reset is offline-only")
-                if not self.native_enabled():
-                    raise ValueError("Native Windows supervision is not enabled")
-                hwnd,identity=_window(body["window"])
-                if window_identity(hwnd)!=identity:
+                if not self.native_backends().get(environment):
+                    raise ValueError("Native Windows supervision is not enabled" if environment=="windows" else "Selected native backend is unavailable")
+                hwnd,identity=(_window(body["window"]) if environment=="windows" else _linux_window(body["window"]))
+                identify=window_identity if environment=="windows" else get_native_backend(environment).identity
+                if identify(hwnd)!=identity:
                     raise ValueError("Authorized window identity changed")
             elif body["window"] is not None:
                 raise ValueError("Offline sessions do not accept native windows")
@@ -294,7 +333,7 @@ class LiveDashboard:
                     progress(stage="focus-countdown",seconds=FOCUS_DELAY,actions=0)
                     if stop.wait(FOCUS_DELAY):
                         return dict(stop="cancelled before capture",actions=0,native_delivery_verified=False)
-                    if window_identity(hwnd)!=identity:
+                    if identify(hwnd)!=identity:
                         raise ValueError("Authorized window identity changed")
                     check_storage()
                     if region is not None:
@@ -302,7 +341,9 @@ class LiveDashboard:
                     if remember_controls:
                         extra["remember_controls"]=True
                     try:
-                        report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS["windows"],
+                        if environment!="windows":
+                            extra["environment"]=environment
+                        report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS[environment],
                             authorize=True,seconds=seconds,max_requests=max_requests,max_actions=32,
                             model=model,authorize_model=assisted,
                             preview_only=mode=="preview",stop_event=stop,preview=preview,
