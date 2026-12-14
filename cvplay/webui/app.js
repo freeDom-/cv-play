@@ -769,6 +769,8 @@ function liveModeChanged(){
     $("native-exploration-options").hidden=!nativeExplore;
     $("live-stagnation").disabled=!nativeExplore;$("live-settle").disabled=!nativeExplore;
     $("live-remember-controls").disabled=!nativeExplore;$("live-remember-controls").checked=false;
+    $("live-inspect-controls").disabled=!nativeExplore||!!liveJob||liveStarting;
+    $("live-control-status").textContent="";
     $("live-seconds").max=continuous||learning?120:30;
     if(!continuous&&!learning&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
     $("live-authorize").checked=false;
@@ -808,13 +810,30 @@ $("list-windows").addEventListener("click",guard(async()=>{
     const generation=++liveGeneration;
     const rows=await api(profile.game==="windows"?"live/windows":"live/targets/"+profile.game);
     if(generation!==liveGeneration||$("live-profile").value!==profile.id||liveJob||liveStarting)return;
-    liveWindows=rows;$("window").replaceChildren();$("live-capture-region").value="";$("live-remember-controls").checked=false;
+    liveWindows=rows;$("window").replaceChildren();$("live-capture-region").value="";$("live-remember-controls").checked=false;$("live-control-status").textContent="";
     for(const row of liveWindows){const option=document.createElement("option");option.value=row.hwnd||row.xid;option.textContent=row.title+" · "+option.value;$("window").append(option);}
     $("live-authorize").checked=false;$("live-authorize-model").checked=false;
 }));
-$("window").addEventListener("change",()=>{$("live-capture-region").value="";$("live-remember-controls").checked=false;$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
-$("live-capture-region").addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;$("live-remember-controls").checked=false;});
+$("window").addEventListener("change",()=>{$("live-capture-region").value="";$("live-control-status").textContent="";$("live-remember-controls").checked=false;$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
+$("live-capture-region").addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;$("live-remember-controls").checked=false;$("live-control-status").textContent="";});
 $("live-remember-controls").addEventListener("change",()=>{$("live-authorize").checked=false;});
+function readCaptureRegion(){
+    const input=$("live-capture-region");
+    if(input.disabled||!input.value.trim())return null;
+    const parts=input.value.split(",").map(v=>v.trim()),bounds=parts.map(Number);
+    if(parts.length!==4||parts.some(v=>!v)||bounds.some(v=>!Number.isFinite(v)||v<0||v>1)||bounds[2]-bounds[0]<.05||bounds[3]-bounds[1]<.05)throw Error("Enter four normalized region coordinates with at least 5% width and height.");
+    return bounds;
+}
+$("live-inspect-controls").addEventListener("click",guard(async()=>{
+    const profile=managedProfiles.find(p=>p.id===$("live-profile").value);
+    if(!profile||!nativeGame(profile.game)||$("live-mode").value!=="explore"||liveJob||liveStarting)return;
+    const scope=readCaptureRegion(),raw=$("live-capture-region").value;
+    const result=await api("profiles/"+profile.id+"/native-controls",{capture_region:scope});
+    if($("live-profile").value!==profile.id||$("live-mode").value!=="explore"||$("live-capture-region").value!==raw||liveJob||liveStarting)return;
+    const keys=result.eligible_keys.length?result.eligible_keys.join(", "):"none yet";
+    const counts=Object.entries(result.observations).map(([key,v])=>key+": "+v[1]+"/"+v[0]+" changed").join(" · ");
+    $("live-control-status").textContent=result.matching_sessions+" matching saved sessions / "+result.profile_sessions+" total · "+result.capacity_remaining+" slots remaining · eligible hints: "+keys+(counts?" · "+counts:"");
+}));
 $("live-form").addEventListener("submit",guard(async()=>{
     if(liveStarting||liveJob)return;
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);if(!profile)return;
@@ -827,13 +846,10 @@ $("live-form").addEventListener("submit",guard(async()=>{
     const catalog=(mode==="play"||mode==="continuous"||(mode==="model"&&intent!=="menu"))&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
     if(nativeGame(profile.game)&&!window)throw Error("Select an authorized window first");
     const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:$("live-authorize").checked};
-    const regionInput=$("live-capture-region");
-    if(!regionInput.disabled&&regionInput.value.trim()){
-        const parts=regionInput.value.split(",").map(v=>v.trim());
-        const bounds=parts.map(Number);
-        if(parts.length!==4||parts.some(v=>!v)||bounds.some(v=>!Number.isFinite(v)||v<0||v>1)||bounds[2]-bounds[0]<.05||bounds[3]-bounds[1]<.05)throw Error("Enter four normalized region coordinates with at least 5% width and height.");
+    const region=readCaptureRegion();
+    if(region!==null){
         if(catalog.length)throw Error("Remove the full-frame catalog before using a capture region.");
-        body.capture_region=bounds;
+        body.capture_region=region;
     }
     if(mode==="model"){
         if(!profile.model)throw Error("Save model settings first.");
@@ -915,7 +931,9 @@ async function pollLive(){
         }
         if(row.result?.control_observations){
             const c=row.result.control_observations;
-            $("live-learning-progress").textContent="Native visual observations: "+c.persistence+" · "+Object.keys(c.session_counts).length+" observed tap keys · "+(row.result.exploration?.prior_supported_taps??0)+" prior-supported taps · no causal or reward proof";
+            $("live-learning-progress").textContent="Native visual observations: "+c.persistence+(c.skip_reason?" ("+c.skip_reason+")":c.persistence_error?" ("+c.persistence_error+")":"")+" · "+(c.matching_prior_sessions??0)+" matching prior sessions · "+Object.keys(c.session_counts).length+" observed tap keys · "+(row.result.exploration?.prior_supported_taps??0)+" prior-supported taps · no causal or reward proof";
+        }else if(row.kind==="native-explore"&&row.state==="complete"){
+            $("live-learning-progress").textContent="No persistent control observations requested for this session.";
         }
         if(row.result?.learning_after){const l=row.result.learning_after;$("live-learning-progress").textContent=(row.result.learning_variant||"relative-v1")+" · "+l.trials+" committed trials · "+l.qualified_rules+" repeated nonconflicting rules · no promotion";}
         if(row.result?.metrics){const m=row.result.metrics;const pct=v=>v==null?"n/a":(100*v).toFixed(1)+"%";$("live-learning-progress").textContent=(row.result.learning_variant||"relative-v1")+" · Frozen "+pct(m.frozen.positive_rate)+" vs exploration "+pct(m.exploration.positive_rate)+" positive actions · "+row.result.completed_pairs+" paired episodes · click "+pct(m.frozen.by_kind.click?.positive_rate)+" · drag "+pct(m.frozen.by_kind.drag?.positive_rate)+" · tap "+pct(m.frozen.by_kind.tap?.positive_rate)+" · hold "+pct(m.frozen.by_kind.hold?.positive_rate)+" · mean reward "+(m.frozen.mean_reward?.toFixed(2)??"n/a")+" · terminals "+pct(m.frozen.terminal_rate)+" · "+(row.result.moving_acceptance_passed===true?"fixture thresholds passed":row.result.moving_acceptance_passed===false?"fixture thresholds not passed":"no acceptance verdict");}
