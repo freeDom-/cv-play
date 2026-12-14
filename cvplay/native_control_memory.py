@@ -19,14 +19,21 @@ class ControlMemory:
     Complete recorded sessions only. Each session contributes at most once;
     capacity is bounded without silently deleting operator data.
     """
-    def __init__(self,profile,caps,region):
+    def __init__(self,profile,caps,region,*,environment="windows"):
         if type(caps) is not ActionCapabilities or not caps.keys or caps.buttons or set(caps.extended)-{"hold"}:
             raise ValueError("Invalid native control memory scope")
-        profile.check_environment("windows")
+        from .native_backend import get_native_backend
+        get_native_backend(environment)
+        profile.check_environment(environment)
         self.profile=profile
         self.caps=caps
-        self.scope=canonical(dict(version=1,state="native-pooled-v1",capabilities=caps.describe(),
-                                  capture_region=validate_region(region)))
+        scope=dict(version=1,state="native-pooled-v1",capabilities=caps.describe(),
+                   capture_region=validate_region(region))
+        # Preserve the exact existing Windows ledger key. Other platforms
+        # use separate profile environments and explicit scope identities.
+        if environment!="windows":
+            scope["environment"]=environment
+        self.scope=canonical(scope)
 
     def _validate(self,summary):
         if type(summary) is not dict or set(summary)-set(self.caps.keys):
