@@ -108,7 +108,12 @@ def isolated_test_options(monkeypatch):
 
 @pytest.mark.parametrize("effort",["off","low"])
 def test_three_native_menu_decisions_then_abstention(tmp_path,effort):
-    with fixture("menu") as game,gateway() as (endpoint,requests,_,_,_),native_server(tmp_path) as server:
+    exercise_menu(tmp_path,effort)
+
+
+def exercise_menu(tmp_path,effort,*,managed=False):
+    with fixture("menu",managed=managed) as game,gateway() as (endpoint,requests,_,_,_),native_server(tmp_path) as server:
+        assert (game.frame is not None)==managed
         body=model_body(server,game,endpoint,effort=effort)
         assert request(server,"POST","/api/v1/live/start",body|{"authorize_model":False})[0]==400
         assert not requests
