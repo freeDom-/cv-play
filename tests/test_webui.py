@@ -363,3 +363,49 @@ def test_storage_inventory_and_retention_dashboard(tmp_path):
             assert not errors,errors
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("CVPLAY_BROWSER_TEST")!="1",reason="Explicit browser integration required")
+def test_linux_native_profile_dashboard_controls(tmp_path,monkeypatch):
+    from playwright.sync_api import sync_playwright,expect
+    from cvplay import app_live
+    # Browser routing test only. Real X11 delivery is exercised separately
+    # under an isolated X server; do not inject on a normal desktop.
+    monkeypatch.setattr(app_live.LiveDashboard,"native_backends",
+                        lambda self:{"windows":False,"linux-x11":True})
+    monkeypatch.setattr(app_live.LiveDashboard,"targets",lambda self,environment:[
+        dict(xid="42",pid=17,process_start_ticks="9007199254740993",title="Test X11 window")
+    ] if environment=="linux-x11" else [])
+    with running(tmp_path) as server,sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        try:
+            page=browser.new_page()
+            page.goto(server.origin+"/#token="+server.token)
+            expect(page.locator("#game option[value='linux-x11']")).to_have_count(1)
+            page.locator("#game").select_option("linux-x11")
+            page.locator("#label").fill("Native Linux")
+            page.locator("#keys").fill("w,a")
+            page.locator("#actions").fill("")
+            page.locator("#buttons").fill("")
+            page.locator("#create-profile button").click()
+            expect(page.locator("#profile-title")).to_have_text("Native Linux")
+            page.locator('nav [data-page="live"]').click()
+            expect(page.locator("#native-status")).to_contain_text("Choose the exact")
+            page.locator("#list-windows").click()
+            expect(page.locator("#window option")).to_have_text("Test X11 window · 42")
+            page.locator("#live-mode").select_option("explore")
+            expect(page.locator("#live-remember-controls")).to_be_visible()
+            assert page.locator("#live-mode option[value='learn']").is_disabled()
+            page.locator("#live-remember-controls").check()
+            page.locator("#live-authorize").check()
+            captured=[]
+            def intercept(route):
+                captured.append(route.request.post_data_json)
+                route.fulfill(status=400,json={"error":"Test request intercepted"})
+            page.route("**/api/v1/live/start",intercept)
+            page.locator("#live-start").click()
+            expect(page.locator("#notice")).to_contain_text("Test request intercepted")
+            assert captured[0]["window"]=={"xid":"42","pid":17,"process_start_ticks":"9007199254740993"}
+            assert captured[0]["remember_controls"] is True
+        finally:
+            browser.close()
