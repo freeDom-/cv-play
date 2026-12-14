@@ -50,6 +50,8 @@ def exercise_control_memory(tmp_path,*,managed=False):
             row=wait(server,exploration(server,game,ident)["id"])
             assert row["state"]=="complete",json.dumps(row,indent=2)
             result=row["result"]
+            if managed:
+                assert result["capture"]["frame_xid"]==str(game.frame),row
             assert result["control_observations"]["persistence"]=="committed"
             assert result["control_observations"]["matching_prior_sessions"]==0
             assert result["reward"] is None and not result["promotion"]
