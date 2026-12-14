@@ -837,3 +837,9 @@ Operator retest on v0.23.0 (December 14): installation, version/dashboard startu
 | 6 | #182: broader Linux qualification and Wayland | Interactive X11/DPI/window manager coverage, then compositor-supported consent-based Wayland capture/input; reject unsupported modes. |
 
 Prioritize deterministic fixtures and automated regression tests rather than trying to run a proprietary game or the operator's private inference endpoint in CI. Keep Windows focus/stop and remaining DPI/input qualification in parallel. Do not equate Xvfb success, OS input admission, or pixel changes with game-delivery proof or trusted rewards.
+
+### v0.24.0 integration and next qualification
+
+#185–188 merged, 28/28 exact-head CI jobs successful and merged trees verified. #188's Xvfb/loopback HTTP suite passes, including three sequential mouse-only menu actions, abstention, structured fallback request-budget exhaustion, stale response, cancellation and timeout. #189's first Ubuntu fixture run passed 17 other native tests but failed the movement scenario before persistence; static playfield contrast added to keep the blank-capture guard intact. Require updated #189 CI and actual ledger-restart evidence before release. v0.24.0 is a constrained native Linux automation milestone, not general Linux desktop or a claim that the original commercial-game defects are solved.
+
+Next: supervised v0.24.0 Windows retest of #183/#184 and remaining safety gates; then X11 window-manager support and an interactive Linux qualification matrix, followed by consent-based Wayland integration. Keep the actual user-reported defects open until operator evidence is available. See [native stabilization retest](native-stabilization-retest.md).
