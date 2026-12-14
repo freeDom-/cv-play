@@ -218,3 +218,30 @@ def test_openbox_focus_loss_refuses_input(desktop):
         assert not any(kind in (X.KeyPress,X.KeyRelease) for kind,_ in events(conn))
     finally:
         game.close()
+
+
+@pytest.fixture
+def managed_gameplay(openbox_desktop,monkeypatch):
+    from cvplay import app_live
+    _,root,clients,wm,state=openbox_desktop
+    assert wm.poll() is None,state()
+    until(lambda:client_ids(root,clients)==(),"empty client list before gameplay",diagnostics=state)
+    # The existing event-driven fixtures also require explicit isolated-X11 opt-in.
+    monkeypatch.setenv("CVPLAY_X11_TEST","1")
+    monkeypatch.setattr(app_live,"FOCUS_DELAY",0)
+    monkeypatch.delenv("CV_PLAY_API_KEY",raising=False)
+    try:
+        yield
+    finally:
+        until(lambda:client_ids(root,clients)==(),"gameplay client cleanup",diagnostics=state)
+
+
+@pytest.mark.parametrize("effort",["off","low"])
+def test_openbox_model_menu_workflow(tmp_path,effort,managed_gameplay):
+    from test_native_menu_x11 import exercise_menu
+    exercise_menu(tmp_path,effort,managed=True)
+
+
+def test_openbox_persistent_control_workflow(tmp_path,managed_gameplay):
+    from test_native_control_x11 import exercise_control_memory
+    exercise_control_memory(tmp_path,managed=True)
