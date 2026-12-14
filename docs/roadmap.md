@@ -821,3 +821,19 @@ The 17-session archive contained six failed model-assisted sessions, false nativ
 #175–180 are reviewed and merged, with 42 successful exact-head CI jobs. Each merged tree matched its tested head; stacked dependencies were retargeted to a content-identical main base. Integrated feature tip `7d21f220efd3f1ab380f3c98a7cedb5361f7e14b`; verify its main push CI and the v0.23.0 release gates separately. The private screenshot replay recognized 8/8 movements and 0/2 unchanged Space actions as changed, yielding four states per session. Synthetic fixtures, not the user's screenshots, are committed. The source fixes do not close actual native or endpoint acceptance. After integration, prioritize a supervised Marble Age menu test with at least three model decisions, Roguelike exploration and cross-session observation reuse, and the original DPI/focus/stop tests before expanding learning authority or making a release claim.
 
 Release candidate v0.23.0: native stabilization, no new reward authority. Recover v0.22.0 only at its original tested release merge, if absent. Do not tag an untested later source tree. Next milestone: operator native qualification and genuinely novel offline holdout visuals, not additional desktop authority.
+
+
+## Phase 9 — Linux-native testability and the two outstanding native defects
+
+Operator retest on v0.23.0 (December 14): installation, version/dashboard startup, capture-only fixture, primary monitor at 100%, and Roguelike movement detection reported successful (5/25 checklist items). Input-authorized fixture, other display cells, native safety tests, reviewed catalog, and model/performance checks remain unqualified. Marble Age model navigation and Roguelike persistent control observations remain operator-reported failures; fresh logs were not supplied and their precise causes are unconfirmed. Keep these two defects P0, with Linux-native testability as their first enabling implementation dependency.
+
+| Order | Work package | Acceptance |
+|---|---|---|
+| 1 | #182: explicit native backend contract | Windows behavior and existing profile/ledger keys remain compatible; shared scheduler selects only registered backends, no implicit fallback or input expansion. |
+| 2 | #182: local Linux X11 capture/input | Opt-in X11 adapter with verified target, focus, geometry, bounded keyboard/mouse actions, crop, cancellation and release cleanup; fail closed on unsupported display/session. Exercise a real isolated Xvfb fixture in Linux CI; this is not Wayland or real-game qualification. |
+| 3 | #182: CLI/dashboard native backend integration | Explicit backend/profile selection and target identity; shared native recordings, no Windows or offline fallback; deterministic local fixture runs through application API. |
+| 4 | #183: model-assisted navigation | Mouse-only native fixture with a scripted loopback OpenAI-compatible endpoint, at least three consecutive accepted decisions, error, timeout, cancellation and stale-response cases. Actual Marble Age retest with operator endpoint still required. |
+| 5 | #184: persistent native observations | Repeated real native sessions, opt-in and opt-out, completed recordings, persisted counts and later reuse across service restart; scope, cancellation and failure diagnostics. Actual Roguelike retest still required. |
+| 6 | #182: broader Linux qualification and Wayland | Interactive X11/DPI/window manager coverage, then compositor-supported consent-based Wayland capture/input; reject unsupported modes. |
+
+Prioritize deterministic fixtures and automated regression tests rather than trying to run a proprietary game or the operator's private inference endpoint in CI. Keep Windows focus/stop and remaining DPI/input qualification in parallel. Do not equate Xvfb success, OS input admission, or pixel changes with game-delivery proof or trusted rewards.
