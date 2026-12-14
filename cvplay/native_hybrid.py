@@ -33,6 +33,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     if type(hwnd) is not int or not 1<=hwnd<=2**64-1 or type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
         raise ValueError("Invalid native window or capabilities")
     backend.target_metadata(hwnd,expected_identity)
+    if environment!="windows" and expected_identity is None:
+        raise ValueError("Explicit native window identity required")
     left_click="click" in caps.extended and "left" in caps.buttons
     if model_intent=="menu" and not (caps.keys or left_click):
         raise ValueError("Menu navigation requires authorized keys or left click")
