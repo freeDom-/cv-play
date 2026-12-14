@@ -236,6 +236,12 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             latched = latched or bool(cancelled and cancelled())
             return latched or time.monotonic() >= deadline
 
+        def reasoning_budget_exhausted():
+            # Logical decisions and physical HTTP attempts have separate
+            # counters: structured-format fallback/retries can consume the
+            # transport budget before the logical proposal budget is spent.
+            return worker.requests>=max_requests or (live_model is not None and live_model.calls>=live_model.max_calls)
+
         def fresh(frame, reasoning=False):
             age = time.monotonic()-frame.observation.captured_at
             limit = max_reasoning_age_ms if reasoning and max_reasoning_age_ms is not None else max_age_ms
@@ -332,7 +338,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     local = None
                 else:
                     candidate = Proposal(frame,local,generation)
-            if candidate is None and local is None and worker.requests < max_requests and fresh(frame):
+            if candidate is None and local is None and not reasoning_budget_exhausted() and fresh(frame):
                 if request_window_ms and (deadline-time.monotonic())*1000<request_window_ms:
                     if worker.idle():
                         insufficient_time+=1
@@ -455,7 +461,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             recording.event("action_skipped",step=generation,reason="cancelled or stale before dispatch")
                             raise InterruptedError("Recorded proposal cancelled or stale before dispatch")
             if ((max_reasoning_age_ms is not None or fallback_active) and max_requests>0 and candidate is None and local is None
-                    and worker.requests>=max_requests and worker.idle()):
+                    and reasoning_budget_exhausted() and worker.idle()):
                 stop = "reasoning budget"
                 break
             if generation >= max_actions:

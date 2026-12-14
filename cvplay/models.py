@@ -617,6 +617,8 @@ class OpenAIModel:
         system=action_system(capabilities)+(
             " This session has the operator-selected menu navigation intent. Identify a visible "
             "Play, Start, Continue or equivalent control that enters ordinary offline gameplay. "
+            "If a clearly visible intermediate local profile, scenario or level selection is required, "
+            "choose an existing ordinary offline entry only when its purpose is unambiguous. "
             "Use only an authorized key or left-click on a clearly visible control; never guess "
             "coordinates, open external links, alter settings, purchase, log in or delete anything. "
             "If already in gameplay, if the visible target is ambiguous, or if no permitted "
