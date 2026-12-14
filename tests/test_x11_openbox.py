@@ -3,6 +3,7 @@
 Do not run this suite on an ordinary desktop. No model or game binaries needed.
 """
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -50,17 +51,24 @@ def openbox_desktop(tmp_path_factory):
     supporting=conn.intern_atom("_NET_SUPPORTING_WM_CHECK")
     clients=conn.intern_atom("_NET_CLIENT_LIST")
     selection=conn.intern_atom("WM_S0")
-    log=tmp_path_factory.mktemp("openbox")/"wm.log"
+    work=tmp_path_factory.mktemp("openbox")
+    log=work/"wm.log"
+    started=work/"started"
     wm=None
     def state():
         return dict(wm_exit=wm.poll() if wm is not None else None,
                     wm_owner=xid(conn.get_selection_owner(selection)),
                     clients=client_ids(root,clients),
                     root_event_mask=root.get_attributes().all_event_masks,
+                    startup_callback=started.is_file(),
                     log_tail=log.read_bytes()[-4096:].decode("utf-8","replace") if log.exists() else "")
     def ready():
         if wm.poll() is not None:
             pytest.fail(f"Openbox exited during initialization: {state()!r}")
+        # Openbox invokes --startup only after its startup sequence. Root
+        # properties alone can be visible before that sequence is complete.
+        if not started.is_file():
+            return False
         prop=root.get_property(supporting,Xatom.WINDOW,0,1)
         if (prop is None or prop.format!=32 or len(prop.value)!=1 or prop.bytes_after or
                 xid(conn.get_selection_owner(selection))==X.NONE or
@@ -78,7 +86,8 @@ def openbox_desktop(tmp_path_factory):
         assert root.get_property(supporting,Xatom.WINDOW,0,1) is None, "Use a fresh disposable Xvfb server"
         assert xid(conn.get_selection_owner(selection))==X.NONE, "An existing WM owns this display"
         with log.open("wb") as stream:
-            wm=subprocess.Popen(["openbox","--sm-disable","--config-file","/etc/xdg/openbox/rc.xml"],
+            wm=subprocess.Popen(["openbox","--sm-disable","--config-file","/etc/xdg/openbox/rc.xml",
+                                 "--startup","touch "+shlex.quote(str(started))],
                                 stdout=stream,stderr=subprocess.STDOUT)
             until(ready,"WM selection, redirect and EWMH initialization",diagnostics=state)
             yield conn,root,clients,wm,state
@@ -127,6 +136,8 @@ def managed_window(desktop,title):
     window.set_wm_hints(flags=Xutil.InputHint,input=1)
     window.set_wm_normal_hints(flags=Xutil.PMinSize|Xutil.PMaxSize,
         min_width=320,min_height=240,max_width=320,max_height=240)
+    # Publish the full client identity/hints before asking the WM to map it.
+    conn.sync()
     window.map()
     conn.sync()
     def ready():
