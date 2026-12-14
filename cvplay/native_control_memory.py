@@ -49,15 +49,17 @@ class ControlMemory:
             raise ValueError("Native control observation budget exceeded")
         return summary
 
-    def load(self):
+    def inspect(self):
+        """Read a consistent, bounded view of persisted data for this scope."""
         combined={}
         with closing(self.profile.connect()) as db:
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_control_observations'").fetchone():
-                return combined
+            db.execute("BEGIN")
+            present=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_control_observations'").fetchone()
+            total=db.execute("SELECT COUNT(*) FROM native_control_observations").fetchone()[0] if present else 0
             rows=db.execute("""SELECT CASE WHEN length(summary)<=? THEN summary END
                 FROM native_control_observations WHERE scope=? ORDER BY session LIMIT ?""",
-                (MAX_SUMMARY_BYTES,self.scope,MAX_SESSIONS+1)).fetchall()
-        if len(rows)>MAX_SESSIONS:
+                (MAX_SUMMARY_BYTES,self.scope,MAX_SESSIONS+1)).fetchall() if present else []
+        if total>MAX_SESSIONS or len(rows)>MAX_SESSIONS:
             raise ValueError("Native control memory exceeds budget")
         for (raw,) in rows:
             if raw is None:
@@ -65,7 +67,13 @@ class ControlMemory:
             for key,(trials,changes) in self._validate(json.loads(raw)).items():
                 a,b=combined.get(key,(0,0))
                 combined[key]=(a+trials,b+changes)
-        return combined
+        return dict(scope=json.loads(self.scope),matching_sessions=len(rows),profile_sessions=total,
+                    capacity_remaining=MAX_SESSIONS-total,observations=combined,
+                    eligible_keys=[key for key,counts in sorted(combined.items()) if hint_score(counts)>0],
+                    causal=False,reward_inferred=False,promotion=False)
+
+    def load(self):
+        return self.inspect()["observations"]
 
     def commit(self,session,summary):
         if type(session) is not str or re.fullmatch(r"[a-f0-9]{32}",session) is None:

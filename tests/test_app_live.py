@@ -122,3 +122,40 @@ def test_catalog_preflight_and_local_only(tmp_path):
         assert row["state"]=="complete",row
         assert row["result"]["actions"]==0 and row["result"]["reasoning_requests"]==0
         assert "No catalog action" in row["result"]["diagnostic"]
+
+
+def test_native_interruption_classification(tmp_path,monkeypatch):
+    import time
+    from cvplay import app_live
+    from cvplay.hybrid import DispatchInterrupted
+    from cvplay.live_diagnostics import record_failure
+    from cvplay.storage import Recording
+    monkeypatch.setattr(app_live,"supported",lambda:True)
+    monkeypatch.setattr(app_live,"FOCUS_DELAY",0)
+    monkeypatch.setattr(app_live,"window_identity",lambda hwnd:(12,34))
+    app=Application(tmp_path,enable_native=True)
+    try:
+        p=app.profiles.create({"label":"Windows","game":"windows","capabilities":{"keys":["a"],"extended":[],"buttons":[]}})
+        body={"profile":p["id"],"mode":"preview","seconds":1,"window":{"hwnd":"5","tid":12,"pid":34},"authorize":True,"catalog":[]}
+        for exc,state in [(DispatchInterrupted("deadline"),"complete"),
+                          (DispatchInterrupted("proposal_age"),"failed"),
+                          (InterruptedError("F12 stop requested"),"cancelled"),
+                          (InterruptedError("private I/O detail"),"failed")]:
+            def native(profile,*args,**kwargs):
+                try:
+                    raise exc
+                except InterruptedError as caught:
+                    record_failure(Recording(profile.root),caught,stage="dispatch")
+                    raise
+            monkeypatch.setattr(app_live,"run_native_hybrid",native)
+            job=app.live.start(body)
+            end=time.monotonic()+5
+            while app.jobs.get(job["id"])["state"]=="running" and time.monotonic()<end:
+                time.sleep(.01)
+            row=app.jobs.get(job["id"])
+            assert row["state"]==state,row
+            details=row["failure"] if state=="failed" else row["result"]
+            assert details["http_requests"]==0 and not details["recording_complete"]
+            assert "private I/O detail" not in str(details)
+    finally:
+        app.close()
