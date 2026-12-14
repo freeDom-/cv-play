@@ -69,6 +69,9 @@ X11 = NativeBackend("linux-x11","cvplay.x11","X11Game","linux","xid",
                     ("pid","process_start_ticks"),(2**32-1,2**64-1),"available")
 
 
+NATIVE_ENVIRONMENTS=("windows","linux-x11")
+
+
 def get_native_backend(environment):
     # Only reviewed, explicitly registered implementations. Never import an
     # arbitrary module from a profile, model or request.
