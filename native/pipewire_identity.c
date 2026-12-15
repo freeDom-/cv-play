@@ -3,6 +3,7 @@
  * No connection by name, node selection by name, or fallback.
  */
 #include <pipewire/pipewire.h>
+#include <pipewire/permission.h>
 #include <errno.h>
 #include <stdint.h>
 #include <inttypes.h>
