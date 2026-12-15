@@ -722,6 +722,10 @@ function liveProfileChanged(){
     const native=nativeGame(profile?.game),liveEnabled=!!liveBackends[profile?.game];
     $("window-options").hidden=!native;
     $("native-status").textContent=liveEnabled?"Choose the exact offline game window.":"Selected native backend unavailable. Start cv-play serve --enable-native on a supported local desktop.";
+    const linux=profile?.game==="linux-x11";
+    $("live-native-check").hidden=!linux;
+    $("live-native-check-status").hidden=!linux;
+    $("live-native-check").disabled=!linux||!!liveJob||liveStarting;
     $("list-windows").disabled=!liveEnabled||!!liveJob;
     $("live-capabilities").textContent=profile?JSON.stringify(profile.capabilities):"Create a game profile first.";
     $("live-start").disabled=!profile||!!liveJob||liveStarting||(native&&!liveEnabled);
@@ -734,6 +738,7 @@ function liveProfileChanged(){
     if((unsupported&&$("live-mode").value==="explore")||(native&&$("live-mode").value==="continuous"))$("live-mode").value="preview";
     if(liveSetupProfile!==profile?.id){
         liveSetupProfile=profile?.id;liveGeneration++;
+        $("live-native-check-status").textContent="";
         $("live-learning-variant").value="relative-v1";
         $("live-catalog").value="";$("live-capture-region").value="";$("window").replaceChildren();liveWindows=[];
         $("live-authorize").checked=false;
@@ -804,6 +809,19 @@ $("live-learning-variant").addEventListener("change",()=>{$("live-authorize").ch
 $("live-model-intent").addEventListener("change",liveModeChanged);
 for(const id of ["live-seconds","live-episodes","live-actions","live-holdout-episodes","live-holdout-steps"]){$(id).addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});}
 for(const id of ["live-request-timeout","live-menu-guard"]){$(id).addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});}
+$("live-native-check").addEventListener("click",guard(async()=>{
+    const profile=managedProfiles.find(p=>p.id===$("live-profile").value);
+    if(profile?.game!=="linux-x11"||liveJob||liveStarting)return;
+    const generation=liveGeneration;
+    $("live-native-check").disabled=true;
+    try{
+        const result=await api("live/readiness/linux-x11");
+        if(generation!==liveGeneration||$("live-profile").value!==profile.id||liveJob||liveStarting)return;
+        $("live-native-check-status").textContent=result.message;
+    }finally{
+        if(generation===liveGeneration)$("live-native-check").disabled=!!liveJob||liveStarting;
+    }
+}));
 $("list-windows").addEventListener("click",guard(async()=>{
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);
     if(!profile||!nativeGame(profile.game)||!liveBackends[profile.game])return;
