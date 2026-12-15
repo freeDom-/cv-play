@@ -25,6 +25,8 @@ KNOWN={
     "Client capture area may be obstructed":("capture_obstructed","Client area may be obstructed. Uncover the authorized window."),
     "Authorized game is not the visible foreground window":("focus_lost","The authorized game is no longer the visible foreground window."),
     "Authorized window identity changed":("identity_changed","The selected window identity changed. Select and authorize it again."),
+    "X11 root geometry changed during capture":("geometry_changed","The X11 desktop dimensions changed during capture."),
+    "X11 root geometry changed since observation":("geometry_changed","The X11 desktop dimensions changed since observation."),
     "Client geometry changed during capture":("geometry_changed","The client geometry changed during capture."),
     "Client geometry changed since observation":("geometry_changed","The client geometry changed since observation."),
     "Client area is not entirely within the virtual desktop":("geometry_offscreen","Move the whole game client onto the visible desktop."),
