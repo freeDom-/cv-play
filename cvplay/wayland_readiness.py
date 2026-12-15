@@ -72,6 +72,10 @@ def check():
     # Environment is a hint, not proof of compositor identity or authorization.
     if not os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE","") not in ("","wayland"):
         return _report("session")
+    # Do not autolaunch a session bus or follow a TCP/alternate-bus fallback.
+    address=os.environ.get("DBUS_SESSION_BUS_ADDRESS","")
+    if not address.startswith("unix:") or ";" in address:
+        return _report("session_bus")
     tool=shutil.which("gdbus")
     if tool is None:
         return _report("dependency")
