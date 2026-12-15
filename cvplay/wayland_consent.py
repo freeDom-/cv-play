@@ -42,13 +42,16 @@ async def check(*,authorize=False,seconds=30.,stop=None):
         await asyncio.wait_for(bus.connect(),timeout=3.)
         transport=PortalTransport(bus)
         version=await asyncio.wait_for(transport.capability_version(),timeout=3.)
-        if version is None:
+        if stop is not None and stop.is_set():
+            result=refusal("cancelled")
+        elif version is None:
             result=refusal("window_capture_unavailable")
         elif not uint(version) or version<3:
             result=refusal("portal_version")
         else:
             result=await negotiate(transport,authorize=True,version=version,
                                    seconds=seconds,stop=stop)
+        if uint(version):
             result["portal_version"]=version
     except asyncio.TimeoutError:
         result=refusal("timeout")
@@ -71,4 +74,11 @@ async def check(*,authorize=False,seconds=30.,stop=None):
 
 
 def run(*,authorize=False,seconds=30.):
-    return asyncio.run(check(authorize=authorize,seconds=seconds))
+    try:
+        return asyncio.run(check(authorize=authorize,seconds=seconds))
+    except KeyboardInterrupt:
+        # Task cancellation attempts cleanup; no verified closure report is
+        # available after a terminal interrupt. Never assert a closed session.
+        row=refusal("cancelled")
+        row["session_active"]=None
+        return row
