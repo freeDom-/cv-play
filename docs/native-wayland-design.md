@@ -1,0 +1,80 @@
+# Native Wayland feasibility (v0.26.0 design)
+
+This is a research work package, not a registered native backend. Existing
+Windows and X11 profiles, authorization and input guards stay unchanged.
+Wayland must not fall back to XWayland, XTEST, privileged uinput or compositor
+control shortcuts to bypass consent.
+
+## Read-only capability probe
+
+Run from the intended desktop user session:
+
+```bash
+cv-play wayland-check
+```
+
+The optional GLib `gdbus` command is required. The diagnostic requires a
+Wayland environment hint and a single Unix session bus address; it uses
+five fixed property reads with a shared five-second subprocess wait budget.
+The desktop portal service may be activated by these reads. It neither
+creates a session nor opens a permission dialog, stream, or input channel.
+
+The report records ScreenCast and RemoteDesktop versions and their source,
+cursor and device bitmasks, with per-property status. Missing or malformed
+properties stay unknown; positive advertisements are only capability hints.
+No portal response is treated as a grant. All readiness, capture, input,
+identity and authorization flags remain false. Raw bus errors and addresses
+are not exported. A partial response is useful evidence, not a backend
+failure or success verdict.
+
+## Protocol basis
+
+Official XDG Desktop Portal API references:
+
+- [ScreenCast](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html)
+- [RemoteDesktop](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
+- [Session](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Session.html)
+
+ScreenCast supports consent-based source selection and a PipeWire remote.
+For a combined capture/control session, the RemoteDesktop session is used
+for device selection, ScreenCast source selection and session start.
+RemoteDesktop v2 includes an EIS connection method; this is a version
+candidate, not evidence that a connection or device is available. The
+protocol also has D-Bus input methods, but cv-play must not silently switch
+transports after an EIS connection. Portal versions, advertised capability
+bits, actual grants and working stream/device lifecycles are separate.
+
+## Proposed incremental work
+
+1. Build an injectable asynchronous request/session lifecycle with explicit
+   start authorization, bounded cancellation, one owner connection, request
+   correlation, response validation, close/revocation cleanup and no persisted
+   restore token. First use a fake portal on a private session bus.
+2. Add capture-only PipeWire negotiation in a disposable compositor session.
+   Request one window source only; reject monitor fallback, multiple sources,
+   malformed stream metadata and unsupported formats. Track stream identity,
+   frame age, dimensions and source loss. Separate screenshot sharing consent
+   for the external model from desktop capture consent.
+3. Investigate compositor-specific evidence for the selected window, input
+   focus/target identity, coordinate mapping, keyboard/pointer device scope
+   and topology changes. A portal grant can have desktop-wide input authority
+   and does not by itself establish window-restricted dispatch. Without a
+   reliable restriction and validation mechanism, keep input disabled.
+4. Only after target/stop semantics are qualified, implement separately
+   authorized EIS input against a disposable fixture, bounded actions,
+   release cleanup, revocation and stop, and exact fixture receipt. Do not
+   claim global F12 interception is available on Wayland; qualify an explicit
+   compositor-supported emergency stop or an equivalent safe stop mechanism.
+5. Exercise the existing deterministic menu and control-memory workflows,
+   then interactive desktop qualification on each supported compositor.
+   No general Wayland or real commercial-game claim follows from fake tests.
+
+## Acceptance boundaries
+
+No production profile/environment registration until a reviewed backend
+satisfies its actual capture and input contract. Capture-only feasibility
+can be qualified separately. Revocation, closed sessions, missing identity,
+stale frames, changed mappings, unsupported grants and unavailable stops
+must fail closed; an admitted event is not verified game delivery.
+Actual compositor testing, PipeWire negotiation, focus isolation, EIS and
+physical display/DPI qualification remain outstanding.

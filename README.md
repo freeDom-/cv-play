@@ -548,6 +548,10 @@ Use Diagnostics → Inspect storage for logical and unique file bytes, or Review
 See [measured release notes](docs/releases/v0.21.0.md), [offline learning](docs/live-learning.md), [storage maintenance](docs/storage-maintenance.md), and [native qualification](docs/native-windows-qualification.md).
 
 
+### Experimental Wayland feasibility
+
+`cv-play wayland-check` reports advertised desktop portal capabilities without requesting permission, capturing pixels or injecting input. This is a diagnostic only; Wayland gameplay is not enabled. See [Wayland feasibility design](docs/native-wayland-design.md).
+
 ### v0.25.0
 
 Managed Linux desktop qualification. See [release notes](docs/releases/v0.25.0.md), [Linux X11 setup and qualification](docs/native-linux-x11.md), and [operator retest guide](docs/native-stabilization-retest.md). Openbox is tested on isolated Xvfb; other window managers, compositors, physical multi-monitor/scaling and Wayland remain unqualified.
