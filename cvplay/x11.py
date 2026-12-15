@@ -203,7 +203,7 @@ class X11Game:
         self._display=None
         self._watcher=None
         self._lease=None
-        self._geometry=self._observed_region=self._observed_at=None
+        self._geometry=self._observed_region=self._observed_at=self._observed_root=None
         self._capture_diagnostics=self._dispatch_diagnostics=None
         self._xerror=False
         try:
@@ -323,10 +323,14 @@ class X11Game:
         border=geo.border_width if outer else 0
         return (origin.x-border,origin.y-border,origin.x+geo.width+border,origin.y+geo.height+border)
 
+    def _root_geometry(self):
+        root=self.root.get_geometry()
+        return (0,0,int(root.width),int(root.height))
+
     def _client_geometry(self):
         x,y,r,b=self._bounds(self.window)
-        root=self.root.get_geometry()
-        if not (0<=x<r<=root.width and 0<=y<b<=root.height
+        _,_,width,height=self._root_geometry()
+        if not (0<=x<r<=width and 0<=y<b<=height
                 and r-x>=2 and b-y>=2 and (r-x)*(b-y)<=MAX_PIXELS):
             raise RuntimeError("Client area is not entirely within the virtual desktop")
         return x,y,r,b
@@ -381,13 +385,15 @@ class X11Game:
         return dict(self._dispatch_diagnostics) if self._dispatch_diagnostics is not None else None
 
     def observe(self):
-        self._geometry=self._observed_region=self._observed_at=None
+        self._geometry=self._observed_region=self._observed_at=self._observed_root=None
         self._capture_diagnostics=dict(backend="x11-getimage-root-region",geometry=None,
                                        occlusion_check="stacking rectangles and nine client samples",quality=None,
                                        frame_xid=str(self.frame.id) if self.frame is not None else None)
         self._check()
+        root_geometry=self._root_geometry()
         geometry=self._client_geometry()
         self._capture_diagnostics["geometry"]=geometry
+        self._capture_diagnostics["root_geometry"]=root_geometry
         self._check_capture_area(geometry)
         cropped=region_geometry(geometry,self._capture_region)
         if self._capture_region is not None:
@@ -399,6 +405,8 @@ class X11Game:
             raise RuntimeError("Unsupported X11 capture pixel format")
         image=Image.frombytes("RGB",(r-x,b-y),result.data,"raw","BGRX")
         self._check()
+        if self._root_geometry()!=root_geometry:
+            raise RuntimeError("X11 root geometry changed during capture")
         if self._client_geometry()!=geometry:
             raise RuntimeError("Client geometry changed during capture")
         self._check_capture_area(geometry)
@@ -407,11 +415,13 @@ class X11Game:
         if quality["suspect"] and not self._capture_only:
             raise RuntimeError("Native capture is suspect blank; use capture-only preview and verify the target")
         obs=replace(Observation.from_image(image),geometry=geometry,captured_at=captured_at)
-        self._geometry,self._observed_region,self._observed_at=geometry,cropped,captured_at
+        self._geometry,self._observed_region,self._observed_at,self._observed_root=geometry,cropped,captured_at,root_geometry
         return obs
 
     def _guard(self):
         self._check()
+        if self._observed_root is not None and self._root_geometry()!=self._observed_root:
+            raise RuntimeError("X11 root geometry changed since observation")
         if self._geometry is None or self._client_geometry()!=self._geometry:
             raise RuntimeError("Client geometry changed since observation")
         self._check_capture_area(self._geometry)
