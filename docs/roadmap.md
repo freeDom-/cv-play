@@ -863,3 +863,7 @@ slice adds schema 2 logical root/region evidence, offscreen and edge fixtures,
 and conservative root-size invalidation. Physical multi-monitor/DPI and
 commercial-game operator retests remain outstanding; do not treat simulated
 display resolution tests as those qualifications.
+
+### v0.25.0 release preparation
+
+The release candidate is stacked on #197. Require exact feature heads, reviewed merges, integrated feature push, release PR CI and release-merge CI before publication. After this milestone prioritize operator retests of #183/#184 and physical display arrangements; investigate consent-based Wayland capture/input in a separate phase. Unsupported compositors and XWayland must continue to fail closed. No general Linux desktop or actual commercial-game qualification claim.
