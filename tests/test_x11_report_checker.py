@@ -12,7 +12,9 @@ def fixture_report(scope):
         input_authorized=scope,expected_managed=True,managed=True,
         fixture_delivery_verified=scope,native_game_delivery_verified=False,
         model_endpoint_verified=False,checks={k:True for k in COMMON|(INPUT if scope else CAPTURE)},
-        readiness=report("ready"),status="passed")
+        readiness=report("ready"),status="passed",capture=dict(backend="x11-getimage-root-region",
+        geometry=[40,50,360,290],capture_geometry=[120,110,280,230],capture_region=[.25,.25,.75,.75],
+        frame_xid="123",quality={"suspect":False}))
     if scope:
         row["dispatch"]={k:dict(completed=True,game_delivery_verified=False,accepted_events=2,
                                  rejected_events=0,attempted_events=2) for k in ACTIONS}
@@ -32,6 +34,7 @@ def test_two_scopes_required_and_no_game_claim():
         mixed[field]=value
         if field=="managed":
             mixed["expected_managed"]=False
+            mixed["capture"]["frame_xid"]=None
         assert valid(mixed)
         assert not summarize([capture,mixed])["passed"]
 
@@ -54,4 +57,13 @@ def test_missing_receipt_and_bad_admission_refused():
     assert not valid(row)
     row=fixture_report(False)
     row["dispatch"]={}
+    assert not valid(row)
+
+
+def test_capture_geometry_and_frame_are_required():
+    row=fixture_report(False)
+    row["capture"]["capture_geometry"][0]+=1
+    assert not valid(row)
+    row=fixture_report(False)
+    row["capture"]["frame_xid"]=None
     assert not valid(row)
