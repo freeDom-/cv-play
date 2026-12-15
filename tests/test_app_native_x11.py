@@ -85,3 +85,28 @@ def test_native_disabled_does_not_discover_linux_targets(tmp_path,target):
         assert profile["game"]=="linux-x11"
         assert request(server,"POST","/api/v1/live/start",dict(profile=profile["id"],
             mode="preview",seconds=1,window=None,authorize=True,catalog=[]))[0]==400
+
+
+def test_real_x11_readiness_is_read_only(tmp_path,target,monkeypatch):
+    from cvplay import native_readiness
+    from Xlib import X
+    conn,window=target
+    before=conn.get_input_focus().focus.id
+    events(conn)
+    with native_server(tmp_path) as server:
+        row=call(server,"GET","live/readiness/linux-x11")
+        assert row==native_readiness.report("ready"),row
+        assert conn.get_input_focus().focus.id==before
+        assert not any(kind in (X.KeyPress,X.KeyRelease,X.ButtonPress,X.ButtonRelease)
+                       for kind,_ in events(conn))
+        # Claiming the compositor selection must make the real server
+        # prerequisite check fail, without changing production capture guards.
+        window.set_selection_owner(conn.intern_atom("_NET_WM_CM_S0"),X.CurrentTime)
+        conn.sync()
+        try:
+            assert call(server,"GET","live/readiness/linux-x11")==native_readiness.report("configuration")
+        finally:
+            # The disposable target fixture destroys the selection owner.
+            pass
+    monkeypatch.setenv("WAYLAND_DISPLAY","wayland-0")
+    assert native_readiness.check()==native_readiness.report("session")
