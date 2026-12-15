@@ -644,6 +644,9 @@ def _main(argv=None):
     native.add_argument("--authorize", action="store_true", required=True)
     sub.add_parser("windows", help="List available Windows game windows")
     sub.add_parser("wayland-check",help="Read-only experimental Wayland portal capability diagnostic; no session or input")
+    consent=sub.add_parser("wayland-session-check",help="Experimental operator-approved single-window portal metadata handshake; closes immediately")
+    consent.add_argument("--authorize",action="store_true",required=True)
+    consent.add_argument("--seconds",type=int,choices=range(1,61),default=30,metavar="1..60")
     readiness=sub.add_parser("native-check",help="Read-only native Linux server prerequisites, no capture or input")
     readiness.add_argument("--backend",choices=("linux-x11",),required=True)
     targets=sub.add_parser("native-targets",help="List visible targets for an explicit native backend")
@@ -1697,6 +1700,11 @@ def _main(argv=None):
         time.sleep(5)
         print(json.dumps(capture_probe(args.hwnd, args.test_key), indent=2))
         return
+    if args.command == "wayland-session-check":
+        from .wayland_consent import run
+        result=run(authorize=args.authorize,seconds=args.seconds)
+        print(json.dumps(result,indent=2))
+        return 0 if result["status"]=="negotiated" else 1
     if args.command == "wayland-check":
         from .wayland_readiness import check
         print(json.dumps(check(),indent=2))
