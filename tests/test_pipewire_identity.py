@@ -34,7 +34,7 @@ def terminate(process):
 
 
 @pytest.fixture
-def isolated(tmp_path):
+def isolated(tmp_path,request):
     runtime=tmp_path/"runtime"
     runtime.mkdir(mode=0o700)
     # Do not inherit a desktop socket path, configuration or remote name.
@@ -58,7 +58,8 @@ def isolated(tmp_path):
             while not sockpath.is_socket() and daemon.poll() is None and time.monotonic()<end:
                 time.sleep(.025)
             assert sockpath.is_socket() and daemon.poll() is None,(tmp_path/"daemon.log").read_text(errors="replace")
-            producer=subprocess.Popen([str(source)],env=env,stdout=source_log,stderr=subprocess.STDOUT)
+            command=[str(source)]+(['--frames'] if getattr(request,'param',False) else [])
+            producer=subprocess.Popen(command,env=env,stdout=source_log,stderr=subprocess.STDOUT)
             end=time.monotonic()+10
             node=None
             while time.monotonic()<end and producer.poll() is None:
@@ -129,3 +130,71 @@ def test_no_protocol_fallback(isolated):
     finally:
         left.close()
         right.close()
+
+
+def launch_capture(isolated):
+    helper,path,env,node,serial,_=isolated
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
+        sock.settimeout(2)
+        sock.connect(str(path))
+        sock.settimeout(None)
+        return subprocess.Popen([str(helper),str(sock.fileno()),str(node),str(serial),"--frame"],
+                                env=env,pass_fds=(sock.fileno(),),stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE,text=True)
+
+
+def capture_ports(isolated,consumer):
+    _,_,env,node,_,_=isolated
+    end=time.monotonic()+8
+    while time.monotonic()<end and consumer.poll() is None:
+        rows=json.loads(subprocess.check_output(["pw-dump"],env=env,timeout=2))
+        sinks=[r["id"] for r in rows if r.get("type")=="PipeWire:Interface:Node" and
+               r.get("info",{}).get("props",{}).get("node.name")=="cvplay-isolated-capture"]
+        if len(sinks)==1:
+            ports=[r for r in rows if r.get("type")=="PipeWire:Interface:Port"]
+            def matching(owner,direction):
+                return [r["id"] for r in ports if
+                        str(r.get("info",{}).get("props",{}).get("node.id"))==str(owner)
+                        and r.get("info",{}).get("direction")==direction]
+            outputs,inputs=matching(node,"output"),matching(sinks[0],"input")
+            if len(outputs)==len(inputs)==1:
+                return outputs[0],inputs[0]
+        time.sleep(.025)
+    pytest.fail("Exact producer and capture ports were not registered")
+
+
+def expected_digest():
+    value=14695981039346656037
+    for y in range(240):
+        for x in range(320):
+            for channel in (x&255,y&255,(x^y)&255):
+                value=((value^channel)*1099511628211)&((1<<64)-1)
+    return f"{value:016x}"
+
+
+@pytest.mark.parametrize("isolated",[True],indirect=True)
+def test_first_rgbx_frame(isolated):
+    _,_,env,_,_,_=isolated
+    consumer=launch_capture(isolated)
+    try:
+        output,input_=capture_ports(isolated,consumer)
+        subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
+        stdout,stderr=consumer.communicate(timeout=10)
+        assert consumer.returncode==0,(stdout,stderr)
+        assert stdout.strip()==f"frame 320 240 {expected_digest()}"
+    finally:
+        terminate(consumer)
+        consumer.communicate(timeout=3)
+
+
+def test_frame_source_removed_before_capture(isolated):
+    _,_,_,_,_,producer=isolated
+    consumer=launch_capture(isolated)
+    try:
+        capture_ports(isolated,consumer)
+        terminate(producer)
+        stdout,stderr=consumer.communicate(timeout=5)
+        assert consumer.returncode==1 and not stdout,(stdout,stderr)
+    finally:
+        terminate(consumer)
+        consumer.communicate(timeout=3)
