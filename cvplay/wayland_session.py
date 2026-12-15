@@ -6,6 +6,8 @@ method, verify the signal sender/interface, and return the method reply path
 and response signal path separately. arm_session() subscribes to Session.Closed
 and bus/portal owner loss before CreateSession; these latch transport.revoked.
 disconnect() must release the dedicated connection and all subscriptions.
+Close operations must be idempotent for already-closed or nonexistent
+predicted handles; a mismatched handle is never used for cleanup.
 
 This module never opens PipeWire, emits input or registers a backend. The
 session is closed on every exit, including a successful metadata handshake.
@@ -85,8 +87,8 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
     if not uint(version) or version<3:
         report["code"]="portal_version"
         return report
-    if (type(seconds) not in (int,float) or not math.isfinite(seconds)
-            or not 0<seconds<=60):
+    if (type(seconds) not in (int,float) or not 0<seconds<=60
+            or not math.isfinite(seconds)):
         raise ValueError("Invalid handshake budget")
     sender=transport.sender
     if type(sender) is not str or re.fullmatch(r":[0-9]{1,10}\.[0-9]{1,10}",sender) is None:
@@ -144,6 +146,8 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
         if response[2]!=0:
             raise Refused("denied" if response[2]==1 else "portal_failure")
         check_stop()
+        if "restore_token" in response[3] or "devices" in response[3]:
+            raise Refused("unexpected_grant")
         return response[3]
 
     async def cleanup(operation,*args):
@@ -180,5 +184,5 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
         await cleanup(transport.disconnect)
         report["cleanup_confirmed"]=cleanup_ok
         if not cleanup_ok:
-            report.update(status="refused",code="cleanup_failure",stream=None)
+            report.update(status="refused",code="cleanup_failure",stream=None,session_active=None)
     return report
