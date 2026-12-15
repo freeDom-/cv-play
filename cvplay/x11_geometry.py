@@ -49,7 +49,8 @@ def evidence(root,client,regions):
 
 
 def valid_evidence(row,root,client):
-    if type(row) is not dict:
+    if (type(row) is not dict or row.get("physical_monitors_verified") is not False or
+            row.get("dpi_verified") is not False):
         return False
     try:
         return row==evidence(root,client,row["logical_regions"])
