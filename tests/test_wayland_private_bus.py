@@ -14,6 +14,8 @@ async def exercise(mode):
     from dbus_next.aio import MessageBus
     from cvplay.wayland_dbus import PortalTransport,DEST,SC,REQUEST,SESSION
     from cvplay.wayland_session import PREFIX,negotiate
+    from cvplay.wayland_consent import check as consent_check
+    operator=mode.startswith("operator_")
 
     # All three connections are on the disposable CI bus, never the desktop bus.
     address=os.environ["DBUS_SESSION_BUS_ADDRESS"]
@@ -30,8 +32,10 @@ async def exercise(mode):
         from dbus_next.constants import NameFlag,RequestNameReply
         assert await service.request_name(DEST,NameFlag.DO_NOT_QUEUE)==RequestNameReply.PRIMARY_OWNER
         attacker=await MessageBus(bus_address=address).connect()
-        client=await MessageBus(bus_address=address).connect()
-        transport=PortalTransport(client)
+        transport=None
+        if not operator:
+            client=await MessageBus(bus_address=address).connect()
+            transport=PortalTransport(client)
 
         def handler(msg):
             nonlocal session
@@ -40,6 +44,15 @@ async def exercise(mode):
             if msg.interface in (REQUEST,SESSION) and msg.member=="Close":
                 calls.append((msg.interface,msg.path))
                 return Message.new_method_return(msg)
+            if (msg.path==PREFIX and msg.interface=="org.freedesktop.DBus.Properties" and
+                    msg.member=="Get"):
+                assert operator and msg.signature=="ss" and msg.body[0]==SC
+                name=msg.body[1]
+                assert name in ("version","AvailableSourceTypes")
+                calls.append(("property",name))
+                value=(2 if mode=="operator_old" else 6) if name=="version" else (1 if mode=="operator_monitor" else 3)
+                signature="i" if mode=="operator_bad" else "u"
+                return Message.new_method_return(msg,"v",[Variant(signature,value)])
             if msg.path!=PREFIX or msg.interface!=SC:
                 return
             calls.append((msg.member,msg.signature))
@@ -81,6 +94,22 @@ async def exercise(mode):
 
         service.add_message_handler(handler)
         stop=asyncio.Event()
+        if operator:
+            row=await asyncio.wait_for(consent_check(authorize=True,seconds=5,stop=stop),timeout=15)
+            assert row["input_authorized"] is False and row["capture_tested"] is False
+            assert row["target_verified"] is False and row["backend_registered"] is False
+            if mode=="operator_success":
+                assert row["status"]=="negotiated" and row["portal_version"]==6,row
+                assert row["cleanup_confirmed"] and row["session_active"] is False,row
+                assert calls[:2]==[("property","version"),("property","AvailableSourceTypes")]
+                assert [c[0] for c in calls[2:]]==["CreateSession","SelectSources","Start",SESSION]
+                assert calls[-1]==(SESSION,session)
+            else:
+                code={"operator_old":"portal_version","operator_monitor":"window_capture_unavailable",
+                      "operator_bad":"transport_failure"}[mode]
+                assert row["status"]=="refused" and row["code"]==code,row
+                assert all(c[0]=="property" for c in calls) and session is None
+            return
         task=asyncio.create_task(negotiate(transport,authorize=True,version=6,stop=stop,seconds=5))
         if mode not in ("success","wrong_type"):
             await asyncio.wait_for(entered.wait(),timeout=3)
@@ -126,4 +155,11 @@ async def exercise(mode):
 
 @pytest.mark.parametrize("mode",["success","cancel","owner_loss","closed","spoof","wrong_type"])
 def test_private_portal_handshake(mode):
+    asyncio.run(exercise(mode))
+
+
+@pytest.mark.parametrize("mode",["operator_success","operator_old","operator_monitor","operator_bad"])
+def test_private_operator_consent(mode,monkeypatch):
+    monkeypatch.setenv("WAYLAND_DISPLAY","isolated-test-fixture")
+    monkeypatch.setenv("XDG_SESSION_TYPE","wayland")
     asyncio.run(exercise(mode))
