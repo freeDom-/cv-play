@@ -766,6 +766,7 @@ function liveModeChanged(){
     $("live-learning-variant-label").hidden=!(learning||evaluating);
     $("live-learning-variant").disabled=!(learning||evaluating)||!!liveJob||liveStarting;
     $("learning-live-options").hidden=!learning;
+    $("live-authorization-text").textContent=learning?"I authorize this bounded session and persistent learning from completed offline reward evidence.":"I authorize this bounded session and reviewed input scope. Native catalogs must match the current client-area capture.";
     $("holdout-live-options").hidden=!evaluating;$("live-authorize-evaluation").disabled=!evaluating;$("live-authorize-evaluation").checked=false;
     $("live-holdout-episodes").disabled=!evaluating;$("live-holdout-steps").disabled=!evaluating;
     $("live-duration-label").hidden=evaluating;$("live-seconds").disabled=evaluating;
@@ -884,7 +885,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
     if(mode==="continuous"||mode==="learn"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     if(mode==="learn"||mode==="evaluate")body.learning_variant=$("live-learning-variant").value;
-    if(mode==="learn")body.authorize_learning=true;
+    if(mode==="learn"){if(!body.authorize)throw Error("Authorize this session and persistent offline learning.");body.authorize_learning=true;}
     if(mode==="evaluate"){if(!$("live-authorize-evaluation").checked)throw Error("Authorize frozen holdout separately.");body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;$("live-learning-variant").disabled=true;
     $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";$("live-telemetry").textContent="";
