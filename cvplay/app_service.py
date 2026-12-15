@@ -180,6 +180,12 @@ class Application:
                             active_job=self.jobs.active,job_limit=MAX_JOBS,native_enabled=self.live.native_enabled(),
                             native_backends=self.live.native_backends(),
                             live_storage_admission=self.live.storage_admission.describe())
+        if method=="GET" and path==["live","readiness","linux-x11"]:
+            from .native_readiness import check,report
+            if not self.live.enabled:
+                return report("disabled")
+            with self.jobs.idle():
+                return check()
         if method=="GET" and path==["live","windows"]:
             with self.jobs.idle():
                 return self.live.windows()
