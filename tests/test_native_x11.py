@@ -243,3 +243,152 @@ def test_mouse_only_crop_and_blank_preview(target):
             game.observe()
     finally:
         game.close()
+
+
+@pytest.fixture
+def managed_target(target):
+    """Simulated EWMH reparenting, using real X windows, not a mock backend."""
+    from Xlib import X,Xatom
+    conn,window=target
+    root=conn.screen().root
+    frame=root.create_window(100,120,340,280,0,conn.screen().root_depth,X.InputOutput,
+        X.CopyFromParent,background_pixel=0x777777)
+    atom=conn.intern_atom("_NET_CLIENT_LIST")
+    window.reparent(frame,10,30)
+    frame.map()
+    window.map()
+    root.change_property(atom,Xatom.WINDOW,32,[window.id])
+    window.set_input_focus(X.RevertToParent,X.CurrentTime)
+    gc=window.create_gc(foreground=0xabcdef)
+    window.fill_rectangle(gc,20,20,120,110)
+    conn.sync()
+    try:
+        yield conn,window,frame
+    finally:
+        root.delete_property(atom)
+        window.reparent(root,40,50)
+        frame.destroy()
+        conn.sync()
+
+
+def test_managed_client_capture_input_and_crop(managed_target):
+    from Xlib import X,XK
+    from cvplay import x11
+    from cvplay.actions import ExtendedAction
+    from cvplay.core import Action
+    conn,window,frame=managed_target
+    assert (window.id,"cv-play X11 disposable fixture") in x11.list_windows()
+    assert frame.id not in dict(x11.list_windows())
+    game=x11.X11Game(window.id,("w",),extended=("click",),buttons=("left",),
+        expected_identity=x11.window_identity(window.id),capture_region=(.25,.25,.75,.75))
+    try:
+        obs=game.observe()
+        assert obs.geometry==(110,150,430,390)
+        assert obs.pixel(0,0)==(171,205,239)
+        assert game.capture_diagnostics()["capture_geometry"]==(190,210,350,330)
+        assert game.capture_diagnostics()["frame_xid"]==str(frame.id)
+        game.act(Action("w"))
+        code=conn.keysym_to_keycode(XK.string_to_keysym("w"))
+        received=events(conn)
+        assert (X.KeyPress,code) in received and (X.KeyRelease,code) in received
+        game.observe()
+        game.act(ExtendedAction.parse({"kind":"click","point":[.5,.5],"button":"left"}))
+        received=events(conn)
+        assert (X.ButtonPress,1) in received and (X.ButtonRelease,1) in received
+        pointer=conn.screen().root.query_pointer()
+        assert (pointer.root_x,pointer.root_y)==(270,270)
+        assert not game.dispatch_diagnostics()["game_delivery_verified"]
+    finally:
+        game.close()
+
+
+@pytest.mark.parametrize("level",["frame","root"])
+def test_managed_client_obstruction_refuses_dispatch(managed_target,level):
+    from Xlib import X
+    from cvplay import x11
+    from cvplay.core import Action
+    conn,window,frame=managed_target
+    game=x11.X11Game(window.id,("w",),expected_identity=x11.window_identity(window.id))
+    overlay=None
+    try:
+        game.observe()
+        parent=frame if level=="frame" else conn.screen().root
+        x,y=(20,40) if level=="frame" else (120,160)
+        overlay=parent.create_window(x,y,20,20,0,conn.screen().root_depth,X.InputOutput,
+            X.CopyFromParent,background_pixel=0xffffff)
+        overlay.map()
+        conn.sync()
+        with pytest.raises(RuntimeError,match="obstructed"):
+            game.act(Action("w"))
+        assert game.dispatch_diagnostics()["attempted_events"]==0
+    finally:
+        if overlay is not None:
+            overlay.destroy()
+            conn.sync()
+        game.close()
+
+
+def test_managed_client_frame_change_latches_stop(managed_target):
+    from cvplay import x11
+    from cvplay.core import Action
+    conn,window,frame=managed_target
+    game=x11.X11Game(window.id,("w",),expected_identity=x11.window_identity(window.id))
+    try:
+        game.observe()
+        frame.configure(x=105)
+        conn.sync()
+        with pytest.raises(RuntimeError,match="geometry"):
+            game.act(Action("w"))
+        assert game.dispatch_diagnostics()["attempted_events"]==0
+        game.observe()
+        window.reparent(conn.screen().root,110,150)
+        window.map()
+        conn.sync()
+        with pytest.raises(RuntimeError,match="identity changed"):
+            game.act(Action("w"))
+        assert game.dispatch_diagnostics()["attempted_events"]==0
+        with pytest.raises(InterruptedError):
+            game.observe()
+    finally:
+        game.close()
+
+
+def test_unlisted_reparented_client_refused(managed_target):
+    from cvplay import x11
+    conn,window,frame=managed_target
+    conn.screen().root.delete_property(conn.intern_atom("_NET_CLIENT_LIST"))
+    conn.sync()
+    assert window.id not in dict(x11.list_windows())
+    with pytest.raises(RuntimeError,match="managed client frame"):
+        x11.window_identity(window.id)
+
+
+def test_managed_client_must_fit_inside_frame(managed_target):
+    from cvplay import x11
+    conn,window,frame=managed_target
+    frame.configure(width=200)
+    conn.sync()
+    game=x11.X11Game(window.id,("w",),expected_identity=x11.window_identity(window.id))
+    try:
+        with pytest.raises(RuntimeError,match="obstruction"):
+            game.observe()
+    finally:
+        game.close()
+
+
+def test_managed_client_list_removal_latches_stop(managed_target):
+    from cvplay import x11
+    from cvplay.core import Action
+    conn,window,frame=managed_target
+    game=x11.X11Game(window.id,("w",),expected_identity=x11.window_identity(window.id))
+    try:
+        game.observe()
+        conn.screen().root.delete_property(conn.intern_atom("_NET_CLIENT_LIST"))
+        conn.sync()
+        with pytest.raises(RuntimeError,match="managed client frame"):
+            game.act(Action("w"))
+        assert game.dispatch_diagnostics()["attempted_events"]==0
+        with pytest.raises(InterruptedError):
+            game.observe()
+    finally:
+        game.close()

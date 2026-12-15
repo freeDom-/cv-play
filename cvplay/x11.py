@@ -1,7 +1,7 @@
 """Experimental local X11 adapter; no Wayland, remote or compositor fallback.
 
-Initial scope: a single uncomposited X screen with directly mapped root-child
-windows. X11 peers are trusted; this is not a security boundary against other
+Scope: a single uncomposited X screen, direct root-child clients or one
+verified EWMH-managed reparenting frame. X11 peers are trusted; this is not a security boundary against other
 clients of the display. Use an isolated Xvfb for unattended fixture tests.
 """
 from dataclasses import replace
@@ -96,10 +96,39 @@ def _process_start(pid):
         raise RuntimeError("Cannot identify authorized game window") from None
 
 
-def _identity(connection,window):
+def _managed_clients(connection):
     root=connection.screen().root
-    if xid(window.query_tree().parent)!=root.id or window.get_attributes().map_state!=X.IsViewable:
-        raise RuntimeError("X11 target must be a visible direct root-child window")
+    prop=root.get_property(connection.intern_atom("_NET_CLIENT_LIST"),Xatom.WINDOW,0,MAX_WINDOWS)
+    if prop is None:
+        return ()
+    if prop.format!=32 or prop.bytes_after or len(prop.value)>MAX_WINDOWS:
+        raise RuntimeError("Cannot verify X11 managed client list")
+    clients=tuple(int(value) for value in prop.value)
+    if any(not 1<=value<=2**32-1 for value in clients) or len(set(clients))!=len(clients):
+        raise RuntimeError("Cannot verify X11 managed client list")
+    return clients
+
+
+def _client_frame(connection,window,managed=None):
+    """Allow only a visible direct client or a single verified WM frame."""
+    root=connection.screen().root
+    if window.get_attributes().map_state!=X.IsViewable:
+        raise RuntimeError("X11 target must be a visible client window")
+    parent=window.query_tree().parent
+    if xid(parent)==root.id:
+        return None
+    if managed is None:
+        managed=_managed_clients(connection)
+    if (type(parent) is int or window.id not in managed or
+            xid(parent.query_tree().parent)!=root.id or
+            parent.get_attributes().map_state!=X.IsViewable or
+            parent.get_attributes().win_class!=X.InputOutput):
+        raise RuntimeError("Cannot verify X11 managed client frame")
+    return parent
+
+
+def _identity(connection,window):
+    _client_frame(connection,window)
     if window.get_attributes().win_class!=X.InputOutput:
         raise RuntimeError("Cannot identify authorized game window")
     prop=window.get_property(connection.intern_atom("_NET_WM_PID"),Xatom.CARDINAL,0,1)
@@ -137,7 +166,14 @@ def list_windows():
         children=connection.screen().root.query_tree().children
         if len(children)>MAX_WINDOWS:
             raise RuntimeError("Cannot verify client capture obstruction")
-        for window in children:
+        managed=_managed_clients(connection)
+        candidates=dict((window.id,window) for window in children)
+        for target in managed:
+            if target not in candidates:
+                candidates[target]=_target(connection,target)
+        if len(candidates)>MAX_WINDOWS:
+            raise RuntimeError("Cannot verify X11 managed client list")
+        for window in candidates.values():
             try:
                 _identity(connection,window)
                 prop=window.get_property(Xatom.WM_NAME,X.AnyPropertyType,0,64)
@@ -186,7 +222,10 @@ class X11Game:
             self._window_identity=_identity(self._display,self.window)
             if self._window_identity!=expected_identity:
                 raise RuntimeError("Authorized window identity changed")
+            self.frame=_client_frame(self._display,self.window)
             self.window.change_attributes(event_mask=X.StructureNotifyMask)
+            if self.frame is not None:
+                self.frame.change_attributes(event_mask=X.StructureNotifyMask)
             self._sync()
             self._f12=self._keycode("f12")
             self._check()
@@ -255,7 +294,14 @@ class X11Game:
                 self._stopped.set()
                 raise RuntimeError("Authorized window identity changed")
         _require_uncomposited(self._display)
-        if _identity(self._display,self.window)!=self._window_identity:
+        try:
+            unchanged=(_identity(self._display,self.window)==self._window_identity and
+                       xid(_client_frame(self._display,self.window))==xid(self.frame))
+        except (RuntimeError,error.XError):
+            self._stopped.set()
+            raise
+        if not unchanged:
+            self._stopped.set()
             raise RuntimeError("Authorized window identity changed")
         focus=self._display.get_input_focus().focus
         for _ in range(32):
@@ -285,27 +331,47 @@ class X11Game:
             raise RuntimeError("Client area is not entirely within the virtual desktop")
         return x,y,r,b
 
-    def _check_capture_area(self,geometry):
-        children=self.root.query_tree().children
-        if len(children)>MAX_WINDOWS:
-            raise RuntimeError("Cannot verify client capture obstruction")
-        ids=[child.id for child in children]
-        if self.window.id not in ids:
-            raise RuntimeError("Authorized window identity changed")
-        x,y,r,b=geometry
+    def _rectangular(self,window):
         if self._display.has_extension("SHAPE"):
-            shape=self.window.shape_query_extents()
+            shape=window.shape_query_extents()
             if shape.bounding_shaped or shape.clip_shaped:
                 raise RuntimeError("Cannot verify client capture obstruction")
-        for child in children[ids.index(self.window.id)+1:]:
-            if child.get_attributes().map_state==X.IsViewable:
-                left,top,right,bottom=self._bounds(child,outer=True)
+
+    def _check_siblings(self,parent,child,geometry):
+        children=parent.query_tree().children
+        if len(children)>MAX_WINDOWS:
+            raise RuntimeError("Cannot verify client capture obstruction")
+        ids=[window.id for window in children]
+        if child.id not in ids:
+            raise RuntimeError("Authorized window identity changed")
+        x,y,r,b=geometry
+        for sibling in children[ids.index(child.id)+1:]:
+            if sibling.get_attributes().map_state==X.IsViewable:
+                left,top,right,bottom=self._bounds(sibling,outer=True)
                 if max(x,left)<min(r,right) and max(y,top)<min(b,bottom):
                     raise RuntimeError("Client capture area may be obstructed")
+
+    def _point_in_client(self,px,py):
+        outer=self.frame if self.frame is not None else self.window
+        if xid(self.root.translate_coords(self.root,px,py).child)!=outer.id:
+            return False
+        return (self.frame is None or
+                xid(self.frame.translate_coords(self.root,px,py).child)==self.window.id)
+
+    def _check_capture_area(self,geometry):
+        self._rectangular(self.window)
+        outer=self.frame if self.frame is not None else self.window
+        if self.frame is not None:
+            self._rectangular(self.frame)
+            x,y,r,b=geometry
+            left,top,right,bottom=self._bounds(self.frame)
+            if not (left<=x<r<=right and top<=y<b<=bottom):
+                raise RuntimeError("Cannot verify client capture obstruction")
+            self._check_siblings(self.frame,self.window,geometry)
+        self._check_siblings(self.root,outer,geometry)
         for fx in (.05,.5,.95):
             for fy in (.05,.5,.95):
-                px,py=region_point(geometry,(fx,fy))
-                if xid(self.root.translate_coords(self.root,px,py).child)!=self.window.id:
+                if not self._point_in_client(*region_point(geometry,(fx,fy))):
                     raise RuntimeError("Client capture area may be obstructed")
 
     def capture_diagnostics(self):
@@ -317,7 +383,8 @@ class X11Game:
     def observe(self):
         self._geometry=self._observed_region=self._observed_at=None
         self._capture_diagnostics=dict(backend="x11-getimage-root-region",geometry=None,
-                                       occlusion_check="stacking rectangles and nine client samples",quality=None)
+                                       occlusion_check="stacking rectangles and nine client samples",quality=None,
+                                       frame_xid=str(self.frame.id) if self.frame is not None else None)
         self._check()
         geometry=self._client_geometry()
         self._capture_diagnostics["geometry"]=geometry
@@ -407,7 +474,7 @@ class X11Game:
     def _pointer_target(self,point):
         self._guard()
         target=region_point(self._observed_region,point)
-        if xid(self.root.translate_coords(self.root,*target).child)!=self.window.id:
+        if not self._point_in_client(*target):
             raise RuntimeError("Pointer target is not in the authorized game")
         return target
 

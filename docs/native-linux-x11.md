@@ -7,8 +7,9 @@ with native Linux Python. There is no implicit backend fallback.
 This first slice is deliberately intended for deterministic native fixture
 testing on an isolated local Xvfb server. It also exposes a Python adapter
 for a trusted, single-screen uncomposited local X11 display with directly
-mapped root-child windows. It is not yet a general Linux desktop integration:
-reparenting window managers, compositors, remote displays, Wayland/XWayland,
+mapped root-child windows or a single verified EWMH-managed reparenting frame.
+This is not yet a general Linux desktop integration: nested or unverifiable
+frames, compositors, remote displays, Wayland/XWayland,
 unsupported pixel formats and unverifiable target identity are refused.
 The dashboard and CLI now expose explicit Linux target discovery and selection; see below.
 
@@ -79,3 +80,16 @@ The `--hwnd` alias and Windows default are retained. The older Windows-only
 commands remain Windows-only. Application API regression tests exercise real
 Xvfb preview and catalog playback, invalid and mismatched target identities,
 backend opt-in and unknown reward provenance.
+
+## Experimental reparenting support
+
+Discovery includes bounded `_NET_CLIENT_LIST` entries. A managed client must
+be visible, carry the existing local PID/host identity properties, and be a
+direct child of a visible root-child frame. Frame and client identity are
+pinned for the session; reparenting or unmapping stops it. The entire client
+must fit within its rectangular frame. Sibling stacking checks at both levels
+and pointer ancestry must agree before capture/input. The adapter does not
+activate a window or click decorations. Tests use real reparented X windows
+with a synthetic EWMH client list, not an actual window manager. Real desktop
+qualification (e.g. Openbox) remains required; compositors and nested frames
+still fail closed. These checks do not isolate hostile X11 peers.
