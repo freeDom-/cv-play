@@ -13,6 +13,7 @@ dependencies = ["Pillow>=11.2.1,<13"]
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
 x11 = ["python-xlib>=0.33,<1; sys_platform == 'linux'"]
+wayland-test = ["dbus-next==0.2.3; sys_platform == 'linux'"]
 neural = ["torch>=2.8,<3"]
 external = ["gymnasium[toy-text,classic-control]==1.2.1", "pygame==2.6.1"]
 
