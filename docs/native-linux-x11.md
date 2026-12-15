@@ -166,3 +166,15 @@ separate. A passed capture-only report does not qualify input. Interactive
 focus-loss, occlusion, display layout and game-specific tests remain separate;
 the script does not claim full multi-monitor or DPI qualification. Reports
 are operator-supplied evidence, not cryptographic attestations.
+
+
+Validate a capture/input report pair with:
+
+```bash
+python scripts/check_x11_reports.py capture-x11.json input-x11.json
+```
+
+The checker rejects incomplete checks, inconsistent scope flags, duplicate run
+IDs, failed or mismatched admission counts, mixed version/revision/management
+groups, and oversized reports. A complete pair means both report scopes
+passed; it does not prove that the same desktop or game was used.
