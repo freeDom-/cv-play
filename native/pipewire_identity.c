@@ -133,7 +133,9 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
         return;
     uint32_t type, subtype;
     struct spa_video_info_raw info = {0};
-    if (!param || p->format_ok || spa_format_parse(param, &type, &subtype) < 0 ||
+    if (!param && !p->format_ok)
+        return;
+    if (!param || spa_format_parse(param, &type, &subtype) < 0 ||
             type != SPA_MEDIA_TYPE_video || subtype != SPA_MEDIA_SUBTYPE_raw ||
             spa_format_video_raw_parse(param, &info) < 0 ||
             info.format != SPA_VIDEO_FORMAT_RGBx || info.size.width != WIDTH ||
@@ -142,6 +144,8 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
         pw_main_loop_quit(p->loop);
         return;
     }
+    if (p->format_ok)
+        return;
     uint8_t bytes[512];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(bytes, sizeof(bytes));
     const struct spa_pod *params[] = {
@@ -168,8 +172,10 @@ static void frame_process(void *userdata)
     if (!b)
         return;
     struct spa_buffer *buf = b->buffer;
-    if (!p->frame_seen && !p->invalid) {
-        if (!p->format_ok || !p->link_seen || !buf || buf->n_datas != 1) {
+    /* A buffer may arrive before the link announcement. Drop it without
+     * inspecting pixels; a subsequent buffer needs confirmed identity. */
+    if (!p->frame_seen && !p->invalid && p->format_ok && p->link_seen) {
+        if (!buf || buf->n_datas != 1) {
             p->invalid = 1;
         } else {
             const struct spa_data *d = &buf->datas[0];
