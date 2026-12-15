@@ -225,10 +225,9 @@ class PortalTransport:
             raise RuntimeError("Invalid session close reply")
 
     async def disconnect(self):
-        if self.closed:
-            return
-        self.closed=True
-        self.bus.remove_message_handler(self._signal)
-        self.bus.disconnect()
+        if not self.closed:
+            self.closed=True
+            self.bus.remove_message_handler(self._signal)
+            self.bus.disconnect()
         # Shield the watcher: dbus-next's disconnect future is shared.
         await asyncio.shield(self.watcher)
