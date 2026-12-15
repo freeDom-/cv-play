@@ -57,7 +57,7 @@ async def exercise(mode):
             elif msg.member=="Start":
                 assert msg.signature=="osa{sv}" and msg.body[:2]==[session,""]
                 results={"streams":Variant("a(ua{sv})",[[7,{
-                    "source_type":Variant("u",2),"size":Variant("(ii)",[640,480]),
+                    "source_type":Variant("i" if mode=="wrong_type" else "u",2),"size":Variant("(ii)",[640,480]),
                     "pipewire-serial":Variant("t",123)}]])}
             else:
                 return Message.new_error(msg,"org.freedesktop.DBus.Error.UnknownMethod","Unsupported")
@@ -82,7 +82,7 @@ async def exercise(mode):
         service.add_message_handler(handler)
         stop=asyncio.Event()
         task=asyncio.create_task(negotiate(transport,authorize=True,version=6,stop=stop,seconds=5))
-        if mode!="success":
+        if mode not in ("success","wrong_type"):
             await asyncio.wait_for(entered.wait(),timeout=3)
             if mode=="cancel":
                 stop.set()
@@ -95,6 +95,7 @@ async def exercise(mode):
                 # processing order; give the loop a chance to process it.
                 await asyncio.sleep(.05)
                 assert not task.done(),"Forged signal completed the handshake"
+                assert transport.response is not None and not transport.response.done()
                 release.set()
         row=await asyncio.wait_for(task,timeout=8)
         assert row["capture_tested"] is False and row["input_authorized"] is False
@@ -103,6 +104,9 @@ async def exercise(mode):
         if mode in ("success","spoof"):
             assert row["status"]=="negotiated",row
             assert row["stream"]==dict(source_type="window",logical_size=[640,480],serial_present=True)
+        elif mode=="wrong_type":
+            assert row["status"]=="refused" and row["code"]=="transport_failure",row
+            assert row["stream"] is None
         else:
             assert row["status"]=="refused" and row["stream"] is None,row
             assert row["code"]==("cancelled" if mode=="cancel" else "revoked"),row
@@ -120,6 +124,6 @@ async def exercise(mode):
                 await asyncio.wait_for(bus.wait_for_disconnect(),timeout=2)
 
 
-@pytest.mark.parametrize("mode",["success","cancel","owner_loss","closed","spoof"])
+@pytest.mark.parametrize("mode",["success","cancel","owner_loss","closed","spoof","wrong_type"])
 def test_private_portal_handshake(mode):
     asyncio.run(exercise(mode))
