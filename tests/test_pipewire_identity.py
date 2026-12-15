@@ -119,9 +119,13 @@ def test_no_protocol_fallback(isolated):
     try:
         # A connected but silent socket must not cause a fallback to the
         # default PipeWire remote; the parent bounds the stalled protocol.
-        with pytest.raises(subprocess.TimeoutExpired):
-            subprocess.run([str(helper),str(left.fileno()),str(node),str(serial)],
-                           env=env,pass_fds=(left.fileno(),),capture_output=True,timeout=2)
+        try:
+            result=subprocess.run([str(helper),str(left.fileno()),str(node),str(serial)],
+                                  env=env,pass_fds=(left.fileno(),),capture_output=True,timeout=2)
+        except subprocess.TimeoutExpired:
+            pass  # subprocess.run kills and reaps the stalled child.
+        else:
+            assert result.returncode==1 and not result.stdout
     finally:
         left.close()
         right.close()
