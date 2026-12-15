@@ -188,3 +188,35 @@ The next slice must use a disposable PipeWire server, establish the
 authorized stream identity (prefer the v6 serial over a reusable node ID),
 and negotiate bounded frame formats. Actual compositor consent, PipeWire
 frame acquisition, target identity, input isolation and stop remain open.
+
+
+## Native PipeWire registry identity feasibility
+
+The next native helper is an independent, one-shot registry experiment,
+not yet wired to the portal's descriptor handler. It accepts an inherited,
+already-connected socket and an expected positive node ID and 64-bit object
+serial. It uses pw_context_connect_fd (which takes socket ownership) rather
+than connecting by remote name. After an initial registry sync, the exact
+node must be readable, have the matching serial and a video-source media
+class; duplicate, missing, mismatched and removed identities are refused.
+No stream is created by the identity probe and no frames are read. A parent
+process supplies a wall-clock timeout and reaps a stalled child.
+
+The Linux-only CI test compiles the helper with libpipewire-0.3 and starts a
+separate PipeWire daemon in a private runtime directory and a fresh D-Bus
+session. A test-only producer registers a raw RGBx video source but does
+not send frames. The test discovers its ID and serial through the isolated
+daemon's pw-dump output, supplies a connected socket to the helper, exercises
+identity mismatch and source removal, and verifies a silent socket cannot
+trigger a fallback connection. The native source and helper are not part of
+the default Python package or a production command.
+
+See the official [PipeWire core API](https://docs.pipewire.org/group__pw__core.html),
+[registry API](https://docs.pipewire.org/group__pw__registry.html), and
+[stream API](https://docs.pipewire.org/group__pw__stream.html). The registry
+snapshot verifies identity only at its sync boundary; it is not continuous
+source identity, portal permission, target-window identity, or a verified
+frame. The next step is bounded descriptor handoff to a capture worker,
+explicit video format negotiation and frame acquisition, with source loss
+and revocation invalidation. Actual compositor and game capture remain
+unqualified.
