@@ -23,6 +23,11 @@ jobs:
           sudo apt-get install -y xvfb xauth
           python -m pip install -e ".[dev,x11]"
           xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 CVPLAY_X11_TEST=1 python -m pytest -q tests/test_native_x11.py tests/test_app_native_x11.py tests/test_native_menu_x11.py tests/test_native_control_x11.py
+      - name: Real isolated Openbox window-manager qualification
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get install -y --no-install-recommends openbox
+          xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 CVPLAY_OPENBOX_TEST=1 python -m pytest -q tests/test_x11_openbox.py
       - name: Full public six-genre qualification
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         run: |
