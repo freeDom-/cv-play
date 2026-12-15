@@ -853,3 +853,13 @@ Release blocker update: integrated push run 49316829051 reported `KeyError: http
 v0.24.0 was published on December 14 at 19:29 UTC (tag commit 27b4210d0d68ec32afb7c43f7cee16a5fffe188a); all required integrated and release merge checks passed. #191, #192 and #194 have merged with 21/21 successful exact-head CI jobs. Each Ubuntu run at #194 passed 810 general tests, 25 bare-Xvfb integration tests and five real Openbox tests, including three-step scripted menu navigation and persistent control observation reuse after an application restart. The merged trees retain only the disjoint v0.24.0 release metadata differences relative to those tested heads. Integrated main CI remains separate. These fixture results do not close #183/#184 without actual-game operator evidence.
 
 Next: explicit read-only Linux server readiness diagnostics (bounded connection probe, no screenshot/input), then a portable operator qualification report and broader X11 coverage. Continue Windows actual-game and safety retests in parallel. Consent-based Wayland remains a distinct backend milestone, not an XWayland fallback.
+
+
+#195 and #196 merged with 14/14 exact-head CI jobs; integrated #195 main
+push passed. Both Ubuntu versions at #196 passed 832 general tests (102
+skipped), 28 isolated native X11 and seven actual Openbox tests, including
+the interactive capture/input subprocess and report checker. Next geometry
+slice adds schema 2 logical root/region evidence, offscreen and edge fixtures,
+and conservative root-size invalidation. Physical multi-monitor/DPI and
+commercial-game operator retests remain outstanding; do not treat simulated
+display resolution tests as those qualifications.
