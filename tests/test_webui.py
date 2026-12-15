@@ -391,6 +391,13 @@ def test_linux_native_profile_dashboard_controls(tmp_path,monkeypatch):
             expect(page.locator("#profile-title")).to_have_text("Native Linux")
             page.locator('nav [data-page="live"]').click()
             expect(page.locator("#native-status")).to_contain_text("Choose the exact")
+            from cvplay.native_readiness import report
+            page.route("**/api/v1/live/readiness/linux-x11",
+                       lambda route:route.fulfill(status=200,json=report("ready")))
+            page.locator("#live-native-check").click()
+            expect(page.locator("#live-native-check-status")).to_contain_text("prerequisites passed")
+            assert not page.locator("#live-authorize").is_checked()
+            assert not page.locator("#live-authorize-model").is_checked()
             page.locator("#list-windows").click()
             expect(page.locator("#window option")).to_have_text("Test X11 window · 42")
             page.locator("#live-mode").select_option("explore")

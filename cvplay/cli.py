@@ -643,6 +643,8 @@ def _main(argv=None):
     native.add_argument("--test-key")
     native.add_argument("--authorize", action="store_true", required=True)
     sub.add_parser("windows", help="List available Windows game windows")
+    readiness=sub.add_parser("native-check",help="Read-only native Linux server prerequisites, no capture or input")
+    readiness.add_argument("--backend",choices=("linux-x11",),required=True)
     targets=sub.add_parser("native-targets",help="List visible targets for an explicit native backend")
     targets.add_argument("--backend",choices=("windows","linux-x11"),required=True)
     for command in ("reactive-demo", "reactive-live"):
@@ -1693,6 +1695,10 @@ def _main(argv=None):
         print("Focus the authorized test window now. F12 stops input.", flush=True)
         time.sleep(5)
         print(json.dumps(capture_probe(args.hwnd, args.test_key), indent=2))
+        return
+    if args.command == "native-check":
+        from .native_readiness import check
+        print(json.dumps(check(),indent=2))
         return
     if args.command == "native-targets":
         from .native_backend import get_native_backend

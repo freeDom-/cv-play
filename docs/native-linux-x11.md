@@ -126,3 +126,15 @@ observations through a service restart, scope isolation, opt-out and
 cancellation. Existing bare-Xvfb regressions still run separately. No vision
 model or commercial game is required; passing these scenarios does not prove
 that Marble Age or Roguelike will work on an operator's desktop.
+
+## Check server prerequisites
+
+Run `cv-play native-check --backend linux-x11`, or select a Linux profile and
+click **Check Linux backend prerequisites** in Live gameplay. The explicit
+read-only check uses a subprocess with a five-second timeout to verify the
+same X server connection, composition, screen, XTEST and pixel-format
+requirements as the adapter, plus F12 mapping. No target is selected, no
+pixels are captured and no input is injected. Status polling remains cheap;
+its backend flag is a candidate-environment hint, not a successful probe.
+A passed check is neither actual capture/input qualification nor authorization.
+The real adapter must revalidate all prerequisites and target safety checks.
