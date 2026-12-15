@@ -32,6 +32,7 @@ class PortalTransport:
         self.pending=None
         self.response=None
         self.requests=set()
+        self.stage=0
         self.closed=False
         self.bus.add_message_handler(self._signal)
         self.watcher=asyncio.create_task(self._watch())
@@ -124,9 +125,23 @@ class PortalTransport:
             return value
         raise RuntimeError("Unsupported response value")
 
+    def _results(self,results):
+        # Preserve the protocol types of fields used as authority evidence;
+        # do not accept a signed integer or string in place of a uint32.
+        for name,signature in (("session_handle","s"),("streams","a(ua{sv})")):
+            if name in results and results[name].signature!=signature:
+                raise RuntimeError("Invalid portal result signature")
+        if "streams" in results:
+            for _,props in results["streams"].value:
+                for name,signature in (("source_type","u"),("size","(ii)"),("pipewire-serial","t")):
+                    if name in props and props[name].signature!=signature:
+                        raise RuntimeError("Invalid stream property signature")
+        return self._decode(results)
+
     async def request(self,method,args,expected):
         shapes={"CreateSession":"a{sv}","SelectSources":"oa{sv}","Start":"osa{sv}"}
-        if (method not in shapes or self.pending is not None or self.revoked.is_set()
+        if (self.stage>=3 or method!=tuple(shapes)[self.stage] or
+                type(args) is not tuple or not args or self.pending is not None or self.revoked.is_set()
                 or not self._own_path(expected,"request") or expected in self.requests
                 or len(self.requests)>=3 or not self.owner):
             raise RuntimeError("Invalid request")
@@ -149,6 +164,7 @@ class PortalTransport:
         body=list(args[:-1])+[{key:self.Variant(sigs[key],value) for key,value in options.items()}]
         self.pending=expected
         self.requests.add(expected)
+        self.stage+=1
         self.response=asyncio.get_running_loop().create_future()
         try:
             await self._match(f"type='signal',sender='{self.owner}',interface='{REQUEST}',"
@@ -161,7 +177,7 @@ class PortalTransport:
             if reply.body[0]!=expected:
                 return reply.body[0],expected,2,{}
             path,code,results=await self.response
-            return reply.body[0],path,code,self._decode(results)
+            return reply.body[0],path,code,self._results(results)
         finally:
             if not self.response.done():
                 self.response.cancel()
@@ -176,12 +192,16 @@ class PortalTransport:
             if self._own_path(path,"request"):
                 return
             raise RuntimeError("Invalid close request")
-        await self._call(self.owner,path,REQUEST,"Close",allow_missing=True)
+        reply=await self._call(self.owner,path,REQUEST,"Close",allow_missing=True)
+        if reply is not None and reply.signature!="":
+            raise RuntimeError("Invalid request close reply")
 
     async def close_session(self,path):
         if path!=self.session:
             raise RuntimeError("Invalid close session")
-        await self._call(self.owner,path,SESSION,"Close",allow_missing=True)
+        reply=await self._call(self.owner,path,SESSION,"Close",allow_missing=True)
+        if reply is not None and reply.signature!="":
+            raise RuntimeError("Invalid session close reply")
 
     async def disconnect(self):
         if self.closed:
