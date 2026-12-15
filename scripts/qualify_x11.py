@@ -62,6 +62,7 @@ def qualify(authorize_input=False,*,expect_managed=False):
         window.map()
         conn.sync()
         started=False
+        start_pressed=False
         received=[]
         def paint():
             gc.change(foreground=0x203040)
@@ -84,10 +85,12 @@ def qualify(authorize_input=False,*,expect_managed=False):
                 event=conn.next_event()
                 if event.type==X.Expose:
                     paint()
-                elif event.type in (X.DestroyNotify,X.UnmapNotify) or (
+                elif event.type==X.DestroyNotify or (event.type==X.UnmapNotify and started) or (
                         event.type==X.ClientMessage and event.client_type==protocols):
                     raise InterruptedError("Fixture closed")
                 elif event.type in (X.KeyPress,X.KeyRelease,X.ButtonPress,X.ButtonRelease):
+                    if getattr(event,"send_event",False):
+                        raise RuntimeError("Synthetic fixture event refused")
                     received.append((event.type,event.detail,getattr(event,"event_x",None),
                                      getattr(event,"event_y",None)))
         # Require a deliberate operator click in the fixture itself. Do not
@@ -96,13 +99,20 @@ def qualify(authorize_input=False,*,expect_managed=False):
         paint()
         while not started and time.monotonic()<end:
             drain()
-            started=any(kind==X.ButtonRelease and detail==1 and
-                        START[0]<=x<START[2] and START[1]<=y<START[3]
-                        for kind,detail,x,y in received)
+            for kind,detail,x,y in received:
+                inside=START[0]<=x<START[2] and START[1]<=y<START[3]
+                if kind==X.ButtonPress and detail==1:
+                    start_pressed=inside
+                elif kind==X.ButtonRelease and detail==1:
+                    started=start_pressed and inside
+                    start_pressed=False
+                    if started:
+                        break
             received.clear()
             if not started:
                 time.sleep(.02)
         require("operator_started",started)
+        require("fixture_focused",x11.xid(conn.get_input_focus().focus)==window.id)
         paint()
         identity=x11.window_identity(window.id)
         require("own_process_window",identity[0]==os.getpid())
@@ -131,6 +141,10 @@ def qualify(authorize_input=False,*,expect_managed=False):
             while time.monotonic()<end:
                 drain()
                 if len(received)>=len(expected):
+                    # Wait briefly for any extra key/button events. A matching
+                    # prefix is not sufficient evidence of exact delivery.
+                    time.sleep(.03)
+                    drain()
                     break
                 time.sleep(.01)
             require(name,[(k,d) for k,d,_,_ in received]==expected)
@@ -141,6 +155,8 @@ def qualify(authorize_input=False,*,expect_managed=False):
             if point is not None:
                 target=region_point(tuple(env.capture_diagnostics()["capture_geometry"]),point)
                 require(name+"_cursor",env._cursor()==target)
+                require(name+"_receipt_point",all((x+obs.geometry[0],y+obs.geometry[1])==target
+                        for kind,detail,x,y in received[-1:] if kind==X.ButtonRelease))
         if authorize_input:
             report["dispatch"]={}
             a=conn.keysym_to_keycode(XK.string_to_keysym("a"))
