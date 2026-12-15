@@ -112,3 +112,17 @@ xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \\
 This qualification is specific to the tested Openbox configuration and does
 not imply support for arbitrary window managers, compositors, XWayland or
 actual game delivery. The production backend never activates a target.
+
+
+### Managed application workflows
+
+The Openbox qualification also runs the same event-driven model-menu and
+control-memory scenarios used on a bare Xvfb server. The game fixture waits
+for real window-manager reparenting, verifies its client frame and focus, and
+receives normal X11 input events. It uses the authenticated dashboard API
+and a scripted loopback HTTP endpoint for three consecutive mouse-only menu
+transitions (thinking off/low). The movement scenario checks persistent
+observations through a service restart, scope isolation, opt-out and
+cancellation. Existing bare-Xvfb regressions still run separately. No vision
+model or commercial game is required; passing these scenarios does not prove
+that Marble Age or Roguelike will work on an operator's desktop.
