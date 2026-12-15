@@ -220,3 +220,27 @@ frame. The next step is bounded descriptor handoff to a capture worker,
 explicit video format negotiation and frame acquisition, with source loss
 and revocation invalidation. Actual compositor and game capture remain
 unqualified.
+
+
+## First synthetic frame feasibility
+
+The isolated native helper's experimental `--frame` mode extends the
+registry identity probe on the same core connection. It accepts one fixed
+320x240 RGBx format and does not auto-connect. The test discovers the
+exact producer and consumer ports on its disposable daemon and explicitly
+links them. The helper requires a link from the expected source, refuses
+source or link removal and unexpected links, bounds mapped data and chunk
+offset/size/stride, ignores empty buffers, and computes a checksum over
+the RGB bytes of one frame. It rechecks queued registry events with a core
+sync before returning the checksum. The parent bounds execution time.
+
+The test source's opt-in frames mode emits a deterministic pixel pattern;
+the expected checksum is computed independently in Python. A second test
+removes the source before capture and expects refusal without output. The
+existing two registry tests remain. No actual desktop, portal descriptor
+handoff, live frame persistence, model endpoint or input is involved.
+The fixed format and isolated manually linked graph are experimental
+limitations, not a general-purpose capture backend. The checksum is a
+fixture assertion, not a freshness or security attestation. Future work
+must qualify the portal handoff, buffer formats, continuous identity,
+revocation, frame timestamps and the actual compositor.
