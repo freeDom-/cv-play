@@ -55,3 +55,13 @@ def test_cli_reports_result_and_exit_code(monkeypatch,capsys):
     assert main(["wayland-session-check","--authorize","--seconds","5"])==1
     import json
     assert json.loads(capsys.readouterr().out)["code"]=="denied"
+
+
+def test_interrupted_terminal_never_claims_closed_session(monkeypatch):
+    def interrupted(coro):
+        coro.close()
+        raise KeyboardInterrupt
+    monkeypatch.setattr(consent.asyncio,"run",interrupted)
+    row=consent.run(authorize=True)
+    assert row["code"]=="cancelled" and row["session_active"] is None
+    assert not row["cleanup_confirmed"] and not row["input_authorized"]
