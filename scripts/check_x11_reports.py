@@ -15,6 +15,26 @@ INPUT={"stable_client_geometry","keys_released","stopped_input_refused"} | ACTIO
 CAPTURE={"capture_only_input_refused"}
 
 
+def valid_capture(capture,managed):
+    if (type(capture) is not dict or capture.get("backend")!="x11-getimage-root-region" or
+            type(capture.get("quality")) is not dict or capture["quality"].get("suspect") is not False):
+        return False
+    geometry=capture.get("geometry")
+    cropped=capture.get("capture_geometry")
+    region=capture.get("capture_region")
+    if (type(geometry) not in (list,tuple) or len(geometry)!=4 or
+            any(type(n) is not int or not 0<=n<=2**31-1 for n in geometry) or
+            type(cropped) not in (list,tuple) or len(cropped)!=4 or
+            any(type(n) is not int for n in cropped) or
+            type(region) not in (list,tuple) or list(region)!=[.25,.25,.75,.75]):
+        return False
+    x,y,r,b=geometry
+    frame=capture.get("frame_xid")
+    return (r-x==320 and b-y==240 and tuple(cropped)==(x+80,y+60,x+240,y+180) and
+            ((type(frame) is str and re.fullmatch(r"[1-9][0-9]{0,9}",frame) is not None
+              and int(frame)<=2**32-1) if managed else frame is None))
+
+
 def valid(report):
     if type(report) is not dict:
         return False
@@ -44,6 +64,7 @@ def valid(report):
             readiness.get("code")!="ready" or readiness.get("backend")!="linux-x11" or
             any(readiness.get(k) is not False for k in ("capture_tested","input_tested",
                                                         "target_verified","input_authorized")) or
+            not valid_capture(report.get("capture"),managed) or
             any(k in report for k in ("failure","cleanup_failure"))):
         return False
     if not scope:
