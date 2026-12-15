@@ -245,3 +245,9 @@ def test_openbox_model_menu_workflow(tmp_path,effort,managed_gameplay):
 def test_openbox_persistent_control_workflow(tmp_path,managed_gameplay):
     from test_native_control_x11 import exercise_control_memory
     exercise_control_memory(tmp_path,managed=True)
+
+
+@pytest.mark.parametrize("authorize",[False,True])
+def test_openbox_interactive_qualification(authorize,managed_gameplay):
+    from test_qualify_x11 import exercise_qualification
+    exercise_qualification(authorize,managed=True)
