@@ -162,3 +162,29 @@ capture, target identity, input permission or safe gameplay. The report
 contains no session handles or stream identifiers. Private-bus tests cover
 the operator entry point with a fake service; actual compositor consent
 remains a separate manual qualification task.
+
+
+## PipeWire remote descriptor feasibility
+
+The next internal experiment requests OpenPipeWireRemote only after a
+successful, validated single-window Start response. It uses a dedicated
+FD-negotiating D-Bus connection and a one-shot reply handler, verifying the
+pinned owner, reply serial, handle signature, descriptor index and a single
+connected Unix stream socket. The handler sets close-on-exec and closes
+every received descriptor immediately, including malformed and late replies
+during cancellation cleanup. The probe never reads or writes stream bytes,
+creates a PipeWire client, or exposes an FD or node identifier to callers.
+An unsuccessful handshake or unconfirmed cleanup cannot report successful
+descriptor verification.
+
+The existing operator command is unchanged: remote checking is available
+only to the experimental injected transport, not from the CLI or dashboard.
+The private-bus fake uses socket pairs, not a PipeWire server. Tests cover
+valid transfer, missing descriptor, wrong descriptor type, extra descriptors,
+invalid handle index and a late descriptor while closing a cancelled
+session; peer EOF verifies closure of transferred copies. These are
+protocol and ownership checks, not proof of actual portal remote access.
+The next slice must use a disposable PipeWire server, establish the
+authorized stream identity (prefer the v6 serial over a reusable node ID),
+and negotiate bounded frame formats. Actual compositor consent, PipeWire
+frame acquisition, target identity, input isolation and stop remain open.

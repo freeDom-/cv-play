@@ -72,7 +72,7 @@ def stream_evidence(results,version):
 
 
 async def negotiate(transport: Transport, *, authorize=False, version=0,
-                    stop: asyncio.Event | None=None, seconds=30.):
+                    stop: asyncio.Event | None=None, seconds=30., remote_check=False):
     """One bounded metadata-only attempt. Takes ownership only after admission.
 
     Transport awaitables must cooperate with cancellation; a future real
@@ -82,6 +82,10 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
     report=dict(schema=1,status="refused",code="authorization",stream=None,
                 session_active=False,cleanup_confirmed=False,capture_tested=False,
                 input_authorized=False,target_verified=False,backend_registered=False)
+    if type(remote_check) is not bool:
+        raise ValueError("Invalid remote check option")
+    if remote_check:
+        report["remote_descriptor_verified"]=False
     if authorize is not True:
         return report
     if not uint(version) or version<3:
@@ -171,7 +175,12 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
         started=await request("Start",(session,""),{})
         evidence=stream_evidence(started,version)
         check_stop()
-        report.update(status="negotiated",code="metadata_only",stream=evidence)
+        if remote_check:
+            if await race(transport.probe_remote,session) is not True:
+                raise Refused("remote_descriptor")
+            check_stop()
+            report["remote_descriptor_verified"]=True
+        report.update(status="negotiated",code="remote_descriptor_only" if remote_check else "metadata_only",stream=evidence)
     except Refused as exc:
         report.update(status="refused",code=exc.code,stream=None)
     except Exception:
@@ -185,4 +194,6 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
         report["cleanup_confirmed"]=cleanup_ok
         if not cleanup_ok:
             report.update(status="refused",code="cleanup_failure",stream=None,session_active=None)
+        if remote_check and report["status"]!="negotiated":
+            report["remote_descriptor_verified"]=False
     return report
