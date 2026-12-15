@@ -67,6 +67,8 @@ def exercise_qualification(authorize,*,managed=False):
         assert report["fixture_delivery_verified"] is authorize
         assert report["input_authorized"] is authorize
         assert not report["native_game_delivery_verified"] and not report["model_endpoint_verified"]
+        from scripts.check_x11_reports import valid
+        assert valid(report),report
         assert all(report["checks"].values())
         assert report["checks"]["external_stop_latched"]
         if authorize:
