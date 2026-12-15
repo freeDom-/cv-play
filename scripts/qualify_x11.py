@@ -135,7 +135,8 @@ def qualify(authorize_input=False,*,expect_managed=False):
         def expect_events(name,action,expected,point=None):
             drain()
             received.clear()
-            env.observe()
+            current=env.observe()
+            require("stable_client_geometry",current.geometry==obs.geometry)
             env.act(action)
             end=time.monotonic()+1
             while time.monotonic()<end:
@@ -155,8 +156,9 @@ def qualify(authorize_input=False,*,expect_managed=False):
             if point is not None:
                 target=region_point(tuple(env.capture_diagnostics()["capture_geometry"]),point)
                 require(name+"_cursor",env._cursor()==target)
-                require(name+"_receipt_point",all((x+obs.geometry[0],y+obs.geometry[1])==target
-                        for kind,detail,x,y in received[-1:] if kind==X.ButtonRelease))
+                kind,detail,rx,ry=received[-1]
+                require(name+"_receipt_point",kind==X.ButtonRelease and
+                        (rx+current.geometry[0],ry+current.geometry[1])==target)
         if authorize_input:
             report["dispatch"]={}
             a=conn.keysym_to_keycode(XK.string_to_keysym("a"))
