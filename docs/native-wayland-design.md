@@ -130,3 +130,35 @@ returns, a separate forged-signal sender, wrong stream property types,
 session closure, owner loss and cancellation. This qualifies protocol
 transport behavior against the fake only, not a real compositor, permission
 dialog or PipeWire stream. No native Wayland profile is enabled.
+
+
+## Explicit operator consent check
+
+After private-bus qualification, the next experimental command exposes a
+single-window metadata handshake to an operator on a local Wayland desktop.
+Install the optional dependency, start from the actual desktop user session,
+and use:
+
+```bash
+python -m pip install -e '.[wayland-test]'
+cv-play wayland-check
+cv-play wayland-session-check --authorize --seconds 30
+```
+
+The first command is read-only and can activate the desktop portal service.
+The second requires explicit authorization and an already-running portal.
+Choose a disposable test window in the compositor's permission dialog; do
+not select a sensitive window. The application does not open a PipeWire
+remote, access frames, grant model access, persist permission or inject input.
+It closes the session immediately after validating metadata. The handshake
+requires ScreenCast v3+ and advertised window support, verified on the same
+pinned bus connection. V6 also requires a PipeWire serial.
+
+The 1–60 second handshake budget excludes bounded connection/capability
+checks and cleanup. A refused check exits nonzero; Ctrl-C attempts cleanup
+but reports the session state unknown if no closure evidence is available.
+A negotiated response confirms the metadata handshake only, not actual
+capture, target identity, input permission or safe gameplay. The report
+contains no session handles or stream identifiers. Private-bus tests cover
+the operator entry point with a fake service; actual compositor consent
+remains a separate manual qualification task.

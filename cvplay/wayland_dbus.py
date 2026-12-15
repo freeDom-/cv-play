@@ -95,18 +95,39 @@ class PortalTransport:
             else:
                 self.response.set_result((msg.path,msg.body[0],msg.body[1]))
 
+    async def _pin_owner(self):
+        if self.owner is None:
+            await self._match("type='signal',sender='org.freedesktop.DBus',"
+                              "interface='org.freedesktop.DBus',member='NameOwnerChanged',"
+                              "arg0='org.freedesktop.portal.Desktop'")
+            self.owner=await self._get_owner()
+        if await self._get_owner()!=self.owner or self.revoked.is_set():
+            raise RuntimeError("Portal owner changed")
+
+    async def capability_version(self):
+        """Read prerequisites on the same pinned connection as the handshake."""
+        if self.stage or self.session is not None or self.closed:
+            raise RuntimeError("Invalid capability check")
+        await self._pin_owner()
+        values=[]
+        for name in ("version","AvailableSourceTypes"):
+            reply=await self._call(self.owner,PREFIX,"org.freedesktop.DBus.Properties",
+                                   "Get","ss",[SC,name])
+            if (reply.signature!="v" or len(reply.body)!=1 or
+                    reply.body[0].signature!="u"):
+                raise RuntimeError("Invalid capability property")
+            values.append(reply.body[0].value)
+        await self._pin_owner()
+        return values[0] if values[1]&2 else None
+
     async def arm_session(self,path):
         if self.session is not None or not self._own_path(path,"session"):
             raise RuntimeError("Invalid session path")
         self.session=path
-        await self._match("type='signal',sender='org.freedesktop.DBus',"
-                          "interface='org.freedesktop.DBus',member='NameOwnerChanged',"
-                          "arg0='org.freedesktop.portal.Desktop'")
-        self.owner=await self._get_owner()
+        await self._pin_owner()
         await self._match(f"type='signal',sender='{self.owner}',interface='{SESSION}',"
                           f"member='Closed',path='{path}'")
-        if await self._get_owner()!=self.owner or self.revoked.is_set():
-            raise RuntimeError("Portal owner changed")
+        await self._pin_owner()
 
     def _decode(self,value,depth=0):
         if depth>8:
@@ -204,10 +225,9 @@ class PortalTransport:
             raise RuntimeError("Invalid session close reply")
 
     async def disconnect(self):
-        if self.closed:
-            return
-        self.closed=True
-        self.bus.remove_message_handler(self._signal)
-        self.bus.disconnect()
+        if not self.closed:
+            self.closed=True
+            self.bus.remove_message_handler(self._signal)
+            self.bus.disconnect()
         # Shield the watcher: dbus-next's disconnect future is shared.
         await asyncio.shield(self.watcher)

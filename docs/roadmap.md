@@ -873,3 +873,5 @@ Feature integration update: #197 passed all seven exact-head CI jobs and merged 
 ### v0.26.0 — Wayland feasibility
 
 v0.25.0 published at 15:03 UTC December 15, 2026, tag b11d0ab9dee76cb062e5e6ab78a7975ecb673e2f verified. #199 and #200 merged with 14/14 exact-head CI jobs. Next private-bus fake portal and low-level transport checks precede any actual compositor or PipeWire experiment. Keep Wayland native profile/input disabled until target restrictions and stop semantics are established; actual game retests remain parallel work.
+
+#201 merged after 7/7 exact-head jobs, including six real private-bus tests on both Ubuntu versions. Next explicit operator metadata-only consent check uses the pinned transport and private-bus preflight tests; actual compositor consent and capture remain distinct qualification gates. Follow with PipeWire capture-only negotiation, isolated compositor testing and target/stop feasibility before any input support.

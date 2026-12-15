@@ -1,6 +1,6 @@
 # Development status
 
-Current milestone: v0.25.0 published December 15, 2026 at 15:03 UTC; verified tag `b11d0ab9dee76cb062e5e6ab78a7975ecb673e2f`. #199 and #200 reviewed and merged (14/14 exact-head CI jobs), integrated tip `45a4e8a0eb8ee123d12f4cb79fe5a5e57d79e27a`. Experimental Wayland capability probe and injected metadata handshake are not native capture/input. Private-bus transport qualification is the next candidate. Actual compositor consent, PipeWire, focus isolation, stop, actual Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
+Current milestone: v0.25.0 published and tag verified. #199–201 reviewed and merged (21/21 exact-head PR CI jobs), integrated feature tip `2b0c83b282498e079bb01f9f57f44c81d04db906`. At #201 both Ubuntu versions passed 873 general tests (111 skipped), six private D-Bus tests, 31 native X11, five alternate-resolution and seven Openbox tests. The experimental operator consent check is the next candidate. Actual compositor consent, PipeWire frames, focus isolation, stop, actual Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
