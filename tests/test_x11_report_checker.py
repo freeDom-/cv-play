@@ -67,3 +67,52 @@ def test_capture_geometry_and_frame_are_required():
     row=fixture_report(False)
     row["capture"]["frame_xid"]=None
     assert not valid(row)
+
+
+def geometry_report(scope):
+    from cvplay.x11_geometry import evidence
+    row=fixture_report(scope)
+    row["schema"]=2
+    row["checks"].update(root_containment=True,stable_root_geometry=True)
+    capture=row["capture"]
+    capture["root_geometry"]=[0,0,1920,1080]
+    row["display_geometry"]=evidence(capture["root_geometry"],capture["geometry"],
+                                      [(0,0,960,1080),(960,0,1920,1080)])
+    return row
+
+
+def test_geometry_aware_reports_preserve_legacy_without_mixing():
+    capture,input_=geometry_report(False),geometry_report(True)
+    assert valid(capture) and valid(input_)
+    result=summarize([capture,input_])
+    assert result["passed"] and not result["physical_monitors_verified"] and not result["dpi_verified"]
+    assert result["groups"][0]["root_geometry"]==[0,0,1920,1080]
+    assert not summarize([capture,fixture_report(True)])["passed"]
+    from cvplay.x11_geometry import evidence
+    input_["capture"]["root_geometry"]=[0,0,1600,900]
+    input_["display_geometry"]=evidence(input_["capture"]["root_geometry"],
+                                        input_["capture"]["geometry"],None)
+    assert valid(input_) and not summarize([capture,input_])["passed"]
+
+
+def test_logical_region_claims_are_checked():
+    row=geometry_report(False)
+    row["display_geometry"]["containing_regions"]=[]
+    assert not valid(row)
+    row=geometry_report(False)
+    row["display_geometry"]["physical_monitors_verified"]=True
+    assert not valid(row)
+    row=geometry_report(False)
+    row["capture"]["root_geometry"]=[0,0,100,100]
+    assert not valid(row)
+
+
+def test_logical_regions_distinguish_contained_straddling_and_unknown():
+    from cvplay.x11_geometry import evidence
+    root=(0,0,1920,1080)
+    regions=[(0,0,960,1080),(960,0,1920,1080)]
+    assert evidence(root,(1000,20,1320,260),regions)["containing_regions"]==[[960,0,1920,1080]]
+    assert evidence(root,(800,20,1120,260),regions)["containing_regions"]==[]
+    assert evidence(root,(800,20,1120,260),None)["logical_regions"] is None
+    with pytest.raises(ValueError):
+        evidence(root,(-1,20,319,260),regions)
