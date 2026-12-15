@@ -765,7 +765,7 @@ function liveModeChanged(){
     $("live-episodes").disabled=!(continuous||learning);$("live-actions").disabled=!(continuous||learning);
     $("live-learning-variant-label").hidden=!(learning||evaluating);
     $("live-learning-variant").disabled=!(learning||evaluating)||!!liveJob||liveStarting;
-    $("learning-live-options").hidden=!learning;$("live-authorize-learning").disabled=!learning;$("live-authorize-learning").checked=false;
+    $("learning-live-options").hidden=!learning;
     $("holdout-live-options").hidden=!evaluating;$("live-authorize-evaluation").disabled=!evaluating;$("live-authorize-evaluation").checked=false;
     $("live-holdout-episodes").disabled=!evaluating;$("live-holdout-steps").disabled=!evaluating;
     $("live-duration-label").hidden=evaluating;$("live-seconds").disabled=evaluating;
@@ -805,9 +805,9 @@ async function refreshLive(){
 $("refresh-live").addEventListener("click",guard(refreshLive));
 $("live-profile").addEventListener("change",liveProfileChanged);
 $("live-mode").addEventListener("change",liveModeChanged);
-$("live-learning-variant").addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});
+$("live-learning-variant").addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-evaluation").checked=false;});
 $("live-model-intent").addEventListener("change",liveModeChanged);
-for(const id of ["live-seconds","live-episodes","live-actions","live-holdout-episodes","live-holdout-steps"]){$(id).addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});}
+for(const id of ["live-seconds","live-episodes","live-actions","live-holdout-episodes","live-holdout-steps"]){$(id).addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-evaluation").checked=false;});}
 for(const id of ["live-request-timeout","live-menu-guard"]){$(id).addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});}
 $("live-native-check").addEventListener("click",guard(async()=>{
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);
@@ -884,7 +884,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
     if(mode==="continuous"||mode==="learn"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     if(mode==="learn"||mode==="evaluate")body.learning_variant=$("live-learning-variant").value;
-    if(mode==="learn"){if(!$("live-authorize-learning").checked)throw Error("Authorize persistent offline learning separately.");body.authorize_learning=true;}
+    if(mode==="learn")body.authorize_learning=true;
     if(mode==="evaluate"){if(!$("live-authorize-evaluation").checked)throw Error("Authorize frozen holdout separately.");body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;$("live-learning-variant").disabled=true;
     $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";$("live-telemetry").textContent="";
