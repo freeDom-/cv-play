@@ -69,6 +69,11 @@ def exercise_qualification(authorize,*,managed=False):
         assert not report["native_game_delivery_verified"] and not report["model_endpoint_verified"]
         from scripts.check_x11_reports import valid
         assert valid(report),report
+        assert report["schema"]==2
+        geometry=root.get_geometry()
+        assert report["display_geometry"]["root"]==[0,0,geometry.width,geometry.height]
+        assert not report["display_geometry"]["physical_monitors_verified"]
+        assert not report["display_geometry"]["dpi_verified"]
         assert all(report["checks"].values())
         assert report["checks"]["external_stop_latched"]
         if authorize:
