@@ -1,6 +1,7 @@
 """Only run on an explicitly isolated dbus-run-session test bus."""
 import asyncio
 import os
+import socket
 import sys
 
 import pytest
@@ -16,12 +17,16 @@ async def exercise(mode):
     from cvplay.wayland_session import PREFIX,negotiate
     from cvplay.wayland_consent import check as consent_check
     operator=mode.startswith("operator_")
+    remote=mode.startswith("remote_")
+    from cvplay.wayland_remote import RemoteProbeTransport
 
     # All three connections are on the disposable CI bus, never the desktop bus.
     address=os.environ["DBUS_SESSION_BUS_ADDRESS"]
     assert address.startswith("unix:") and ";" not in address
-    service=await MessageBus(bus_address=address).connect()
+    service=await MessageBus(bus_address=address,negotiate_unix_fd=remote).connect()
     client=attacker=None
+    peers=[]
+    remote_message=None
     tasks=set()
     calls=[]
     session=None
@@ -34,15 +39,47 @@ async def exercise(mode):
         attacker=await MessageBus(bus_address=address).connect()
         transport=None
         if not operator:
-            client=await MessageBus(bus_address=address).connect()
-            transport=PortalTransport(client)
+            client=await MessageBus(bus_address=address,negotiate_unix_fd=remote).connect()
+            transport=RemoteProbeTransport(client) if remote else PortalTransport(client)
+
+        async def send_remote(msg):
+            if mode=="remote_missing":
+                await service.send(Message.new_method_return(msg,"h",[0]))
+                return
+            if mode=="remote_pipe":
+                rd,wr=os.pipe()
+                try:
+                    await service.send(Message.new_method_return(msg,"h",[0],unix_fds=[wr]))
+                finally:
+                    os.close(wr)
+                    peers.append(("pipe",rd))
+                return
+            count=2 if mode=="remote_extra" else 1
+            ends=[]
+            try:
+                for _ in range(count):
+                    local,peer=socket.socketpair()
+                    ends.append(local)
+                    peers.append(("socket",peer))
+                await service.send(Message.new_method_return(msg,"h",[1 if mode=="remote_index" else 0],
+                                    unix_fds=[end.fileno() for end in ends]))
+            finally:
+                for end in ends:
+                    end.close()
 
         def handler(msg):
-            nonlocal session
+            nonlocal session,remote_message
             if msg.message_type!=MessageType.METHOD_CALL:
                 return
             if msg.interface in (REQUEST,SESSION) and msg.member=="Close":
                 calls.append((msg.interface,msg.path))
+                if remote_message is not None and msg.interface==SESSION:
+                    # Late descriptor arrives during cancellation cleanup, before Close reply.
+                    async def finish_close():
+                        await send_remote(remote_message)
+                        await service.send(Message.new_method_return(msg))
+                    tasks.add(asyncio.create_task(finish_close()))
+                    return True
                 return Message.new_method_return(msg)
             if (msg.path==PREFIX and msg.interface=="org.freedesktop.DBus.Properties" and
                     msg.member=="Get"):
@@ -56,6 +93,14 @@ async def exercise(mode):
             if msg.path!=PREFIX or msg.interface!=SC:
                 return
             calls.append((msg.member,msg.signature))
+            if msg.member=="OpenPipeWireRemote":
+                assert remote and msg.signature=="oa{sv}" and msg.body==[session,{}]
+                if mode=="remote_late":
+                    remote_message=msg
+                    entered.set()
+                else:
+                    tasks.add(asyncio.create_task(send_remote(msg)))
+                return True
             opts={k:v.value for k,v in msg.body[-1].items()}
             owner=msg.sender[1:].replace(".","_")
             path=f"{PREFIX}/request/{owner}/{opts['handle_token']}"
@@ -110,7 +155,28 @@ async def exercise(mode):
                 assert row["status"]=="refused" and row["code"]==code,row
                 assert all(c[0]=="property" for c in calls) and session is None
             return
-        task=asyncio.create_task(negotiate(transport,authorize=True,version=6,stop=stop,seconds=5))
+        task=asyncio.create_task(negotiate(transport,authorize=True,version=6,stop=stop,seconds=5,remote_check=remote))
+        if remote:
+            if mode=="remote_late":
+                await asyncio.wait_for(entered.wait(),timeout=3)
+                stop.set()
+            row=await asyncio.wait_for(task,timeout=8)
+            assert row["cleanup_confirmed"] and row["session_active"] is False,row
+            assert not row["capture_tested"] and not row["input_authorized"]
+            assert row["remote_descriptor_verified"] is (mode=="remote_success"),row
+            assert row["status"]==("negotiated" if mode=="remote_success" else "refused"),row
+            if mode=="remote_late":
+                assert row["code"]=="cancelled",row
+            assert [c[0] for c in calls]==["CreateSession","SelectSources","Start","OpenPipeWireRemote",SESSION]
+            await asyncio.wait_for(asyncio.gather(*tasks),timeout=2)
+            for kind,peer in peers:
+                if kind=="socket":
+                    peer.setblocking(False)
+                    assert await asyncio.wait_for(asyncio.get_running_loop().sock_recv(peer,1),timeout=1)==b""
+                else:
+                    os.set_blocking(peer,False)
+                    assert os.read(peer,1)==b""
+            return
         if mode not in ("success","wrong_type"):
             await asyncio.wait_for(entered.wait(),timeout=3)
             if mode=="cancel":
@@ -146,6 +212,11 @@ async def exercise(mode):
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
+        for kind,peer in peers:
+            if kind=="socket":
+                peer.close()
+            else:
+                os.close(peer)
         for bus in (client,attacker,service):
             if bus is not None:
                 if bus.connected:
@@ -162,4 +233,9 @@ def test_private_portal_handshake(mode):
 def test_private_operator_consent(mode,monkeypatch):
     monkeypatch.setenv("WAYLAND_DISPLAY","isolated-test-fixture")
     monkeypatch.setenv("XDG_SESSION_TYPE","wayland")
+    asyncio.run(exercise(mode))
+
+
+@pytest.mark.parametrize("mode",["remote_success","remote_missing","remote_pipe","remote_extra","remote_index","remote_late"])
+def test_private_remote_descriptor(mode):
     asyncio.run(exercise(mode))
