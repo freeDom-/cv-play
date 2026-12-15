@@ -78,3 +78,30 @@ stale frames, changed mappings, unsupported grants and unavailable stops
 must fail closed; an admitted event is not verified game delivery.
 Actual compositor testing, PipeWire negotiation, focus isolation, EIS and
 physical display/DPI qualification remain outstanding.
+
+
+## Injected capture handshake contract
+
+The experimental `cvplay.wayland_session.negotiate` routine is an internal,
+metadata-only test harness. It has no production D-Bus adapter or CLI entry
+point. It requires explicit authorization and ScreenCast v3 or newer so
+the returned source type can be checked; v6 additionally requires a valid
+PipeWire serial. It requests one window, disallows persistence, rejects
+monitor/multiple-source fallback, and closes the session even on success.
+It does not return handles, node IDs, serial values or restore tokens.
+
+The transport must use a dedicated connection, subscribe before making
+requests, authenticate the portal sender/interface and latch session closure
+or owner loss. The harness independently compares the predicted request path
+with both returned paths and validates the expected session path. Stop and
+revocation take priority over simultaneous successful replies. Request/session
+close and disconnect run on failure as well as success. Cleanup failure
+invalidates the report and leaves the active-session state unknown.
+
+Tests use an injected in-process asynchronous fake, not a private D-Bus
+service. Cancellation and timeout bounds assume cooperative transport
+awaitables; a future real transport must provide independently bounded
+teardown and verify the actual signal-subscription and owner-loss semantics.
+The next slice is a private-bus fake portal and real transport qualification.
+No capture, input, game-target verification or native backend registration
+is provided by this handshake.
