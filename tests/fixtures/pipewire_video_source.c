@@ -1,15 +1,20 @@
 /* Test-only node. Runs on the isolated daemon selected by the test.
- * It advertises a fixed raw-video format, but produces no frames.
+ * It advertises a fixed raw-video format; --frames enables a synthetic pattern.
  */
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/builder.h>
+#include <spa/param/buffers.h>
+#include <string.h>
+#include <time.h>
 #include <stdint.h>
 #include <stdio.h>
 
 struct fixture {
     struct pw_main_loop *loop;
-    int failed;
+    int failed, frames, format_ok;
+    struct pw_stream *stream;
+    struct spa_source *timer;
 };
 
 static void state_changed(void *userdata, enum pw_stream_state old,
@@ -21,13 +26,96 @@ static void state_changed(void *userdata, enum pw_stream_state old,
         f->failed = 1;
         pw_main_loop_quit(f->loop);
     }
+    if (!f->frames || !f->timer)
+        return;
+    struct timespec first = {0, 10000000}, interval = {0, 100000000};
+    if (state == PW_STREAM_STATE_STREAMING)
+        pw_loop_update_timer(pw_main_loop_get_loop(f->loop), f->timer, &first, &interval, false);
+    else
+        pw_loop_update_timer(pw_main_loop_get_loop(f->loop), f->timer, NULL, NULL, false);
 }
 
-int main(void)
+static void tick(void *userdata, uint64_t expirations)
 {
-    struct fixture f = {0};
+    struct fixture *f = userdata;
+    (void)expirations;
+    if (pw_stream_is_driving(f->stream))
+        pw_stream_trigger_process(f->stream);
+}
+
+static void format_changed(void *userdata, uint32_t id, const struct spa_pod *param)
+{
+    struct fixture *f = userdata;
+    if (!f->frames || id != SPA_PARAM_Format || !param)
+        return;
+    struct spa_video_info_raw info = {0};
+    if (spa_format_video_raw_parse(param, &info) < 0 ||
+            info.format != SPA_VIDEO_FORMAT_RGBx || info.size.width != 320 || info.size.height != 240) {
+        f->failed = 1;
+        pw_main_loop_quit(f->loop);
+        return;
+    }
+    uint8_t bytes[512];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(bytes, sizeof(bytes));
+    const struct spa_pod *params[] = {
+        spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+            SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
+            SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(1),
+            SPA_PARAM_BUFFERS_size, SPA_POD_Int(320*240*4),
+            SPA_PARAM_BUFFERS_stride, SPA_POD_Int(320*4),
+            SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(
+                (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr)))
+    };
+    f->format_ok = params[0] && pw_stream_update_params(f->stream, params, 1) >= 0;
+    if (!f->format_ok) {
+        f->failed = 1;
+        pw_main_loop_quit(f->loop);
+    }
+}
+
+static void process(void *userdata)
+{
+    struct fixture *f = userdata;
+    if (!f->frames || !f->format_ok)
+        return;
+    struct pw_buffer *b = pw_stream_dequeue_buffer(f->stream);
+    if (!b)
+        return;
+    struct spa_buffer *buf = b->buffer;
+    if (!buf || buf->n_datas != 1 || !buf->datas[0].data ||
+            !buf->datas[0].chunk || buf->datas[0].maxsize < 320*240*4) {
+        f->failed = 1;
+        pw_main_loop_quit(f->loop);
+    } else {
+        struct spa_data *d = &buf->datas[0];
+        uint8_t *pixels = d->data;
+        for (unsigned y=0; y<240; ++y)
+            for (unsigned x=0; x<320; ++x) {
+                size_t i = ((size_t)y*320 + x)*4;
+                pixels[i] = (uint8_t)x;
+                pixels[i+1] = (uint8_t)y;
+                pixels[i+2] = (uint8_t)(x^y);
+                pixels[i+3] = 0xff;
+            }
+        d->chunk->offset = 0;
+        d->chunk->size = 320*240*4;
+        d->chunk->stride = 320*4;
+        d->chunk->flags = 0;
+    }
+    if (pw_stream_queue_buffer(f->stream, b) < 0) {
+        f->failed = 1;
+        pw_main_loop_quit(f->loop);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 1 && (argc != 2 || strcmp(argv[1], "--frames")))
+        return 2;
+    struct fixture f = { .frames = argc == 2 };
     static const struct pw_stream_events events = {
-        PW_VERSION_STREAM_EVENTS, .state_changed = state_changed
+        PW_VERSION_STREAM_EVENTS, .state_changed = state_changed,
+        .param_changed = format_changed, .process = process
     };
     pw_init(NULL, NULL);
     f.loop = pw_main_loop_new(NULL);
@@ -42,8 +130,11 @@ int main(void)
                           PW_KEY_MEDIA_TYPE, "Video",
                           PW_KEY_MEDIA_CATEGORY, "Capture", NULL),
         &events, &f);
+    f.stream = stream;
+    if (f.frames)
+        f.timer = pw_loop_add_timer(pw_main_loop_get_loop(f.loop), tick, &f);
     int status = 1;
-    if (stream) {
+    if (stream && (!f.frames || f.timer)) {
         uint8_t buffer[1024];
         struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
         struct spa_rectangle size = SPA_RECTANGLE(320, 240);
@@ -57,10 +148,14 @@ int main(void)
                 SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&rate))
         };
         if (pw_stream_connect(stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
-                              PW_STREAM_FLAG_DRIVER, params, 1) >= 0)
+                              PW_STREAM_FLAG_DRIVER | PW_STREAM_FLAG_MAP_BUFFERS, params, 1) >= 0)
             status = pw_main_loop_run(f.loop) < 0 || f.failed;
-        pw_stream_destroy(stream);
     }
+    if (f.timer)
+        pw_loop_destroy_source(pw_main_loop_get_loop(f.loop), f.timer);
+    f.timer = NULL;
+    if (stream)
+        pw_stream_destroy(stream);
     pw_main_loop_destroy(f.loop);
     pw_deinit();
     return status;
