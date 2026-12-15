@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.24.0 introduces limited native Linux/X11 Live gameplay, isolated native integration tests, and improvements to model-menu and persistent-control diagnostics. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.25.0 extends native Linux/X11 Live gameplay to verified single-frame managed clients and adds interactive qualification, readiness checks and display geometry evidence. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
@@ -547,6 +547,10 @@ Use Diagnostics → Inspect storage for logical and unique file bytes, or Review
 ### v0.21.0
 See [measured release notes](docs/releases/v0.21.0.md), [offline learning](docs/live-learning.md), [storage maintenance](docs/storage-maintenance.md), and [native qualification](docs/native-windows-qualification.md).
 
+
+### v0.25.0
+
+Managed Linux desktop qualification. See [release notes](docs/releases/v0.25.0.md), [Linux X11 setup and qualification](docs/native-linux-x11.md), and [operator retest guide](docs/native-stabilization-retest.md). Openbox is tested on isolated Xvfb; other window managers, compositors, physical multi-monitor/scaling and Wayland remain unqualified.
 
 ### v0.24.0
 
