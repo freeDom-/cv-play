@@ -105,3 +105,28 @@ teardown and verify the actual signal-subscription and owner-loss semantics.
 The next slice is a private-bus fake portal and real transport qualification.
 No capture, input, game-target verification or native backend registration
 is provided by this handshake.
+
+
+## Private-bus transport qualification
+
+The experimental low-level transport accepts a caller-owned dedicated
+connected dbus-next bus. There is deliberately no desktop connection factory
+or CLI entry point. It pins the portal's unique bus owner, subscribes before
+requests, verifies method reply and signal identity, rejects unexpected wire
+signatures and latches owner changes or Session.Closed. Only the three
+ScreenCast metadata methods and predicted-handle Close calls are supported.
+No PipeWire remote or input channel is opened.
+
+Run the transport suite only on a fresh isolated D-Bus session:
+
+```bash
+python -m pip install -e '.[dev,wayland-test]'
+dbus-run-session -- env CVPLAY_PRIVATE_BUS_TEST=1 python -m pytest -q tests/test_wayland_private_bus.py
+```
+
+The fake portal claims the test bus name without replacing an owner and
+uses actual D-Bus wire messages, including responses sent before method
+returns, a separate forged-signal sender, wrong stream property types,
+session closure, owner loss and cancellation. This qualifies protocol
+transport behavior against the fake only, not a real compositor, permission
+dialog or PipeWire stream. No native Wayland profile is enabled.

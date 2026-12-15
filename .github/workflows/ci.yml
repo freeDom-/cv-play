@@ -16,6 +16,13 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
+      - name: Private D-Bus Wayland protocol qualification
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-daemon
+          python -m pip install -e ".[dev,wayland-test]"
+          dbus-run-session -- env CVPLAY_PRIVATE_BUS_TEST=1 python -m pytest -q tests/test_wayland_private_bus.py
       - name: Real isolated X11 native fixture
         if: matrix.os == 'ubuntu-latest'
         run: |

@@ -869,3 +869,7 @@ display resolution tests as those qualifications.
 The release candidate is stacked on #197. Require exact feature heads, reviewed merges, integrated feature push, release PR CI and release-merge CI before publication. After this milestone prioritize operator retests of #183/#184 and physical display arrangements; investigate consent-based Wayland capture/input in a separate phase. Unsupported compositors and XWayland must continue to fail closed. No general Linux desktop or actual commercial-game qualification claim.
 
 Feature integration update: #197 passed all seven exact-head CI jobs and merged at `45934e8831239c591cdb5c43b68c82ba2c50c6de` with an identical tested tree. Both Ubuntu runs passed 835 general tests, 31 bare-Xvfb native tests, five alternate-resolution tests and seven Openbox tests. All six v0.25.0 feature PRs are merged (42/42 jobs); integrated and release CI still gate publication. The first Wayland work package is a read-only portal capability diagnostic and feasibility design; no input backend until consent, target isolation, revocation and stop semantics are qualified.
+
+### v0.26.0 — Wayland feasibility
+
+v0.25.0 published at 15:03 UTC December 15, 2026, tag b11d0ab9dee76cb062e5e6ab78a7975ecb673e2f verified. #199 and #200 merged with 14/14 exact-head CI jobs. Next private-bus fake portal and low-level transport checks precede any actual compositor or PipeWire experiment. Keep Wayland native profile/input disabled until target restrictions and stop semantics are established; actual game retests remain parallel work.
