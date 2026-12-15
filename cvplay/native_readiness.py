@@ -69,7 +69,7 @@ def check():
         return report("platform")
     try:
         result=subprocess.run([sys.executable,"-m","cvplay.native_readiness"],
-                              capture_output=True,text=True,timeout=5,check=False)
+                              capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=5,check=False)
     except subprocess.TimeoutExpired:
         return report("timeout")
     except (OSError,ValueError):
