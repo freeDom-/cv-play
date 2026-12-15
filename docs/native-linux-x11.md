@@ -138,3 +138,43 @@ pixels are captured and no input is injected. Status polling remains cheap;
 its backend flag is a candidate-environment hint, not a successful probe.
 A passed check is neither actual capture/input qualification nor authorization.
 The real adapter must revalidate all prerequisites and target safety checks.
+
+
+## Interactive Linux qualification
+
+After installing the optional X11 extra, run from the repository root:
+
+```bash
+python scripts/qualify_x11.py > capture-x11.json
+python scripts/qualify_x11.py --authorize-input > input-x11.json
+```
+
+For an actual non-compositing window manager (for example Openbox), add
+`--expect-managed` to each invocation to require a verified managed client.
+Click Start in the disposable fixture, then leave it focused and unobstructed.
+The first command refuses all input; the second explicitly authorizes only
+the fixture's bounded key and mouse actions. F12 remains reserved for emergency
+stop. The program does not focus or activate a window. Do not use a normal
+desktop for the automated test's simulated Start click.
+
+The JSON records version, available build revision, server prerequisite
+result, managed/direct classification, capture/crop geometry, known fixture
+pixels, exact key/button receipt, cursor and receipt coordinates, release and
+stop checks. It contains no screenshot image, credentials, game profile or
+model request. OS admission, fixture receipt and real game delivery are
+separate. A passed capture-only report does not qualify input. Interactive
+focus-loss, occlusion, display layout and game-specific tests remain separate;
+the script does not claim full multi-monitor or DPI qualification. Reports
+are operator-supplied evidence, not cryptographic attestations.
+
+
+Validate a capture/input report pair with:
+
+```bash
+python scripts/check_x11_reports.py capture-x11.json input-x11.json
+```
+
+The checker rejects incomplete checks, inconsistent scope flags, duplicate run
+IDs, failed or mismatched admission counts, mixed version/revision/management
+groups, and oversized reports. A complete pair means both report scopes
+passed; it does not prove that the same desktop or game was used.
