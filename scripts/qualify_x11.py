@@ -21,7 +21,7 @@ def qualify(authorize_input=False,*,expect_managed=False):
     from cvplay.live_diagnostics import failure
     from cvplay.live_diagnostics import build_revision
     from cvplay.native_readiness import check
-    report=dict(schema=1,run_id=uuid.uuid4().hex,platform=sys.platform,
+    report=dict(schema=2,run_id=uuid.uuid4().hex,platform=sys.platform,
                 backend="linux-x11",app_version=__version__,build_revision=build_revision(),
                 input_authorized=authorize_input,expected_managed=expect_managed,
                 fixture_delivery_verified=False,native_game_delivery_verified=False,
@@ -39,6 +39,7 @@ def qualify(authorize_input=False,*,expect_managed=False):
         from cvplay.core import Action
         from cvplay.actions import ExtendedAction
         from cvplay.capture_region import region_point
+        from cvplay.x11_geometry import evidence,logical_regions
         conn=display.Display(x11.local_display())
         root=conn.screen().root
         window=root.create_window(40,50,WIDTH,HEIGHT,0,conn.screen().root_depth,
@@ -132,11 +133,16 @@ def qualify(authorize_input=False,*,expect_managed=False):
         x,y,r,b=obs.geometry
         require("client_geometry",r-x==WIDTH and b-y==HEIGHT)
         require("crop_geometry",tuple(report["capture"]["capture_geometry"])==(x+80,y+60,x+240,y+180))
+        root_bounds=report["capture"]["root_geometry"]
+        report["display_geometry"]=evidence(root_bounds,obs.geometry,logical_regions(conn,root_bounds))
+        require("root_containment",True)
+        require("stable_root_geometry",env._root_geometry()==root_bounds)
         def expect_events(name,action,expected,point=None):
             drain()
             received.clear()
             current=env.observe()
             require("stable_client_geometry",current.geometry==obs.geometry)
+            require("stable_root_geometry",env.capture_diagnostics()["root_geometry"]==root_bounds)
             env.act(action)
             end=time.monotonic()+1
             while time.monotonic()<end:
@@ -184,6 +190,7 @@ def qualify(authorize_input=False,*,expect_managed=False):
                         env.dispatch_diagnostics()["attempted_events"]==0)
             else:
                 require("capture_only_input_refused",False)
+        require("stable_root_geometry",env._root_geometry()==root_bounds)
         stop.set()
         try:
             env.observe()

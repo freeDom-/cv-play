@@ -392,3 +392,59 @@ def test_managed_client_list_removal_latches_stop(managed_target):
             game.observe()
     finally:
         game.close()
+
+
+@pytest.mark.parametrize("edge",["top_left","bottom_right"])
+def test_root_edge_crop_and_offscreen_refusal(target,edge):
+    from Xlib import X
+    from cvplay import x11
+    from cvplay.actions import ExtendedAction
+    conn,window=target
+    root=conn.screen().root
+    bounds=root.get_geometry()
+    x,y=(0,0) if edge=="top_left" else (bounds.width-320,bounds.height-240)
+    window.configure(x=x,y=y)
+    conn.sync()
+    gc=window.create_gc(foreground=0xabcdef)
+    window.fill_rectangle(gc,20,20,120,110)
+    conn.sync()
+    game=x11.X11Game(window.id,(),extended=("click",),buttons=("left",),
+        expected_identity=x11.window_identity(window.id),capture_region=(.25,.25,.75,.75))
+    try:
+        obs=game.observe()
+        assert obs.geometry==(x,y,x+320,y+240)
+        assert game.capture_diagnostics()["root_geometry"]==(0,0,bounds.width,bounds.height)
+        assert obs.pixel(0,0)==(171,205,239)
+        action=ExtendedAction("click",point=(.5,.5),button="left")
+        game.act(action)
+        assert (X.ButtonRelease,1) in events(conn)
+        pointer=root.query_pointer()
+        assert (pointer.root_x,pointer.root_y)==(x+160,y+120)
+        game.observe()
+        window.configure(x=-1 if edge=="top_left" else x+1)
+        conn.sync()
+        with pytest.raises(RuntimeError,match="virtual desktop"):
+            game.act(action)
+        assert game.dispatch_diagnostics()["attempted_events"]==0
+        with pytest.raises(RuntimeError,match="virtual desktop"):
+            game.observe()
+    finally:
+        game.close()
+
+
+def test_root_dimensions_change_invalidates_observation(target,monkeypatch):
+    from cvplay import x11
+    from cvplay.core import Action
+    conn,window=target
+    game=x11.X11Game(window.id,("w",),expected_identity=x11.window_identity(window.id))
+    try:
+        game.observe()
+        x,y,r,b=game.capture_diagnostics()["root_geometry"]
+        # Inject only the changed root geometry reply; all other capture,
+        # identity, and dispatch admission code uses the real X server.
+        monkeypatch.setattr(game,"_root_geometry",lambda:(x,y,r+1,b))
+        with pytest.raises(RuntimeError,match="root geometry changed since observation"):
+            game.act(Action("w"))
+        assert game.dispatch_diagnostics()["attempted_events"]==0
+    finally:
+        game.close()

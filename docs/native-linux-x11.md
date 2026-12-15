@@ -178,3 +178,24 @@ The checker rejects incomplete checks, inconsistent scope flags, duplicate run
 IDs, failed or mismatched admission counts, mixed version/revision/management
 groups, and oversized reports. A complete pair means both report scopes
 passed; it does not prove that the same desktop or game was used.
+
+
+### Desktop geometry evidence
+
+Schema 2 fixture reports include the actual X11 root pixel rectangle and,
+when available, the bounded logical regions reported by Xinerama. The report
+identifies which of those regions wholly contain the client. A missing
+region list is unknown, not an invented monitor; a client spanning regions
+is not automatically disallowed by this diagnostic. The checker accepts
+older schema 1 reports separately and will not combine them with schema 2
+or with a different reported root/region layout. It does not attest physical
+monitor identity, DPI/scaling, transformations or the same desktop.
+
+The production adapter rechecks root dimensions during capture and before
+dispatch, rejecting stale observations after a root size change. This does
+not detect every same-size topology change. The automated fixtures exercise
+actual edge placement, cropped input and offscreen refusal at 1024x768 and
+1280x800; the changed-root guard also has a deterministic injected reply
+test. These are isolated single-root Xvfb tests, not physical multi-monitor
+qualification. Repeat capture/input reports on each real display arrangement
+and retain the operator's display and scaling settings separately.
