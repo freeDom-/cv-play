@@ -26,7 +26,7 @@ def test_separate_interactive_sessions():
     result,probe,handshake,confirm=exercise()
     assert result==dict(schema=1,status="qualified",code="metadata_only",
                         window_advertised=True,denial_confirmed=True,window_metadata_confirmed=True,
-                        operator_interactive=True,capture_tested=False,input_authorized=False,
+                        operator_interaction_required=True,capture_tested=False,input_authorized=False,
                         target_verified=False,backend_registered=False)
     assert handshake.call_count==confirm.call_count==2
     assert all(c.kwargs==dict(authorize=True,seconds=12) for c in handshake.call_args_list)
@@ -45,7 +45,8 @@ def test_preconditions(authorized,advertised,answers,count,code):
 
 @pytest.mark.parametrize("denied",[
     row(code="timeout"),row(code="portal_failure"),row(cleanup_confirmed=False),
-    row(session_active=None),row(selected=True),row(input_authorized=True),row(schema=2)])
+    row(session_active=None),row(selected=True),row(input_authorized=True),row(schema=2),
+    row(schema=True),row(portal_version=None),row(portal_version=2)])
 def test_bad_denial_does_not_open_second_session(denied):
     result,_,handshake,_=exercise(results=[denied])
     assert result["code"]=="denial_not_confirmed" and not result["denial_confirmed"]
