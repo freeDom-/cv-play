@@ -305,3 +305,38 @@ portal backend supporting single-window consent; verify capability and
 denial before attempting an explicitly selected window stream. Do not
 substitute monitor capture or claim that a headless Weston fixture alone
 provides a suitable portal backend.
+
+
+## Interactive portal denial and window metadata qualification
+
+Use a disposable actual GNOME Wayland desktop (Mutter and the GNOME portal
+backend) as the first interactive candidate; KDE Plasma may be qualified
+separately. This is a proposed test environment, not a supported backend
+claim. Check installed portal versions and the actual desktop's capability
+advertisement; v3+ is required for window source metadata and v6+ requires
+serial evidence. The headless Weston fixture does not establish portal
+availability. See the [public ScreenCast API](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html).
+
+From an interactive terminal on the intended desktop, open a disposable
+non-sensitive native window, then run:
+
+```bash
+python -m pip install -e '.[wayland-test]'
+python -m cvplay.wayland_qualification --authorize --seconds 60
+```
+
+The first explicit prompt initiates a session whose real portal dialog the
+operator must deny or cancel. Only a portal response code 1 and confirmed
+cleanup permit the second prompt, which initiates a fresh session. Select
+only the disposable window. Require one window metadata grant and confirmed
+closure. Do not select a monitor, use automatic consent, or bypass a portal
+picker. Both sessions use the existing pinned metadata-only handshake; no
+FD, frame, model or input channel is opened. The report exports only stage
+outcomes and static scope flags. The operator must separately document the
+actual desktop, backend/version and dialog behavior; the report cannot
+independently identify the compositor, selected window or human decision.
+A passing report is metadata-only qualification, not pixel or target proof.
+
+Unit tests exercise the sequencing and conservative evidence checks; the
+private D-Bus fake adds a response-code-1 cleanup case. Neither constitutes
+actual GNOME or KDE consent evidence.
