@@ -58,7 +58,8 @@ def isolated(tmp_path,request):
             while not sockpath.is_socket() and daemon.poll() is None and time.monotonic()<end:
                 time.sleep(.025)
             assert sockpath.is_socket() and daemon.poll() is None,(tmp_path/"daemon.log").read_text(errors="replace")
-            command=[str(source)]+(['--frames'] if getattr(request,'param',False) else [])
+            mode=getattr(request,'param',False)
+            command=[str(source)]+(["--frames-bgrx"] if mode=="bgrx" else ["--frames"] if mode else [])
             producer=subprocess.Popen(command,env=env,stdout=source_log,stderr=subprocess.STDOUT)
             end=time.monotonic()+10
             node=None
@@ -132,13 +133,13 @@ def test_no_protocol_fallback(isolated):
         right.close()
 
 
-def launch_capture(isolated):
+def launch_capture(isolated,mode="--frame"):
     helper,path,env,node,serial,_=isolated
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
         sock.settimeout(2)
         sock.connect(str(path))
         sock.settimeout(None)
-        return subprocess.Popen([str(helper),str(sock.fileno()),str(node),str(serial),"--frame"],
+        return subprocess.Popen([str(helper),str(sock.fileno()),str(node),str(serial),mode],
                                 env=env,pass_fds=(sock.fileno(),),stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE,text=True)
 
@@ -195,6 +196,21 @@ def test_frame_source_removed_before_capture(isolated):
         terminate(producer)
         stdout,stderr=consumer.communicate(timeout=5)
         assert consumer.returncode==1 and not stdout,(stdout,stderr)
+    finally:
+        terminate(consumer)
+        consumer.communicate(timeout=3)
+
+
+@pytest.mark.parametrize("isolated",["bgrx"],indirect=True)
+def test_first_bgrx_frame_canonical_rgb_digest(isolated):
+    _,_,env,_,_,_=isolated
+    consumer=launch_capture(isolated,"--frame-bgrx")
+    try:
+        output,input_=capture_ports(isolated,consumer)
+        subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
+        stdout,stderr=consumer.communicate(timeout=10)
+        assert consumer.returncode==0,(stdout,stderr)
+        assert stdout.strip()==f"frame 320 240 {expected_digest()}"
     finally:
         terminate(consumer)
         consumer.communicate(timeout=3)

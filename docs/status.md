@@ -1,6 +1,6 @@
 # Development status
 
-Current milestone: v0.25.0 published. #199–209 reviewed and merged (77/77 exact-head feature CI jobs); integrated #208 push passed. Both Ubuntu configurations passed actual headless Weston compositor/client lifecycle. Main feature tip `f9ea9c2aec9070458e31c6d8d18a368b6b90e27e`. Next candidate guides separate interactive portal denial and single-window metadata consent checks. Actual compositor portal consent, desktop frames, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
+Current milestone: v0.25.0 published. #199–210 reviewed and merged (84/84 exact-head feature CI jobs). Integrated #209 has one successful run and one duplicate with a Docker tool execution timeout; failed jobs requested for rerun. Main feature tip `9812a6ee8e49382915466ef02acb315d2c80da31`. Interactive denial/window metadata runner merged; actual operator evidence still required. Next isolated BGRx candidate requires CI. Actual compositor consent, desktop frames, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 

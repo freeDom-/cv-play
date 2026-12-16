@@ -13,6 +13,7 @@
 struct fixture {
     struct pw_main_loop *loop;
     int failed, frames, format_ok;
+    enum spa_video_format pixel_format;
     struct pw_stream *stream;
     struct spa_source *timer;
 };
@@ -50,7 +51,7 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
         return;
     struct spa_video_info_raw info = {0};
     if (spa_format_video_raw_parse(param, &info) < 0 ||
-            info.format != SPA_VIDEO_FORMAT_RGBx || info.size.width != 320 || info.size.height != 240) {
+            info.format != f->pixel_format || info.size.width != 320 || info.size.height != 240) {
         f->failed = 1;
         pw_main_loop_quit(f->loop);
         return;
@@ -92,9 +93,10 @@ static void process(void *userdata)
         for (unsigned y=0; y<240; ++y)
             for (unsigned x=0; x<320; ++x) {
                 size_t i = ((size_t)y*320 + x)*4;
-                pixels[i] = (uint8_t)x;
+                int bgr = f->pixel_format == SPA_VIDEO_FORMAT_BGRx;
+                pixels[i+(bgr ? 2 : 0)] = (uint8_t)x;
                 pixels[i+1] = (uint8_t)y;
-                pixels[i+2] = (uint8_t)(x^y);
+                pixels[i+(bgr ? 0 : 2)] = (uint8_t)(x^y);
                 pixels[i+3] = 0xff;
             }
         d->chunk->offset = 0;
@@ -110,9 +112,11 @@ static void process(void *userdata)
 
 int main(int argc, char **argv)
 {
-    if (argc != 1 && (argc != 2 || strcmp(argv[1], "--frames")))
+    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx"))))
         return 2;
-    struct fixture f = { .frames = argc == 2 };
+    struct fixture f = { .frames = argc == 2,
+        .pixel_format = argc == 2 && !strcmp(argv[1], "--frames-bgrx")
+            ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx };
     static const struct pw_stream_events events = {
         PW_VERSION_STREAM_EVENTS, .state_changed = state_changed,
         .param_changed = format_changed, .process = process
@@ -143,7 +147,7 @@ int main(int argc, char **argv)
             spa_pod_builder_add_object(&builder, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
                 SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
                 SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-                SPA_FORMAT_VIDEO_format, SPA_POD_Id(SPA_VIDEO_FORMAT_RGBx),
+                SPA_FORMAT_VIDEO_format, SPA_POD_Id(f.pixel_format),
                 SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&size),
                 SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&rate))
         };
