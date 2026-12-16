@@ -32,6 +32,7 @@ struct probe {
     uint32_t link_id;
     int frame_mode, format_ok, frame_seen, link_seen, stream_started;
     uint64_t digest;
+    enum spa_video_format pixel_format;
 };
 
 static int parse_uint(const char *s, uint64_t limit, uint64_t *value)
@@ -138,7 +139,7 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
     if (!param || spa_format_parse(param, &type, &subtype) < 0 ||
             type != SPA_MEDIA_TYPE_video || subtype != SPA_MEDIA_SUBTYPE_raw ||
             spa_format_video_raw_parse(param, &info) < 0 ||
-            info.format != SPA_VIDEO_FORMAT_RGBx || info.size.width != WIDTH ||
+            info.format != p->pixel_format || info.size.width != WIDTH ||
             info.size.height != HEIGHT) {
         p->invalid = 1;
         pw_main_loop_quit(p->loop);
@@ -192,7 +193,8 @@ static void frame_process(void *userdata)
                     uint64_t hash = UINT64_C(14695981039346656037);
                     for (size_t i = 0; i < FRAME_BYTES; i += 4)
                         for (unsigned j = 0; j < 3; j++) {
-                            hash ^= pixels[i+j];
+                            /* Normalize BGRx and RGBx to canonical R,G,B order. */
+                            hash ^= pixels[i+(p->pixel_format == SPA_VIDEO_FORMAT_BGRx ? 2-j : j)];
                             hash *= UINT64_C(1099511628211);
                         }
                     p->digest = hash;
@@ -237,7 +239,7 @@ static int capture_frame(struct probe *p)
         spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
             SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
             SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-            SPA_FORMAT_VIDEO_format, SPA_POD_Id(SPA_VIDEO_FORMAT_RGBx),
+            SPA_FORMAT_VIDEO_format, SPA_POD_Id(p->pixel_format),
             SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&size),
             SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&rate))
     };
@@ -259,11 +261,13 @@ static int capture_frame(struct probe *p)
 int main(int argc, char **argv)
 {
     uint64_t fd, node, serial;
-    if ((argc != 4 && (argc != 5 || strcmp(argv[4], "--frame"))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
+    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx")))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
         !parse_uint(argv[2], UINT32_MAX-1, &node) || !node ||
         !parse_uint(argv[3], UINT64_MAX, &serial) || !serial)
         return 2;
-    struct probe p = { .node = (uint32_t)node, .serial = serial, .frame_mode = argc == 5 };
+    struct probe p = { .node = (uint32_t)node, .serial = serial, .frame_mode = argc == 5,
+        .pixel_format = argc == 5 && !strcmp(argv[4], "--frame-bgrx")
+            ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx };
     struct pw_context *context = NULL;
     struct pw_core *core = NULL;
     struct pw_registry *registry = NULL;
