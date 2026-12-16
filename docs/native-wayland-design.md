@@ -274,3 +274,34 @@ capture, not actual desktop portal consent, and do not enable production
 capture, model access, input or Wayland profiles. No helper is exposed by
 the operator metadata command. Next: qualify an isolated Wayland compositor,
 portal-selected source, supported video formats and actual source loss.
+
+
+## Headless compositor lifecycle qualification
+
+The next fixture runs a real Weston headless compositor with its software
+renderer, private runtime and home directories, no inherited display
+descriptor or desktop bus address, and no user configuration. A separate
+native Weston shared-memory demo client must acknowledge its XDG surface
+configuration, attach a buffer, commit a surface and receive the matching
+surface frame callback. A registry sync callback alone does not count.
+The fixture then shuts down its compositor and requires the client to exit.
+Only fixture-created process groups are cleaned up.
+
+Both Ubuntu CI configurations run the opt-in test:
+
+```bash
+CVPLAY_WESTON_TEST=1 python -m pytest -q tests/test_wayland_weston.py
+```
+
+Install Weston first. The headless backend is intended for testing; see
+[Weston documentation](https://wayland.pages.freedesktop.org/weston/toc/running-weston.html).
+This qualifies the compositor/client lifecycle only, not a portal grant,
+window identity, captured pixels, a PipeWire stream from a compositor,
+physical display behavior, or input. It deliberately does not enable
+privileged screencopy or use a compositor capture shortcut.
+
+After this fixture is green, choose a compositor and actual ScreenCast
+portal backend supporting single-window consent; verify capability and
+denial before attempting an explicitly selected window stream. Do not
+substitute monitor capture or claim that a headless Weston fixture alone
+provides a suitable portal backend.
