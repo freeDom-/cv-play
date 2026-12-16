@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from test_pipewire_identity import isolated,capture_ports,expected_digest
+from test_pipewire_identity import isolated,capture_ports,expected_digest,terminate
 
 pytestmark=pytest.mark.skipif(sys.platform!="linux" or os.environ.get("CVPLAY_PIPEWIRE_TEST")!="1",
                             reason="requires explicitly isolated PipeWire qualification")
@@ -21,7 +21,7 @@ async def exercise(isolated,mode):
     from cvplay.wayland_session import PREFIX,negotiate
     from cvplay.wayland_worker import FrameProbeTransport
 
-    helper,path,env,node,serial,_=isolated
+    helper,path,env,node,serial,producer=isolated
     address=os.environ["DBUS_SESSION_BUS_ADDRESS"]
     assert address.startswith("unix:") and ";" not in address
     service=await MessageBus(bus_address=address,negotiate_unix_fd=True).connect()
@@ -80,14 +80,18 @@ async def exercise(isolated,mode):
         service.add_message_handler(handler)
         stop=asyncio.Event()
         task=asyncio.create_task(negotiate(transport,authorize=True,version=6,
-                                           seconds=15,stop=stop,frame_check=True))
+                                           seconds=6 if mode=="timeout" else 15,stop=stop,frame_check=True))
         if mode!="wrong_serial":
             async def wait_worker():
                 while transport.worker is None and not task.done():
                     await asyncio.sleep(.01)
                 assert transport.worker is not None
             await asyncio.wait_for(wait_worker(),timeout=5)
-            output,input_=await asyncio.to_thread(capture_ports,isolated,transport.worker)
+            # A stalled worker must be killed by the handshake deadline even
+            # if no frame/link arrives. Do not spend the timeout waiting on
+            # fixture port discovery in that case.
+            if mode!="timeout":
+                output,input_=await asyncio.to_thread(capture_ports,isolated,transport.worker)
             if mode=="success":
                 await asyncio.to_thread(subprocess.run,["pw-link",str(output),str(input_)],
                                         env=env,check=True,timeout=5)
@@ -95,6 +99,10 @@ async def exercise(isolated,mode):
                 stop.set()
             elif mode=="revoked":
                 await service.send(Message.new_signal(session,SESSION,"Closed","a{sv}",[{}]))
+            elif mode=="source_lost":
+                # Remove the exact producer after worker registration, before
+                # any link or frame can be admitted.
+                await asyncio.to_thread(terminate,producer)
         row=await asyncio.wait_for(task,timeout=17)
         assert row["cleanup_confirmed"] and row["session_active"] is False,row
         assert not row["capture_tested"] and not row["input_authorized"]
@@ -109,7 +117,8 @@ async def exercise(isolated,mode):
         else:
             assert row["status"]=="refused" and not row["synthetic_frame_verified"],row
             assert row["fixture_frame"] is None
-            assert row["code"]=={"cancel":"cancelled","revoked":"revoked","wrong_serial":"transport_failure"}[mode],row
+            assert row["code"]=={"cancel":"cancelled","revoked":"revoked","timeout":"timeout",
+                                 "wrong_serial":"transport_failure","source_lost":"transport_failure"}[mode],row
         await asyncio.gather(*sends)
     finally:
         if task is not None and not task.done():
@@ -127,6 +136,6 @@ async def exercise(isolated,mode):
 
 
 @pytest.mark.parametrize("isolated",[True],indirect=True)
-@pytest.mark.parametrize("mode",["success","cancel","revoked","wrong_serial"])
+@pytest.mark.parametrize("mode",["success","cancel","revoked","wrong_serial","timeout","source_lost"])
 def test_portal_descriptor_to_frame_worker(isolated,mode):
     asyncio.run(exercise(isolated,mode))
