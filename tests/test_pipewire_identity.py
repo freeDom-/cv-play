@@ -59,7 +59,7 @@ def isolated(tmp_path,request):
                 time.sleep(.025)
             assert sockpath.is_socket() and daemon.poll() is None,(tmp_path/"daemon.log").read_text(errors="replace")
             mode=getattr(request,'param',False)
-            command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded") else ["--frames"] if mode else [])
+            command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded","short") else ["--frames"] if mode else [])
             producer=subprocess.Popen(command,env=env,stdout=source_log,stderr=subprocess.STDOUT)
             end=time.monotonic()+10
             node=None
@@ -226,6 +226,20 @@ def test_padded_rgbx_frame_ignores_row_padding(isolated):
         stdout,stderr=consumer.communicate(timeout=10)
         assert consumer.returncode==0,(stdout,stderr)
         assert stdout.strip()==f"frame 320 240 {expected_digest()}"
+    finally:
+        terminate(consumer)
+        consumer.communicate(timeout=3)
+
+
+@pytest.mark.parametrize("isolated",["short"],indirect=True)
+def test_truncated_padded_chunk_refused(isolated):
+    _,_,env,_,_,_=isolated
+    consumer=launch_capture(isolated,"--frame-padded")
+    try:
+        output,input_=capture_ports(isolated,consumer)
+        subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
+        stdout,stderr=consumer.communicate(timeout=10)
+        assert consumer.returncode==1 and not stdout,(stdout,stderr)
     finally:
         terminate(consumer)
         consumer.communicate(timeout=3)
