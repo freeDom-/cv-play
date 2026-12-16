@@ -15,6 +15,7 @@ struct fixture {
     int failed, frames, format_ok;
     enum spa_video_format pixel_format;
     uint32_t stride;
+    int bad_chunk;
     struct pw_stream *stream;
     struct spa_source *timer;
 };
@@ -102,7 +103,7 @@ static void process(void *userdata)
                 pixels[i+3] = 0xff;
             }
         d->chunk->offset = 0;
-        d->chunk->size = f->stride * 240;
+        d->chunk->size = f->stride * 240 - (f->bad_chunk ? 4 : 0);
         d->chunk->stride = f->stride;
         d->chunk->flags = 0;
     }
@@ -114,12 +115,13 @@ static void process(void *userdata)
 
 int main(int argc, char **argv)
 {
-    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx") && strcmp(argv[1], "--frames-padded"))))
+    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx") && strcmp(argv[1], "--frames-padded") && strcmp(argv[1], "--frames-short"))))
         return 2;
     struct fixture f = { .frames = argc == 2,
         .pixel_format = argc == 2 && !strcmp(argv[1], "--frames-bgrx")
             ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx,
-        .stride = argc == 2 && !strcmp(argv[1], "--frames-padded") ? 320*4+64 : 320*4 };
+        .stride = argc == 2 && (!strcmp(argv[1], "--frames-padded") || !strcmp(argv[1], "--frames-short")) ? 320*4+64 : 320*4,
+        .bad_chunk = argc == 2 && !strcmp(argv[1], "--frames-short") };
     static const struct pw_stream_events events = {
         PW_VERSION_STREAM_EVENTS, .state_changed = state_changed,
         .param_changed = format_changed, .process = process
