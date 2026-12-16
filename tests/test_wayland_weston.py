@@ -8,8 +8,8 @@ import time
 
 import pytest
 
-pytestmark=pytest.mark.skipif(sys.platform!="linux" or os.environ.get("CVPLAY_WESTON_TEST")!="1",
-                            reason="requires explicitly isolated Weston qualification")
+requires_weston=pytest.mark.skipif(sys.platform!="linux" or os.environ.get("CVPLAY_WESTON_TEST")!="1",
+                                    reason="requires explicitly isolated Weston qualification")
 
 
 def stop_group(process):
@@ -43,12 +43,12 @@ def frame_callback_seen(trace):
     # callback during initial registry discovery. Require a buffer attach,
     # configure acknowledgement and commit before the corresponding done.
     surface=r"wl_surface[@#](\d+)"
-    if not re.search(r"xdg_surface[@#]\d+\.ack_configure\(",trace):
-        return False
     for request in re.finditer(surface+r"\.frame\(new id wl_callback[@#](\d+)\)",trace):
         sid,cid=request.groups()
         before=trace[:request.start()]
         after=trace[request.end():]
+        if not re.search(r"xdg_surface[@#]\d+\.ack_configure\(",before):
+            continue
         # simple-shm may attach immediately before or after requesting frame.
         commit=re.search(r"wl_surface[@#]"+sid+r"\.commit\(",after)
         if commit is None:
@@ -61,6 +61,22 @@ def frame_callback_seen(trace):
     return False
 
 
+def test_frame_callback_trace_requires_surface_commit():
+    trace="""xdg_surface@5.ack_configure(42)
+ -> wl_surface@7.attach(wl_buffer@8, 0, 0)
+ -> wl_surface@7.frame(new id wl_callback@9)
+ -> wl_surface@7.commit()
+wl_callback@9.done(123)
+"""
+    assert frame_callback_seen(trace)
+    assert not frame_callback_seen(trace.replace("wl_callback@9.done", "wl_callback@10.done"))
+    assert not frame_callback_seen(trace.replace("wl_surface@7.commit", "wl_surface@6.commit"))
+    assert not frame_callback_seen(trace.replace("wl_surface@7.attach", "wl_surface@6.attach"))
+    assert not frame_callback_seen(trace.replace("ack_configure", "configure"))
+    assert not frame_callback_seen(" -> wl_display@1.sync(new id wl_callback@9)\nwl_callback@9.done(123)")
+
+
+@requires_weston
 def test_headless_compositor_fixture(tmp_path):
     runtime=tmp_path/"runtime"
     runtime.mkdir(mode=0o700)
@@ -79,6 +95,7 @@ def test_headless_compositor_fixture(tmp_path):
              "--socket="+display,"--width=800","--height=600","--idle-time=0","--no-config"],
             env=env,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
         client=None
+        server_stopped=False
         try:
             wait_until(lambda:(runtime/display).is_socket(),server,server_log)
             client_env={**env,"WAYLAND_DISPLAY":display,"WAYLAND_DEBUG":"client"}
@@ -92,9 +109,11 @@ def test_headless_compositor_fixture(tmp_path):
             # Server loss must end the actual fixture client. No fallback
             # display exists in its private runtime and allowlisted env.
             stop_group(server)
+            server_stopped=True
             client.wait(timeout=5)
             assert client.poll() is not None
         finally:
             if client is not None:
                 stop_group(client)
-            stop_group(server)
+            if not server_stopped:
+                stop_group(server)
