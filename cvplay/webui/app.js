@@ -741,7 +741,6 @@ function liveProfileChanged(){
         $("live-native-check-status").textContent="";
         $("live-learning-variant").value="relative-v1";
         $("live-catalog").value="";$("live-capture-region").value="";$("window").replaceChildren();liveWindows=[];
-        $("live-authorize").checked=false;
     }
     liveModeChanged();
     $("live-profile").disabled=!!liveJob||liveStarting;$("live-mode").disabled=!!liveJob||liveStarting;
@@ -759,14 +758,16 @@ function liveModeChanged(){
     $("live-model-requests").disabled=mode!=="model";$("live-model-intent").disabled=mode!=="model";
     const model=managedProfiles.find(p=>p.id===$("live-profile").value)?.model;
     $("live-model-summary").textContent=model?model.model+" · "+model.endpoint+" · thinking: "+model.reasoning_effort:"Save model settings in Game library first.";
-    $("live-authorize-model").checked=false;
     $("continuous-options").hidden=!(continuous||learning);
     $("live-batch-description").textContent=learning?"Registered offline pointer fixtures. Reset after completed terminal or bounded action episode, never after cancellation or uncertainty. Shared duration and action budget.":"Registered offline games only. Reset after a native terminal, never after cancellation or an uncertain stop. All episodes share the same duration and action budget.";
     $("live-episodes").disabled=!(continuous||learning);$("live-actions").disabled=!(continuous||learning);
     $("live-learning-variant-label").hidden=!(learning||evaluating);
     $("live-learning-variant").disabled=!(learning||evaluating)||!!liveJob||liveStarting;
-    $("learning-live-options").hidden=!learning;$("live-authorize-learning").disabled=!learning;$("live-authorize-learning").checked=false;
-    $("holdout-live-options").hidden=!evaluating;$("live-authorize-evaluation").disabled=!evaluating;$("live-authorize-evaluation").checked=false;
+    $("learning-live-options").hidden=!learning;
+    const starts={preview:"Start capture-only preview",play:"Start authorized catalog play",explore:"Start authorized exploration",continuous:"Start authorized continuous play",model:"Authorize screenshots and start model play",learn:"Authorize persistent learning and start",evaluate:"Authorize and start frozen evaluation"};
+    $("live-start").textContent=starts[mode]||"Start session";
+    $("live-start-scope").textContent=mode==="model"?(model?"Starting sends selected game screenshots to "+model.endpoint+" ("+model.model+") and authorizes the profile input scope for this bounded session.":"Save model settings before starting. Model play sends game screenshots to the saved endpoint."):mode==="learn"?"Starting authorizes persistent learning from completed offline reward evidence for this profile.":mode==="evaluate"?"Starting authorizes bounded frozen holdout evaluation; no learner updates or promotion.":mode==="preview"?"Starting permits capture only, without input or model requests.":"Starting authorizes the selected profile input scope and session budget.";
+    $("holdout-live-options").hidden=!evaluating;
     $("live-holdout-episodes").disabled=!evaluating;$("live-holdout-steps").disabled=!evaluating;
     $("live-duration-label").hidden=evaluating;$("live-seconds").disabled=evaluating;
     $("exploration-options").hidden=mode!=="explore";
@@ -778,7 +779,6 @@ function liveModeChanged(){
     $("live-control-status").textContent="";
     $("live-seconds").max=continuous||learning?120:30;
     if(!continuous&&!learning&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
-    $("live-authorize").checked=false;
 }
 function clearPreview(){
     if(liveUrl)URL.revokeObjectURL(liveUrl);
@@ -805,10 +805,7 @@ async function refreshLive(){
 $("refresh-live").addEventListener("click",guard(refreshLive));
 $("live-profile").addEventListener("change",liveProfileChanged);
 $("live-mode").addEventListener("change",liveModeChanged);
-$("live-learning-variant").addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});
 $("live-model-intent").addEventListener("change",liveModeChanged);
-for(const id of ["live-seconds","live-episodes","live-actions","live-holdout-episodes","live-holdout-steps"]){$(id).addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-learning").checked=false;$("live-authorize-evaluation").checked=false;});}
-for(const id of ["live-request-timeout","live-menu-guard"]){$(id).addEventListener("change",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;});}
 $("live-native-check").addEventListener("click",guard(async()=>{
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);
     if(profile?.game!=="linux-x11"||liveJob||liveStarting)return;
@@ -830,11 +827,9 @@ $("list-windows").addEventListener("click",guard(async()=>{
     if(generation!==liveGeneration||$("live-profile").value!==profile.id||liveJob||liveStarting)return;
     liveWindows=rows;$("window").replaceChildren();$("live-capture-region").value="";$("live-remember-controls").checked=false;$("live-control-status").textContent="";
     for(const row of liveWindows){const option=document.createElement("option");option.value=row.hwnd||row.xid;option.textContent=row.title+" · "+option.value;$("window").append(option);}
-    $("live-authorize").checked=false;$("live-authorize-model").checked=false;
 }));
-$("window").addEventListener("change",()=>{$("live-capture-region").value="";$("live-control-status").textContent="";$("live-remember-controls").checked=false;$("live-authorize").checked=false;$("live-authorize-model").checked=false;});
-$("live-capture-region").addEventListener("input",()=>{$("live-authorize").checked=false;$("live-authorize-model").checked=false;$("live-remember-controls").checked=false;$("live-control-status").textContent="";});
-$("live-remember-controls").addEventListener("change",()=>{$("live-authorize").checked=false;});
+$("window").addEventListener("change",()=>{$("live-capture-region").value="";$("live-control-status").textContent="";$("live-remember-controls").checked=false;});
+$("live-capture-region").addEventListener("input",()=>{$("live-remember-controls").checked=false;$("live-control-status").textContent="";});
 function readCaptureRegion(){
     const input=$("live-capture-region");
     if(input.disabled||!input.value.trim())return null;
@@ -863,7 +858,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
     const intent=$("live-model-intent").value;
     const catalog=(mode==="play"||mode==="continuous"||(mode==="model"&&intent!=="menu"))&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
     if(nativeGame(profile.game)&&!window)throw Error("Select an authorized window first");
-    const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:$("live-authorize").checked};
+    const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:true};
     const region=readCaptureRegion();
     if(region!==null){
         if(catalog.length)throw Error("Remove the full-frame catalog before using a capture region.");
@@ -871,7 +866,6 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
     if(mode==="model"){
         if(!profile.model)throw Error("Save model settings first.");
-        if(!$("live-authorize-model").checked)throw Error("Authorize screenshot/model requests separately.");
         body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);body.model_target=profile.model;body.model_intent=intent;
         if($("live-request-timeout").value||$("live-menu-guard").checked){
             body.reasoning_options={timeout:Number($("live-request-timeout").value||8),revalidation:$("live-menu-guard").checked?"guarded_menu_edges":"exact"};
@@ -884,13 +878,13 @@ $("live-form").addEventListener("submit",guard(async()=>{
     }
     if(mode==="continuous"||mode==="learn"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     if(mode==="learn"||mode==="evaluate")body.learning_variant=$("live-learning-variant").value;
-    if(mode==="learn"){if(!$("live-authorize-learning").checked)throw Error("Authorize persistent offline learning separately.");body.authorize_learning=true;}
-    if(mode==="evaluate"){if(!$("live-authorize-evaluation").checked)throw Error("Authorize frozen holdout separately.");body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
+    if(mode==="learn")body.authorize_learning=true;
+    if(mode==="evaluate"){body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;$("live-learning-variant").disabled=true;
     $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";$("live-telemetry").textContent="";
     try{
         const row=await api("live/start",body);
-        $("live-authorize").checked=false;$("live-authorize-model").checked=false;$("live-remember-controls").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
+        $("live-remember-controls").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
         $("live-state").textContent="Session "+row.id+" started";
         await pollLive();
     }catch(error){
