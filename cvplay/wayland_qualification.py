@@ -12,7 +12,7 @@ from .wayland_readiness import check as readiness
 
 
 def _safe(row):
-    return (type(row) is dict and row.get("schema")==1
+    return (type(row) is dict and type(row.get("schema")) is int and row["schema"]==1
             and all(row.get(key) is False for key in
                     ("capture_tested","input_authorized","target_verified","backend_registered")))
 
@@ -23,7 +23,8 @@ def _closed(row):
 
 def _denial(row):
     return (_closed(row) and row.get("status")=="refused" and row.get("code")=="denied"
-            and row.get("stream") is None)
+            and row.get("stream") is None
+            and type(row.get("portal_version")) is int and 3<=row["portal_version"]<=2**32-1)
 
 
 def _window(row):
@@ -46,7 +47,7 @@ def qualify(*,authorize=False,seconds=30,probe=readiness,handshake=consent,confi
     """Run two separate operator-directed sessions; stop on first failure."""
     report=dict(schema=1,status="refused",code="authorization",
                 window_advertised=False,denial_confirmed=False,window_metadata_confirmed=False,
-                operator_interactive=True,capture_tested=False,input_authorized=False,
+                operator_interaction_required=True,capture_tested=False,input_authorized=False,
                 target_verified=False,backend_registered=False)
     if authorize is not True:
         return report
