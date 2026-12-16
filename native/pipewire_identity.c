@@ -19,7 +19,7 @@
 #define WIDTH 320u
 #define HEIGHT 240u
 #define STRIDE (WIDTH * 4u)
-#define FRAME_BYTES (STRIDE * HEIGHT)
+#define PADDED_STRIDE (STRIDE + 64u)
 
 struct probe {
     struct pw_main_loop *loop;
@@ -33,6 +33,7 @@ struct probe {
     int frame_mode, format_ok, frame_seen, link_seen, stream_started;
     uint64_t digest;
     enum spa_video_format pixel_format;
+    uint32_t stride;
 };
 
 static int parse_uint(const char *s, uint64_t limit, uint64_t *value)
@@ -153,8 +154,8 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
         spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
             SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
             SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(1),
-            SPA_PARAM_BUFFERS_size, SPA_POD_Int(FRAME_BYTES),
-            SPA_PARAM_BUFFERS_stride, SPA_POD_Int(STRIDE),
+            SPA_PARAM_BUFFERS_size, SPA_POD_Int(p->stride * HEIGHT),
+            SPA_PARAM_BUFFERS_stride, SPA_POD_Int(p->stride),
             SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(
                 (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr)))
     };
@@ -184,18 +185,21 @@ static void frame_process(void *userdata)
             if (!d->data || !c || (d->type != SPA_DATA_MemFd && d->type != SPA_DATA_MemPtr)) {
                 p->invalid = 1;
             } else if (c->size != 0) {
-                if (c->stride != (int32_t)STRIDE || c->offset > d->maxsize ||
-                        c->size != FRAME_BYTES || c->size > d->maxsize - c->offset ||
+                if (c->stride != (int32_t)p->stride || c->offset > d->maxsize ||
+                        c->size != p->stride * HEIGHT || c->size > d->maxsize - c->offset ||
                         (c->flags & SPA_CHUNK_FLAG_CORRUPTED)) {
                     p->invalid = 1;
                 } else {
                     const uint8_t *pixels = (const uint8_t *)d->data + c->offset;
                     uint64_t hash = UINT64_C(14695981039346656037);
-                    for (size_t i = 0; i < FRAME_BYTES; i += 4)
-                        for (unsigned j = 0; j < 3; j++) {
-                            /* Normalize BGRx and RGBx to canonical R,G,B order. */
-                            hash ^= pixels[i+(p->pixel_format == SPA_VIDEO_FORMAT_BGRx ? 2-j : j)];
-                            hash *= UINT64_C(1099511628211);
+                    for (size_t y = 0; y < HEIGHT; y++)
+                        for (size_t x = 0; x < WIDTH; x++) {
+                            size_t i = y * p->stride + x * 4;
+                            for (unsigned j = 0; j < 3; j++) {
+                                /* Hash visible RGB only, excluding row padding and x. */
+                                hash ^= pixels[i+(p->pixel_format == SPA_VIDEO_FORMAT_BGRx ? 2-j : j)];
+                                hash *= UINT64_C(1099511628211);
+                            }
                         }
                     p->digest = hash;
                     p->frame_seen = 1;
@@ -261,13 +265,14 @@ static int capture_frame(struct probe *p)
 int main(int argc, char **argv)
 {
     uint64_t fd, node, serial;
-    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx")))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
+    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded")))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
         !parse_uint(argv[2], UINT32_MAX-1, &node) || !node ||
         !parse_uint(argv[3], UINT64_MAX, &serial) || !serial)
         return 2;
     struct probe p = { .node = (uint32_t)node, .serial = serial, .frame_mode = argc == 5,
         .pixel_format = argc == 5 && !strcmp(argv[4], "--frame-bgrx")
-            ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx };
+            ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx,
+        .stride = argc == 5 && !strcmp(argv[4], "--frame-padded") ? PADDED_STRIDE : STRIDE };
     struct pw_context *context = NULL;
     struct pw_core *core = NULL;
     struct pw_registry *registry = NULL;
