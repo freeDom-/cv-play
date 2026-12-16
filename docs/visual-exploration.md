@@ -1,7 +1,7 @@
 # Supervised visual exploration
 
 Choose **Supervised visual exploration** in the existing Live gameplay page.
-The dashboard authorizes each bounded session automatically; the profile's
+The dashboard's mode-specific start action authorizes each bounded session; the profile's
 immutable input scope is unchanged. Offline reference games can use their
 registered action kinds.
 Native Windows exploration is limited to explicit key taps, with exact

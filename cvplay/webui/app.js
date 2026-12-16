@@ -764,6 +764,9 @@ function liveModeChanged(){
     $("live-learning-variant-label").hidden=!(learning||evaluating);
     $("live-learning-variant").disabled=!(learning||evaluating)||!!liveJob||liveStarting;
     $("learning-live-options").hidden=!learning;
+    const starts={preview:"Start capture-only preview",play:"Start authorized catalog play",explore:"Start authorized exploration",continuous:"Start authorized continuous play",model:"Authorize screenshots and start model play",learn:"Authorize persistent learning and start",evaluate:"Authorize and start frozen evaluation"};
+    $("live-start").textContent=starts[mode]||"Start session";
+    $("live-start-scope").textContent=mode==="model"?(model?"Starting sends selected game screenshots to "+model.endpoint+" ("+model.model+") and authorizes the profile input scope for this bounded session.":"Save model settings before starting. Model play sends game screenshots to the saved endpoint."):mode==="learn"?"Starting authorizes persistent learning from completed offline reward evidence for this profile.":mode==="evaluate"?"Starting authorizes bounded frozen holdout evaluation; no learner updates or promotion.":mode==="preview"?"Starting permits capture only, without input or model requests.":"Starting authorizes the selected profile input scope and session budget.";
     $("holdout-live-options").hidden=!evaluating;
     $("live-holdout-episodes").disabled=!evaluating;$("live-holdout-steps").disabled=!evaluating;
     $("live-duration-label").hidden=evaluating;$("live-seconds").disabled=evaluating;

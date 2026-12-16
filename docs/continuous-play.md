@@ -22,7 +22,7 @@ independent qualification data. Continuous mode does not update a learner,
 import replay or promote policies automatically.
 
 The dashboard starts the same bounded local session and offers preview and
-stop buttons; authorization flags are sent automatically. There is no
+stop buttons; the mode-specific start action authorizes the bounded session. There is no
 browser-supplied arbitrary input or remote model request.
 Deadlines are cooperative, not hard realtime OS limits.
 
