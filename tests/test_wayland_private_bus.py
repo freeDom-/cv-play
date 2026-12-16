@@ -134,7 +134,8 @@ async def exercise(mode):
                 tasks.add(task)
             else:
                 # Deliberately queue the response before the method return.
-                service.send(Message.new_signal(path,REQUEST,"Response","ua{sv}",[0,results]))
+                denied=mode=="operator_denied" and msg.member=="Start"
+                service.send(Message.new_signal(path,REQUEST,"Response","ua{sv}",[1 if denied else 0,{} if denied else results]))
             return Message.new_method_return(msg,"o",[path])
 
         service.add_message_handler(handler)
@@ -147,6 +148,11 @@ async def exercise(mode):
                 assert row["status"]=="negotiated" and row["portal_version"]==6,row
                 assert row["cleanup_confirmed"] and row["session_active"] is False,row
                 assert calls[:2]==[("property","version"),("property","AvailableSourceTypes")]
+                assert [c[0] for c in calls[2:]]==["CreateSession","SelectSources","Start",SESSION]
+                assert calls[-1]==(SESSION,session)
+            elif mode=="operator_denied":
+                assert row["status"]=="refused" and row["code"]=="denied",row
+                assert row["stream"] is None and row["cleanup_confirmed"] and row["session_active"] is False
                 assert [c[0] for c in calls[2:]]==["CreateSession","SelectSources","Start",SESSION]
                 assert calls[-1]==(SESSION,session)
             else:
@@ -229,7 +235,7 @@ def test_private_portal_handshake(mode):
     asyncio.run(exercise(mode))
 
 
-@pytest.mark.parametrize("mode",["operator_success","operator_old","operator_monitor","operator_bad"])
+@pytest.mark.parametrize("mode",["operator_success","operator_old","operator_monitor","operator_bad","operator_denied"])
 def test_private_operator_consent(mode,monkeypatch):
     monkeypatch.setenv("WAYLAND_DISPLAY","isolated-test-fixture")
     monkeypatch.setenv("XDG_SESSION_TYPE","wayland")
