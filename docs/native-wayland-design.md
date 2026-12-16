@@ -340,3 +340,19 @@ A passing report is metadata-only qualification, not pixel or target proof.
 Unit tests exercise the sequencing and conservative evidence checks; the
 private D-Bus fake adds a response-code-1 cleanup case. Neither constitutes
 actual GNOME or KDE consent evidence.
+
+
+## Isolated second packed-pixel format qualification
+
+The experimental native helper accepts an explicit `--frame-bgrx` mode
+in addition to the existing `--frame` RGBx mode. Each mode advertises and
+validates only its chosen format; no implicit negotiation fallback is added.
+Both require the same exact node/serial, expected link, mapped single-plane
+320x240 buffer and tightly packed positive stride. The helper computes the
+checksum in canonical RGB channel order, ignoring the fourth byte.
+An independently generated BGRx source fixture and the existing Python RGB
+digest oracle test channel normalization on the isolated daemon.
+The portal worker still requests RGBx only. No desktop capture, variable
+stride, DMA-BUF, input, or production profile is enabled. Actual compositor
+consent and pixel acquisition remain unqualified; padded-stride and further
+format/size validation can proceed in the isolated fixture in parallel.
