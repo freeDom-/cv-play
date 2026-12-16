@@ -1,9 +1,12 @@
-/* Experimental, one-shot registry probe. No stream creation or frame access.
+/* Experimental registry and single-frame probe, isolated fixture only.
  * The caller supplies an already-connected socket and the expected identity.
  * No connection by name, node selection by name, or fallback.
  */
 #include <pipewire/pipewire.h>
 #include <pipewire/permission.h>
+#include <spa/param/video/format-utils.h>
+#include <spa/param/buffers.h>
+#include <spa/pod/builder.h>
 #include <errno.h>
 #include <stdint.h>
 #include <inttypes.h>
@@ -13,12 +16,22 @@
 #include <string.h>
 #include <unistd.h>
 
+#define WIDTH 320u
+#define HEIGHT 240u
+#define STRIDE (WIDTH * 4u)
+#define FRAME_BYTES (STRIDE * HEIGHT)
+
 struct probe {
     struct pw_main_loop *loop;
     uint32_t node;
     uint64_t serial;
     int seq;
     int matched, invalid, synced;
+    struct pw_core *core;
+    struct pw_stream *stream;
+    uint32_t link_id;
+    int frame_mode, format_ok, frame_seen, link_seen, stream_started;
+    uint64_t digest;
 };
 
 static int parse_uint(const char *s, uint64_t limit, uint64_t *value)
@@ -39,6 +52,22 @@ static void global(void *userdata, uint32_t id, uint32_t permissions,
 {
     struct probe *p = userdata;
     (void)version;
+    if (p->frame_mode && p->stream && type &&
+            !strcmp(type, PW_TYPE_INTERFACE_Link) && props) {
+        uint64_t input, output;
+        const char *in = spa_dict_lookup(props, PW_KEY_LINK_INPUT_NODE);
+        const char *out = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_NODE);
+        if (parse_uint(in, UINT32_MAX-1, &input) &&
+                input == pw_stream_get_node_id(p->stream)) {
+            if (p->link_seen || !parse_uint(out, UINT32_MAX-1, &output) || output != p->node) {
+                p->invalid = 1;
+                pw_main_loop_quit(p->loop);
+            } else {
+                p->link_seen = 1;
+                p->link_id = id;
+            }
+        }
+    }
     if (id != p->node)
         return;
     if (p->matched || !type || strcmp(type, PW_TYPE_INTERFACE_Node) ||
@@ -60,8 +89,10 @@ static void global(void *userdata, uint32_t id, uint32_t permissions,
 static void removed(void *userdata, uint32_t id)
 {
     struct probe *p = userdata;
-    if (id == p->node)
+    if (id == p->node || (p->link_seen && id == p->link_id)) {
         p->invalid = 1;
+        pw_main_loop_quit(p->loop);
+    }
 }
 
 static void done(void *userdata, uint32_t id, int seq)
@@ -81,14 +112,158 @@ static void error(void *userdata, uint32_t id, int seq, int res, const char *mes
     pw_main_loop_quit(p->loop);
 }
 
+static void stream_state(void *userdata, enum pw_stream_state old,
+                         enum pw_stream_state state, const char *message)
+{
+    struct probe *p = userdata;
+    (void)old; (void)message;
+    if (state == PW_STREAM_STATE_STREAMING)
+        p->stream_started = 1;
+    if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED ||
+            (p->stream_started && state == PW_STREAM_STATE_PAUSED)) {
+        p->invalid = 1;
+        pw_main_loop_quit(p->loop);
+    }
+}
+
+static void format_changed(void *userdata, uint32_t id, const struct spa_pod *param)
+{
+    struct probe *p = userdata;
+    if (id != SPA_PARAM_Format)
+        return;
+    uint32_t type, subtype;
+    struct spa_video_info_raw info = {0};
+    if (!param && !p->format_ok)
+        return;
+    if (!param || spa_format_parse(param, &type, &subtype) < 0 ||
+            type != SPA_MEDIA_TYPE_video || subtype != SPA_MEDIA_SUBTYPE_raw ||
+            spa_format_video_raw_parse(param, &info) < 0 ||
+            info.format != SPA_VIDEO_FORMAT_RGBx || info.size.width != WIDTH ||
+            info.size.height != HEIGHT) {
+        p->invalid = 1;
+        pw_main_loop_quit(p->loop);
+        return;
+    }
+    if (p->format_ok)
+        return;
+    uint8_t bytes[512];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(bytes, sizeof(bytes));
+    const struct spa_pod *params[] = {
+        spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+            SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
+            SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(1),
+            SPA_PARAM_BUFFERS_size, SPA_POD_Int(FRAME_BYTES),
+            SPA_PARAM_BUFFERS_stride, SPA_POD_Int(STRIDE),
+            SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(
+                (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr)))
+    };
+    if (!params[0] || pw_stream_update_params(p->stream, params, 1) < 0) {
+        p->invalid = 1;
+        pw_main_loop_quit(p->loop);
+        return;
+    }
+    p->format_ok = 1;
+}
+
+static void frame_process(void *userdata)
+{
+    struct probe *p = userdata;
+    struct pw_buffer *b = pw_stream_dequeue_buffer(p->stream);
+    if (!b)
+        return;
+    struct spa_buffer *buf = b->buffer;
+    /* A buffer may arrive before the link announcement. Drop it without
+     * inspecting pixels; a subsequent buffer needs confirmed identity. */
+    if (!p->frame_seen && !p->invalid && p->format_ok && p->link_seen) {
+        if (!buf || buf->n_datas != 1) {
+            p->invalid = 1;
+        } else {
+            const struct spa_data *d = &buf->datas[0];
+            const struct spa_chunk *c = d->chunk;
+            if (!d->data || !c || (d->type != SPA_DATA_MemFd && d->type != SPA_DATA_MemPtr)) {
+                p->invalid = 1;
+            } else if (c->size != 0) {
+                if (c->stride != (int32_t)STRIDE || c->offset > d->maxsize ||
+                        c->size != FRAME_BYTES || c->size > d->maxsize - c->offset ||
+                        (c->flags & SPA_CHUNK_FLAG_CORRUPTED)) {
+                    p->invalid = 1;
+                } else {
+                    const uint8_t *pixels = (const uint8_t *)d->data + c->offset;
+                    uint64_t hash = UINT64_C(14695981039346656037);
+                    for (size_t i = 0; i < FRAME_BYTES; i += 4)
+                        for (unsigned j = 0; j < 3; j++) {
+                            hash ^= pixels[i+j];
+                            hash *= UINT64_C(1099511628211);
+                        }
+                    p->digest = hash;
+                    p->frame_seen = 1;
+                    /* Recheck queued registry removals before success. */
+                    p->synced = 0;
+                    p->seq = pw_core_sync(p->core, PW_ID_CORE, 0);
+                    if (p->seq < 0)
+                        p->invalid = 1;
+                }
+            }
+        }
+    }
+    if (pw_stream_queue_buffer(p->stream, b) < 0)
+        p->invalid = 1;
+    if (p->invalid)
+        pw_main_loop_quit(p->loop);
+}
+
+static int capture_frame(struct probe *p)
+{
+    static const struct pw_stream_events events = {
+        PW_VERSION_STREAM_EVENTS, .state_changed = stream_state,
+        .param_changed = format_changed, .process = frame_process
+    };
+    struct spa_hook listener;
+    struct pw_properties *props = pw_properties_new(
+        PW_KEY_NODE_NAME, "cvplay-isolated-capture",
+        PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture",
+        PW_KEY_MEDIA_ROLE, "Screen", NULL);
+    if (!props)
+        return 1;
+    p->stream = pw_stream_new(p->core, "cvplay-isolated-capture", props);
+    if (!p->stream)
+        return 1;
+    pw_stream_add_listener(p->stream, &listener, &events, p);
+    struct spa_rectangle size = SPA_RECTANGLE(WIDTH, HEIGHT);
+    struct spa_fraction rate = SPA_FRACTION(10, 1);
+    uint8_t bytes[512];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(bytes, sizeof(bytes));
+    const struct spa_pod *params[] = {
+        spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
+            SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+            SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+            SPA_FORMAT_VIDEO_format, SPA_POD_Id(SPA_VIDEO_FORMAT_RGBx),
+            SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&size),
+            SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&rate))
+    };
+    int result = 1;
+    /* No auto-connect: the isolated test explicitly links the exact ports. */
+    if (params[0] && pw_stream_connect(p->stream, PW_DIRECTION_INPUT, PW_ID_ANY,
+            PW_STREAM_FLAG_MAP_BUFFERS, params, 1) >= 0) {
+        p->synced = 0;
+        if (pw_main_loop_run(p->loop) >= 0 && p->synced && p->frame_seen &&
+                p->link_seen && !p->invalid)
+            result = 0;
+    }
+    spa_hook_remove(&listener);
+    pw_stream_destroy(p->stream);
+    p->stream = NULL;
+    return result;
+}
+
 int main(int argc, char **argv)
 {
     uint64_t fd, node, serial;
-    if (argc != 4 || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
+    if ((argc != 4 && (argc != 5 || strcmp(argv[4], "--frame"))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
         !parse_uint(argv[2], UINT32_MAX-1, &node) || !node ||
         !parse_uint(argv[3], UINT64_MAX, &serial) || !serial)
         return 2;
-    struct probe p = { .node = (uint32_t)node, .serial = serial };
+    struct probe p = { .node = (uint32_t)node, .serial = serial, .frame_mode = argc == 5 };
     struct pw_context *context = NULL;
     struct pw_core *core = NULL;
     struct pw_registry *registry = NULL;
@@ -112,6 +287,7 @@ int main(int argc, char **argv)
     core = pw_context_connect_fd(context, (int)fd, NULL, 0);
     if (!core)
         goto cleanup;
+    p.core = core;
     pw_core_add_listener(core, &core_listener, &core_events, &p);
     registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
     if (!registry)
@@ -122,7 +298,7 @@ int main(int argc, char **argv)
         goto cleanup;
     /* The parent enforces an independent wall-clock timeout. */
     if (pw_main_loop_run(p.loop) >= 0 && p.synced && p.matched && !p.invalid)
-        result = 0;
+        result = p.frame_mode ? capture_frame(&p) : 0;
 cleanup:
     if (registry)
         pw_proxy_destroy((struct pw_proxy *)registry);
@@ -135,7 +311,11 @@ cleanup:
     if (owns_fd)
         close((int)fd);
     pw_deinit();
-    if (result == 0)
-        puts("verified");
+    if (result == 0) {
+        if (p.frame_mode)
+            printf("frame %u %u %016" PRIx64 "\n", WIDTH, HEIGHT, p.digest);
+        else
+            puts("verified");
+    }
     return result;
 }
