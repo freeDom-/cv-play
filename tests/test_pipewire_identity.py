@@ -59,7 +59,7 @@ def isolated(tmp_path,request):
                 time.sleep(.025)
             assert sockpath.is_socket() and daemon.poll() is None,(tmp_path/"daemon.log").read_text(errors="replace")
             mode=getattr(request,'param',False)
-            command=[str(source)]+(["--frames-bgrx"] if mode=="bgrx" else ["--frames"] if mode else [])
+            command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded") else ["--frames"] if mode else [])
             producer=subprocess.Popen(command,env=env,stdout=source_log,stderr=subprocess.STDOUT)
             end=time.monotonic()+10
             node=None
@@ -205,6 +205,21 @@ def test_frame_source_removed_before_capture(isolated):
 def test_first_bgrx_frame_canonical_rgb_digest(isolated):
     _,_,env,_,_,_=isolated
     consumer=launch_capture(isolated,"--frame-bgrx")
+    try:
+        output,input_=capture_ports(isolated,consumer)
+        subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
+        stdout,stderr=consumer.communicate(timeout=10)
+        assert consumer.returncode==0,(stdout,stderr)
+        assert stdout.strip()==f"frame 320 240 {expected_digest()}"
+    finally:
+        terminate(consumer)
+        consumer.communicate(timeout=3)
+
+
+@pytest.mark.parametrize("isolated",["padded"],indirect=True)
+def test_padded_rgbx_frame_ignores_row_padding(isolated):
+    _,_,env,_,_,_=isolated
+    consumer=launch_capture(isolated,"--frame-padded")
     try:
         output,input_=capture_ports(isolated,consumer)
         subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
