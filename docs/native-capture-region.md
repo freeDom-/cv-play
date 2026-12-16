@@ -1,6 +1,6 @@
 # Native capture region
 
-The default remains the full native client. In Live gameplay, select the exact Windows game window and enter optional normalized client coordinates x1,y1,x2,y2, such as `0.1,0.2,0.9,0.95`. Run a capture-only preview to verify the crop, then explicitly authorize exploration or model-only play. The region is cleared when the profile or window selection changes. The setting is recorded with each session, not silently persisted as an authorization for a different window.
+The default remains the full native client. In Live gameplay, select the exact Windows game window and enter optional normalized client coordinates x1,y1,x2,y2, such as `0.1,0.2,0.9,0.95`. Run a capture-only preview to verify the crop, then start the exploration or model-only session. The region is cleared when the profile or window selection changes. The setting is recorded with each session, not silently persisted as an authorization for a different window.
 
 CLI: `visual-explore-live --capture-region 0.1,0.2,0.9,0.95` (with the normal required profile/window/key/authorization flags), or `hybrid-live --capture-region ... --authorize-model` with the normal model and input options.
 
