@@ -14,6 +14,7 @@ struct fixture {
     struct pw_main_loop *loop;
     int failed, frames, format_ok;
     enum spa_video_format pixel_format;
+    uint32_t stride;
     struct pw_stream *stream;
     struct spa_source *timer;
 };
@@ -62,8 +63,8 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
         spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
             SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
             SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(1),
-            SPA_PARAM_BUFFERS_size, SPA_POD_Int(320*240*4),
-            SPA_PARAM_BUFFERS_stride, SPA_POD_Int(320*4),
+            SPA_PARAM_BUFFERS_size, SPA_POD_Int(f->stride * 240),
+            SPA_PARAM_BUFFERS_stride, SPA_POD_Int(f->stride),
             SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(
                 (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr)))
     };
@@ -84,15 +85,16 @@ static void process(void *userdata)
         return;
     struct spa_buffer *buf = b->buffer;
     if (!buf || buf->n_datas != 1 || !buf->datas[0].data ||
-            !buf->datas[0].chunk || buf->datas[0].maxsize < 320*240*4) {
+            !buf->datas[0].chunk || buf->datas[0].maxsize < f->stride * 240) {
         f->failed = 1;
         pw_main_loop_quit(f->loop);
     } else {
         struct spa_data *d = &buf->datas[0];
         uint8_t *pixels = d->data;
+        memset(pixels, 0xA5, f->stride * 240);
         for (unsigned y=0; y<240; ++y)
             for (unsigned x=0; x<320; ++x) {
-                size_t i = ((size_t)y*320 + x)*4;
+                size_t i = (size_t)y*f->stride + x*4;
                 int bgr = f->pixel_format == SPA_VIDEO_FORMAT_BGRx;
                 pixels[i+(bgr ? 2 : 0)] = (uint8_t)x;
                 pixels[i+1] = (uint8_t)y;
@@ -100,8 +102,8 @@ static void process(void *userdata)
                 pixels[i+3] = 0xff;
             }
         d->chunk->offset = 0;
-        d->chunk->size = 320*240*4;
-        d->chunk->stride = 320*4;
+        d->chunk->size = f->stride * 240;
+        d->chunk->stride = f->stride;
         d->chunk->flags = 0;
     }
     if (pw_stream_queue_buffer(f->stream, b) < 0) {
@@ -112,11 +114,12 @@ static void process(void *userdata)
 
 int main(int argc, char **argv)
 {
-    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx"))))
+    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx") && strcmp(argv[1], "--frames-padded"))))
         return 2;
     struct fixture f = { .frames = argc == 2,
         .pixel_format = argc == 2 && !strcmp(argv[1], "--frames-bgrx")
-            ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx };
+            ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx,
+        .stride = argc == 2 && !strcmp(argv[1], "--frames-padded") ? 320*4+64 : 320*4 };
     static const struct pw_stream_events events = {
         PW_VERSION_STREAM_EVENTS, .state_changed = state_changed,
         .param_changed = format_changed, .process = process
