@@ -43,6 +43,10 @@ class RemoteProbeTransport(PortalTransport):
         self.fd_cleanup_failed=False
         super().__init__(bus)
 
+    def _accept_remote(self,fd):
+        # Default probe consumes the original descriptor without retaining it.
+        validate_socket(fd)
+
     def _signal(self,msg):
         # Manually own the one FD-bearing reply rather than leaving descriptors
         # on a cancelled bus.call future. Unexpected FDs are consumed too.
@@ -59,7 +63,7 @@ class RemoteProbeTransport(PortalTransport):
                     msg.signature=="h" and msg.body==[0] and len(fds)==1 and
                     not self.revoked.is_set() and self.remote_reply is not None and
                     not self.remote_reply.done()):
-                validate_socket(fds[0])
+                self._accept_remote(fds[0])
                 valid=True
         except (OSError,ValueError,RuntimeError):
             valid=False

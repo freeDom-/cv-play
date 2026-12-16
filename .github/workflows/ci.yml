@@ -27,7 +27,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get install -y --no-install-recommends pipewire pipewire-bin libpipewire-0.3-dev pkg-config
-          dbus-run-session -- env CVPLAY_PIPEWIRE_TEST=1 python -m pytest -q tests/test_pipewire_identity.py
+          dbus-run-session -- env CVPLAY_PIPEWIRE_TEST=1 python -m pytest -q tests/test_pipewire_identity.py tests/test_pipewire_portal_worker.py
       - name: Real isolated X11 native fixture
         if: matrix.os == 'ubuntu-latest'
         run: |

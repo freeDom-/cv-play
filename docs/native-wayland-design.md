@@ -244,3 +244,33 @@ limitations, not a general-purpose capture backend. The checksum is a
 fixture assertion, not a freshness or security attestation. Future work
 must qualify the portal handoff, buffer formats, continuous identity,
 revocation, frame timestamps and the actual compositor.
+
+
+## Isolated portal-to-frame-worker handoff
+
+The experimental FrameProbeTransport extends the descriptor-only transport
+with a narrowly scoped internal frame-check option. It requires a v6
+ScreenCast grant for a single window and a valid node ID and serial.
+The validated FD is duplicated synchronously while the original is owned
+by the D-Bus handler. The worker inherits only that duplicate; the parent
+closes its copy immediately after process creation. Late/rejected replies
+continue to be consumed and closed. The worker reuses the already-qualified
+registry and fixed-format frame checksum helper on the same connection.
+
+The worker executable and environment are supplied by the trusted isolated
+test harness, not by portal metadata. The child emits only a short checksum
+record, no pixels or other stream information. The handshake deadline,
+cancellation and portal revocation stop the child, kill/reap if necessary,
+close descriptors and close the portal session. Failure to confirm cleanup
+invalidates success evidence. This is a cooperative experimental bound,
+not a real-time hard-stop guarantee.
+
+A new private-bus fake portal transfers an actual socket connected to the
+disposable PipeWire daemon. Tests explicitly link the synthetic source to
+the native consumer and verify the full RGB checksum; cancellation and
+Session.Closed while waiting for frames must reap the worker and discard
+evidence. A wrong serial must fail. These tests are isolated synthetic
+capture, not actual desktop portal consent, and do not enable production
+capture, model access, input or Wayland profiles. No helper is exposed by
+the operator metadata command. Next: qualify an isolated Wayland compositor,
+portal-selected source, supported video formats and actual source loss.

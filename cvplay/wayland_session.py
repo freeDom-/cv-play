@@ -9,8 +9,8 @@ disconnect() must release the dedicated connection and all subscriptions.
 Close operations must be idempotent for already-closed or nonexistent
 predicted handles; a mismatched handle is never used for cleanup.
 
-This module never opens PipeWire, emits input or registers a backend. The
-session is closed on every exit, including a successful metadata handshake.
+The experimental frame-check transport may open an isolated PipeWire worker.
+No input or backend registration. The session closes on every admitted exit.
 """
 import asyncio
 import math
@@ -72,7 +72,7 @@ def stream_evidence(results,version):
 
 
 async def negotiate(transport: Transport, *, authorize=False, version=0,
-                    stop: asyncio.Event | None=None, seconds=30., remote_check=False):
+                    stop: asyncio.Event | None=None, seconds=30., remote_check=False, frame_check=False):
     """One bounded metadata-only attempt. Takes ownership only after admission.
 
     Transport awaitables must cooperate with cancellation; a future real
@@ -82,13 +82,16 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
     report=dict(schema=1,status="refused",code="authorization",stream=None,
                 session_active=False,cleanup_confirmed=False,capture_tested=False,
                 input_authorized=False,target_verified=False,backend_registered=False)
-    if type(remote_check) is not bool:
+    if type(remote_check) is not bool or type(frame_check) is not bool or (remote_check and frame_check):
         raise ValueError("Invalid remote check option")
+    if frame_check:
+        report["fixture_frame"]=None
+        report["synthetic_frame_verified"]=False
     if remote_check:
         report["remote_descriptor_verified"]=False
     if authorize is not True:
         return report
-    if not uint(version) or version<3:
+    if not uint(version) or version<(6 if frame_check else 3):
         report["code"]="portal_version"
         return report
     if (type(seconds) not in (int,float) or not 0<seconds<=60
@@ -175,12 +178,23 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
         started=await request("Start",(session,""),{})
         evidence=stream_evidence(started,version)
         check_stop()
+        if frame_check:
+            node,props=started["streams"][0]
+            frame=await race(transport.probe_frame,session,node,props["pipewire-serial"])
+            if (type(frame) is not dict or set(frame)!={"width","height","checksum"} or
+                    frame["width"]!=320 or frame["height"]!=240 or
+                    type(frame["checksum"]) is not str or re.fullmatch(r"[0-9a-f]{16}",frame["checksum"]) is None):
+                raise Refused("frame_evidence")
+            check_stop()
+            report["fixture_frame"]=dict(frame)
+            report["synthetic_frame_verified"]=True
         if remote_check:
             if await race(transport.probe_remote,session) is not True:
                 raise Refused("remote_descriptor")
             check_stop()
             report["remote_descriptor_verified"]=True
-        report.update(status="negotiated",code="remote_descriptor_only" if remote_check else "metadata_only",stream=evidence)
+        report.update(status="negotiated",code="fixture_frame_only" if frame_check else
+                      "remote_descriptor_only" if remote_check else "metadata_only",stream=evidence)
     except Refused as exc:
         report.update(status="refused",code=exc.code,stream=None)
     except Exception:
@@ -196,4 +210,6 @@ async def negotiate(transport: Transport, *, authorize=False, version=0,
             report.update(status="refused",code="cleanup_failure",stream=None,session_active=None)
         if remote_check and report["status"]!="negotiated":
             report["remote_descriptor_verified"]=False
+        if frame_check and report["status"]!="negotiated":
+            report.update(fixture_frame=None,synthetic_frame_verified=False)
     return report
