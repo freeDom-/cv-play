@@ -212,18 +212,23 @@ class DiscoveryCheckpoints:
 
         return self._change(job, expected_revision, charge)
 
-    def checkpoint(self, job, expected_revision, *, progress, evidence=(), pause=False):
+    def checkpoint(self, job, expected_revision, *, progress, evidence=(), pause=False, terminal=None):
+        """Apply progress/evidence and optionally settle the job in one write."""
         progress = _counts(progress)
         evidence = _references(evidence)
         if type(pause) is not bool:
             raise ValueError("Invalid discovery pause flag")
+        if terminal is not None and (pause or type(terminal) is not str or terminal not in _TERMINAL):
+            raise ValueError("Invalid terminal discovery status")
 
         def save(state):
             if any(progress[k] < state["progress"][k] for k in _COUNTS if not k.endswith("_unknown")):
                 raise ValueError("Discovery cumulative progress moved backwards")
             refs = _references(list(dict.fromkeys([*state["evidence"], *evidence])))
             state.update(progress=progress, evidence=refs)
-            if pause:
+            if terminal is not None:
+                state["status"] = terminal
+            elif pause:
                 state["status"] = "paused"
 
         return self._change(job, expected_revision, save)

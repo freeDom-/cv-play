@@ -35,15 +35,17 @@ Select a native profile and **Supervised visual exploration**. In the
 limit of 1–8 sessions. Then press the existing **Start authorized exploration**
 button. Each press starts a single bounded session and reserves up to 32 actions
 and the selected exploration duration; a stopped or failed session still
-consumes its reservation. The checkpoint ID appears in the status and job
-report. After a restart, find it under **Resume a checkpoint**, inspect it, and
+consumes its reservation. Stop is no longer accepted once native work has
+returned and the checkpoint is being finalized. The checkpoint ID appears in
+the status and job report. After a restart, find it under **Resume a checkpoint**, inspect it, and
 start again with the same profile, exact window identity, duration, crop,
 and exploration settings. There is no automatic capture, action, replay, game
 reset, or restore of permissions on load or service restart. The separate
 control-observation opt-in is not restored by a checkpoint.
 
 Only completed native exploration reports with paired actions add recording
-references. The observed-state and control counts are the maximum from a single
+references. Final progress, evidence, and terminal status are saved atomically.
+The observed-state and control counts are the maximum from a single
 completed session, not a cross-session deduplication or proof of a discovered
 menu or control. Checkpoints do not restore policy or game state or infer that
 the current physical geometry is unchanged. The native runner independently

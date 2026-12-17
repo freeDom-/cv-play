@@ -207,7 +207,9 @@ class LiveDashboard:
         if continuous or learning:
             from .continuous_play import validate_limits
             validate_limits(seconds,body["episodes"],body["actions"])
-        with self.jobs.idle():
+        # Admission is checked under the same lock as reservation and
+        # start: an idle queue with full history cannot spend checkpoint budget.
+        with self.jobs.idle(admit_job=True):
             info,profile=self.profiles.open(body["profile"])
             caps=parse_caps({key:info["capabilities"][key] for key in ("keys","extended","buttons")})
             left_click="click" in caps.extended and "left" in caps.buttons
@@ -427,7 +429,8 @@ class LiveDashboard:
                 checkpoint=app_discovery.ExplorationCheckpoint(info["id"],profile,discovery,scope,seconds)
                 task=checkpoint.wrap(task)
                 reservation=checkpoint.snapshot
-            row=self.jobs.start("native-"+mode if native else "offline-"+mode,task)
+            finish={"finalize":checkpoint.finalize} if checkpoint is not None else {}
+            row=self.jobs.start("native-"+mode if native else "offline-"+mode,task,**finish)
             if checkpoint is not None:
                 row["discovery_checkpoint"]=reservation
             return row

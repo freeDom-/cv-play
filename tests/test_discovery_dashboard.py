@@ -174,3 +174,106 @@ def test_watchdog_stop_does_not_save_a_finished_recording(tmp_path, monkeypatch)
         snapshot = call(server, "GET", path_for(ident, task["discovery_checkpoint"]["job"]))
         assert snapshot["status"] == "cancelled" and not snapshot["evidence"]
         assert snapshot["used"]["actions"] == snapshot["limits"]["actions"] == 32
+
+
+def test_full_idle_history_rejects_create_and_resume_without_spending(tmp_path, monkeypatch):
+    from cvplay import app_service
+
+    calls = []
+
+    def runner(profile, *args, **kwargs):
+        calls.append(kwargs)
+        return complete_recording(profile)
+
+    # Fill the real queue with one completed run; no workers remain active.
+    monkeypatch.setattr(app_service, "MAX_JOBS", 1)
+    setup(monkeypatch, runner)
+    with native_server(tmp_path) as server:
+        ident = profile(server)
+        body = start_for(ident)
+        root = f"profiles/{ident}/discovery-checkpoints"
+        task = call(server, "POST", "live/start", body | {"discovery_checkpoint": {"slices": 2}})
+        assert wait(server, task["id"])["state"] == "complete"
+        job = task["discovery_checkpoint"]["job"]
+        snapshot = call(server, "GET", path_for(ident, job))
+        before = call(server, "GET", root)
+        assert before["checkpoints"][0]["job"] == job
+        assert snapshot["status"] == "paused" and snapshot["used"]["actions"] == 32
+        assert server.app.jobs.active is None and len(calls) == 1
+
+        # A new checkpoint is not created and an old checkpoint is not charged.
+        for request_body in (
+            body | {"discovery_checkpoint": {"slices": 2}},
+            body | {"discovery_checkpoint": {"job": job, "revision": snapshot["revision"]}},
+        ):
+            assert request(server, "POST", "/api/v1/live/start", request_body)[0] == 409
+        assert call(server, "GET", root) == before
+        assert call(server, "GET", path_for(ident, job)) == snapshot
+        assert len(calls) == 1 and len(server.app.jobs.list()) == 1
+
+
+def test_cancel_is_rejected_while_completion_is_persisting(tmp_path, monkeypatch):
+    from cvplay import app_discovery
+
+    entered, release = threading.Event(), threading.Event()
+    real_save = app_discovery.ExplorationCheckpoint._save
+
+    def hold_save(self, status, progress=None, evidence=()):
+        entered.set()
+        assert release.wait(5)
+        return real_save(self, status, progress, evidence)
+
+    setup(monkeypatch, complete_recording)
+    monkeypatch.setattr(app_discovery.ExplorationCheckpoint, "_save", hold_save)
+    with native_server(tmp_path) as server:
+        ident = profile(server)
+        body = start_for(ident) | {"discovery_checkpoint": {"slices": 2}}
+        task = call(server, "POST", "live/start", body)
+        try:
+            assert entered.wait(5)
+            # Inspection and cancel must still respond while persistence is
+            # blocked, and no new cancellation can conflict with the commit.
+            row = call(server, "GET", "jobs/" + task["id"])
+            assert row["state"] == "running"
+            assert request(server, "POST", "/api/v1/jobs/" + task["id"] + "/cancel", {})[0] == 409
+            assert row["progress"]["stage"] == "finishing" and row["cancellable"] is False
+        finally:
+            release.set()
+        row = wait(server, task["id"])
+        checkpoint = call(server, "GET", path_for(ident, task["discovery_checkpoint"]["job"]))
+        assert row["state"] == "complete" and not row["cancel_requested"]
+        assert checkpoint["evidence"] == [row["result"]["session"]] and checkpoint["status"] == "paused"
+
+
+def test_terminal_write_failure_does_not_commit_evidence_separately(tmp_path, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+
+    def hold_runner(profile, *args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return complete_recording(profile, *args, **kwargs)
+
+    setup(monkeypatch, hold_runner)
+    with native_server(tmp_path) as server:
+        ident = profile(server)
+        body = start_for(ident) | {"discovery_checkpoint": {"slices": 1}}
+        task = call(server, "POST", "live/start", body)
+        reserve = task["discovery_checkpoint"]
+        try:
+            assert entered.wait(5)
+            _, stored = server.app.profiles.open(ident)
+            with closing(stored.connect()) as db, db:
+                db.execute("""
+                    CREATE TRIGGER reject_terminal_checkpoint
+                    BEFORE UPDATE ON discovery_checkpoints_v1
+                    WHEN instr(NEW.payload, '"status":"completed"') > 0
+                    BEGIN SELECT RAISE(ABORT,'simulated final checkpoint write failure'); END
+                """)
+        finally:
+            release.set()
+        row = wait(server, task["id"])
+        assert row["state"] == "failed"
+        snapshot = call(server, "GET", path_for(ident, reserve["job"]))
+        assert snapshot["status"] == "open" and snapshot["revision"] == reserve["revision"]
+        assert not snapshot["evidence"] and not any(snapshot["progress"].values())
+        assert snapshot["used"]["actions"] == snapshot["limits"]["actions"] == 32

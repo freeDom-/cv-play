@@ -50,12 +50,16 @@ class JobQueue:
         self.active=None
         self.closed=False
 
-    def start(self,kind,fn,*,cancellable=True):
+    def _check_admission(self):
+        # The caller holds self.lock across validation and admission.
+        if self.closed or self.active is not None:
+            raise Busy("Another application job is active")
+        if len(self.jobs)>=MAX_JOBS:
+            raise Busy("Job history is full; restart service after saving results")
+
+    def start(self,kind,fn,*,cancellable=True,finalize=None):
         with self.lock:
-            if self.closed or self.active is not None:
-                raise Busy("Another application job is active")
-            if len(self.jobs)>=MAX_JOBS:
-                raise Busy("Job history is full; restart service after saving results")
+            self._check_admission()
             ident=uuid.uuid4().hex
             stop=threading.Event()
             row=dict(id=ident,kind=kind,state="running",created=time.time(),
@@ -69,6 +73,15 @@ class JobQueue:
             def execute():
                 try:
                     value=fn(stop,progress)
+                    if finalize is not None:
+                        # Under the cancel/close lock, latch accepted stops
+                        # and seal cancellation once the worker has finished
+                        # its active work. Persistence runs outside the lock.
+                        with self.lock:
+                            stopped=stop.is_set()
+                            row["cancellable"]=False
+                            row["progress"]=dict(row["progress"],stage="finishing")
+                        value=finalize(value,stopped,progress)
                     data=canonical(value)
                     if len(data.encode())>MAX_RESPONSE//2:
                         raise ValueError("Job result exceeds limit")
@@ -129,9 +142,12 @@ class JobQueue:
             return self.get(ident)
 
     @contextmanager
-    def idle(self):
+    def idle(self,*,admit_job=False):
+        """Hold the idle lock, optionally verifying room for a new job."""
         with self.lock:
-            if self.closed or self.active is not None:
+            if admit_job:
+                self._check_admission()
+            elif self.closed or self.active is not None:
                 raise Busy("Application is busy")
             yield
 

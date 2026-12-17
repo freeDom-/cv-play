@@ -1011,10 +1011,11 @@ async function pollLive(){
             if(e.native_dispatch)$("live-input").textContent="OS events accepted: "+e.native_dispatch.accepted_events+"/"+e.native_dispatch.attempted_events+" · game delivery unverified";
             if(e.elapsed_seconds!==undefined)$("live-execution").textContent=e.elapsed_seconds+" s · local "+e.local_actions+" · model "+e.reasoning_actions+" · stale "+e.stale_skips+" · reward "+(e.reward??"unknown")+" · last "+(e.last_action?e.last_action.source+" "+JSON.stringify(e.last_action.action):"none")+" · no automatic promotion";
         }
-        $("live-start").disabled=row.state==="running";$("live-stop").disabled=row.state!=="running"||row.cancel_requested;
+        $("live-start").disabled=row.state==="running";$("live-stop").disabled=row.state!=="running"||!row.cancellable||row.cancel_requested;
         $("live-profile").disabled=row.state==="running";$("live-mode").disabled=row.state==="running";
         if(row.state==="running")$("live-learning-variant").disabled=true;
         $("live-state").textContent=row.cancel_requested&&row.state==="running"?"Stop requested":progress.stage==="focus-countdown"&&row.state==="running"?"Focus the authorized window now (5 seconds)":row.state+" · "+(progress.actions??0)+" actions"+(progress.episode?" · episode "+progress.episode:"");
+        if(row.state==="running"&&!row.cancel_requested&&progress.stage==="finishing")$("live-state").textContent="Finishing session…";
         if(progress.preview_jpeg&&progress.sequence!==liveSequence){
             const bytes=Uint8Array.from(atob(progress.preview_jpeg),c=>c.charCodeAt(0));
             const url=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));
