@@ -7,8 +7,8 @@ import math
 from pathlib import Path
 import sqlite3
 
-from .actions import action_dict
-from .core import MAX_FRAME_BYTES, Observation
+from .actions import ExtendedAction, action_dict
+from .core import Action, MAX_FRAME_BYTES, Observation
 from .discovery_evidence import _capabilities, _member, _read_recording
 from .discovery_retest import ARMS, ID, OUTCOMES, SESSION, SHA, _counts, _match, _object, _read, measure
 from .native_backend import NATIVE_ENVIRONMENTS, get_native_backend
@@ -80,13 +80,27 @@ def _summary(raw, keys):
 
 
 def _log_metadata(path):
-    selected = {}
+    selected, effects = {}, []
     order = []
+    phase = "request"
     for row in _events(path):
         kind = row["event"]
         if kind in ("action_request", "action_result", "temporal_sample"):
             if row.get("geometry") != selected.get("initial_observation", {}).get("geometry"):
                 raise ValueError("Physical capture rectangle changed during exploration")
+        if kind == "action_request":
+            if phase != "request" or row.get("source") != "exploration":
+                raise ValueError("Missing or misplaced paired native visual effect")
+            phase = "result"
+        elif kind == "action_result":
+            if phase != "result":
+                raise ValueError("Missing or misplaced paired native visual effect")
+            phase = "effect"
+        elif kind == "visual_effect":
+            if phase != "effect" or type(row.get("step")) is not int or row["step"] != len(effects) or len(effects) >= 32:
+                raise ValueError("Missing or misplaced paired native visual effect")
+            effects.append({k: v for k, v in row.items() if k not in ("event", "elapsed", "step")})
+            phase = "request"
         if kind in _CONTEXT_ORDER:
             order.append(kind)
             if len(order) > len(_CONTEXT_ORDER):
@@ -94,7 +108,36 @@ def _log_metadata(path):
             selected[kind] = row
     if tuple(order) != _CONTEXT_ORDER:
         raise ValueError("Missing or repeated native Explore metadata")
-    return selected
+    if phase != "request":
+        raise ValueError("Missing or misplaced paired native visual effect")
+    return selected, effects
+
+
+def _observation(directory, digest):
+    image = _member(directory, digest + ".png")
+    with image.open("rb") as stream:
+        png = stream.read(MAX_FRAME_BYTES+1)
+    if not 0 < len(png) <= MAX_FRAME_BYTES or sha256(png).hexdigest() != digest:
+        raise ValueError("Paired capture changed during measurement")
+    return Observation(png, 0)
+
+
+def _replay_effects(directory, actions, effects, caps, scope, summary):
+    # The worker's learned "change" is a stateful pooled comparison, not
+    # a pixel digest mismatch or an independently supplied terminal count.
+    if len(effects) != len(actions):
+        raise ValueError("Missing paired native visual effects")
+    policy = VisualExplorer(caps, adaptive=True, stagnation_limit=scope["stagnation_limit"])
+    policy.set_control_hints(summary)
+    policy.start()
+    for paired, recorded in zip(actions, effects, strict=True):
+        raw = paired["action"]
+        action = Action(raw["key"]) if raw["kind"] == "tap" else ExtendedAction.parse(raw)
+        before, result = (_observation(directory, frame["sha256"]) for frame in paired["frames"][:2])
+        observed = policy.observe(before, action, result)
+        if canonical(observed) != canonical(recorded):
+            raise ValueError("Recorded native visual effect disagrees with paired captures")
+    return {key: list(counts) for key, counts in policy.control_summary().items()}, policy.prior_supported_taps
 
 
 def _stamp(path):
@@ -149,7 +192,7 @@ def _arm(root, trial, build, backend):
     log = _member(directory, "events.jsonl")
     stamp = _stamp(log)
     recording, remember = _read_recording(root, ident, CASE)
-    rows = _log_metadata(log)
+    rows, effects = _log_metadata(log)
     if _stamp(log) != stamp:
         raise ValueError("Recording changed during measurement")
     if not remember:
@@ -167,8 +210,7 @@ def _arm(root, trial, build, backend):
     hints = [key for key, counts in sorted(summary.items()) if hint_score(counts)>0]
     if loaded.get("eligible_keys") != hints:
         raise ValueError("Loaded hint keys do not match their recorded support")
-    tap_count = sum(action["action"].get("kind") == "tap" and action["action"]["key"] in hints
-                    for action in actions)
+    recomputed, tap_count = _replay_effects(directory, actions, effects, caps, scope, summary)
     reported = _number(end["exploration"].get("prior_supported_taps"), 0, len(actions), "recorded supported taps")
     if reported != tap_count:
         raise ValueError("Reported prior-supported taps do not match the validated actions")
@@ -181,7 +223,7 @@ def _arm(root, trial, build, backend):
         raise ValueError("Invalid recorded exploration duration")
     return dict(scope=scope, caps=caps, ledger_scope=ledger_scope, summary=summary, loaded=loaded,
                 first_action=actions[0]["action"], probes=probes, tagged=tagged,
-                directory=directory, own=end.get("control_observations"), supported=tap_count,
+                directory=directory, own=end.get("control_observations"), recomputed=recomputed, supported=tap_count,
                 trial=dict(trial, cost=dict(actions=len(actions), repeated_probes=len(probes)-len(set(probes)),
                                              model_requests=0, elapsed_ms=math.ceil(1000 * elapsed))))
 
@@ -195,28 +237,32 @@ def _ledger_contains(db, session):
             db.execute("SELECT 1 FROM native_control_observations WHERE session=?", (session,)).fetchone() is not None)
 
 
-def _first_committed(db, first):
-    own = first["own"]
+def _committed(db, arm, name):
+    own = arm["own"]
     if type(own) is not dict or own.get("commit_eligible") is not True:
-        raise ValueError("The first trial did not produce eligible control observations")
-    summary = _summary(own.get("session_counts"), first["caps"].keys)
+        raise ValueError(f"{name} trial did not produce eligible control observations")
+    summary = _summary(own.get("session_counts"), arm["caps"].keys)
+    if not summary or summary != arm["recomputed"]:
+        raise ValueError(f"{name} per-key control counts disagree with paired captures")
     row = db.execute("""SELECT CASE WHEN length(CAST(summary AS BLOB)) <= ? THEN summary END
                      FROM native_control_observations WHERE session=? AND scope=?""",
-                     (MAX_SUMMARY_BYTES, first["trial"]["session"], first["ledger_scope"])).fetchone() if _ledger_exists(db) else None
+                     (MAX_SUMMARY_BYTES, arm["trial"]["session"], arm["ledger_scope"])).fetchone() if _ledger_exists(db) else None
     if row is None or row[0] != canonical(summary):
-        raise ValueError("First trial differs from its stored native control evidence")
+        raise ValueError(f"{name} trial lacks matching stored native control evidence in its own profile")
     return summary
+
+
+def _lineage(db, *arms):
+    # All named arms already have verified receipts; exclude other completed
+    # sessions (even in a different control scope) in these fresh profiles.
+    actual = {row[0] for row in db.execute("SELECT session FROM native_control_observations LIMIT 3")}
+    if actual != {arm["trial"]["session"] for arm in arms}:
+        raise ValueError("Unexpected native control receipts in the paired profile lineage")
 
 
 def _compare_selection(first, resumed, scratch):
     """Check cold choices and the first proposal of the existing warm policy."""
-    digest = first["scope"]["initial"]
-    image = _member(first["directory"], digest + ".png")
-    with image.open("rb") as stream:
-        png = stream.read(MAX_FRAME_BYTES+1)
-    if not 0 < len(png) <= MAX_FRAME_BYTES or sha256(png).hexdigest() != digest:
-        raise ValueError("Starting image changed during measurement")
-    observation = Observation(png, 0)
+    observation = _observation(first["directory"], first["scope"]["initial"])
     caps = first["caps"]
 
     def choose(hints):
@@ -252,13 +298,17 @@ def collect(manifest, warm_profile, scratch_profile):
                 or arm["supported"]):
             raise ValueError("The first and scratch arms must start with clean native memory")
     with closing(_connect(warm, backend)) as warm_db, closing(_connect(cold, backend)) as cold_db:
-        prior = _first_committed(warm_db, first)
+        prior = _committed(warm_db, first, "First")
         if (_ledger_contains(warm_db, scratch["trial"]["session"])
                 or any(_ledger_contains(cold_db, arm["trial"]["session"]) for arm in (first, resumed))):
             raise ValueError("Scratch and warm profiles contain each other's trial evidence")
         if (resumed["loaded"]["profile_sessions"] != 1 or resumed["loaded"]["matching_sessions"] != 1
                 or resumed["summary"] != prior or resumed["supported"] < 1):
             raise ValueError("Resumed trial must load and use the exact first trial's control observations")
+        _committed(cold_db, scratch, "Scratch")
+        _committed(warm_db, resumed, "Resumed")
+        _lineage(cold_db, scratch)
+        _lineage(warm_db, first, resumed)
     choice_changed = _compare_selection(first, resumed, scratch)
     report = dict(schema_version=1, source="operator_capture", build=build, backend=backend,
                   pairs=[dict(id=manifest["id"], case=CASE, budget=manifest["budget"],

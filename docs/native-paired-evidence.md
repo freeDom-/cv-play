@@ -15,7 +15,8 @@ a window, presses a control, makes a model request, changes a profile, or qualif
    budgets, but opening one does not prove memory reuse or restore the game.
 3. Reset to the same state and repeat with the same settings, including the
    per-session control-observation opt-in, on a separate fresh scratch profile.
-   Its initial ledger must be empty. Alternate the order of the resumed and
+   Its initial ledger must be empty. Complete this run normally with at least
+   one tap so it writes its own control-observation receipt. Alternate the order of the resumed and
    scratch runs across separately chosen pairs when the game permits.
 
 After all three runs complete, record the goal and your observed outcomes in
@@ -63,10 +64,17 @@ python -m cvplay.discovery_evidence_benchmark --manifest paired.json \
 
 Use completed dashboard native Explore recordings (`windows` or an independently
 qualified `linux-x11` desktop), and close competing writers while collecting.
+Collect before running additional opt-in sessions on either profile. The warm
+profile must have only the first and resumed receipts, and the scratch profile
+must have only its own receipt. A copied trace in an unrelated empty profile
+cannot substitute for that receipt.
 The collector validates paired captures and frame hashes, the exact recorded
 window identity, starting frame, physical capture rectangle, backend, crop,
 capabilities, and Explore settings. It rejects copied or mixed-profile
-evidence. The resumed recording must load the first trial's committed ledger
+evidence. It replays the paired frames through the worker's pooled-state
+comparison and verifies the recorded visual effects and per-key trial and
+change counts against the terminal record and profile receipts. The resumed
+recording must load the first trial's committed ledger
 summary and actually record supported taps. The first action is checked
 against the existing cold or warm policy from the pinned starting frame.
 A prior-supported tap or different opening proposal is not physical delivery
@@ -81,6 +89,7 @@ outcomes and actual process restart remain operator declarations. Profiles,
 raw screenshots, target identifiers, and credentials are not emitted.
 
 This collector does not accept fixture manifests, unrun arms, incomplete
-recordings, or model-assisted runs. Use the existing manual pack for partial
+recordings, legacy recordings without paired visual effects or commit receipts,
+or model-assisted runs. Use the existing manual pack for partial
 results or the separate **Marble Age #183** retest. A structurally consistent
 local recording is not proof of game identity, restart, delivery, or success.
