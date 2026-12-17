@@ -1,6 +1,6 @@
 # Development status
 
-Current milestone: v0.25.0 published. #199–212 reviewed and merged (98/98 exact-head feature CI jobs); both integrated #211 runs passed. Main feature tip `88364f6c2ca9b98e6903e8e94485282f91371926`. Both Ubuntu configurations qualified padded RGBx and truncated chunk refusal. Next fixed nonzero-offset and malformed metadata candidate requires CI. Actual compositor portal consent, desktop frames, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
+Current milestone: v0.25.0 published. #199–213 reviewed and merged (105/105 exact-head feature CI jobs); both integrated #212 runs passed. Main feature tip `634cad07b309995b628507c65264ab439a7ccf1d`. Both Ubuntu configurations qualified nonzero offsets and malformed offset/stride refusal. Next bounded three-frame and later truncation candidate requires CI. Actual compositor portal consent, desktop frames, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
