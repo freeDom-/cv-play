@@ -51,6 +51,7 @@ jobs:
             exit 0
           fi
           [[ "$TESTED_RUN" =~ ^[0-9]+$ ]]
+          integrated_sha=1e1c798e3f9546d304f4de5f26224f760b7ccf2b
           # Pin all 18 reviewed heads and merge identities; verify actual CI.
           verify_jobs() {
             local id="$1" sha="$2" event="$3" attempt run
@@ -77,6 +78,9 @@ jobs:
             feature_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$head&event=pull_request&per_page=100" |
               jq -er --arg branch "$branch" '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == $branch)] | first | .id')"
             verify_jobs "$feature_run" "$head" pull_request
+            # The pinned feature merge must also be an ancestor of the release base.
+            comparison="$(gh api "repos/$GH_REPO/compare/$merge...$integrated_sha")"
+            jq -e --arg merge "$merge" '.behind_by == 0 and .merge_base_commit.sha == $merge and (.status == "ahead" or .status == "identical")' <<< "$comparison" >/dev/null
           done <<'FEATURES'
           199 5c73f99b0b4569c76c239023c6d3305031cc1dc2 6db7845d5ce4b7489fab53d707b40a79d70549cf
           200 4a2ee3d5640113902bbc200daa8565c22ea0ef9d 45a4e8a0eb8ee123d12f4cb79fe5a5e57d79e27a
@@ -97,7 +101,6 @@ jobs:
           215 f298408a78f33ee0942e9dec51bf8a6cd7e3aa70 b34d0e74abf5d4879e6533b2eb95c8e2d230bccf
           216 b4bba8297570ca1558be5f80959a79e85f021a6a 1e1c798e3f9546d304f4de5f26224f760b7ccf2b
           FEATURES
-          integrated_sha=1e1c798e3f9546d304f4de5f26224f760b7ccf2b
           release_head="$(jq -er '.head.sha' <<< "$pr")"
           [[ "$release_head" =~ ^[0-9a-f]{40}$ ]]
           release_commit="$(gh api "repos/$GH_REPO/commits/$TESTED_SHA")"
@@ -105,8 +108,6 @@ jobs:
           integrated_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$integrated_sha&event=push&branch=main&per_page=100" |
             jq -er '[.workflow_runs[] | select(.conclusion == "success")] | first | .id')"
           verify_jobs "$integrated_run" "$integrated_sha" push
-          release_head="$(jq -er '.head.sha' <<< "$pr")"
-          [[ "$release_head" =~ ^[0-9a-f]{40}$ ]]
           release_run="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$release_head&event=pull_request&per_page=100" |
             jq -er '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "release/v0.26.0")] | first | .id')"
           # GitHub may omit pull_requests for merged PR runs. The exact
