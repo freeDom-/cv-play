@@ -626,6 +626,9 @@ def _main(argv=None):
     tracking.add_argument("session")
     temporal = sub.add_parser("temporal-analyze", help="Analyze observation history and visual effects")
     temporal.add_argument("session")
+    discovery_import = sub.add_parser("discovery-import", help="Import a completed native training recording")
+    discovery_import.add_argument("session")
+    discovery_import.add_argument("--game", required=True, help="Local per-game discovery identifier")
     health = sub.add_parser("profile-health", help="Check an idle profile without creating it")
     health.add_argument("--quota-mib", type=int, default=1024)
     integration_parser = sub.add_parser("integration-validate", help="Run bounded local, synthetic vision and supervised Windows diagnostics")
@@ -1634,6 +1637,16 @@ def _main(argv=None):
             print(json.dumps(analyze_tracking(args.profile,args.session),indent=2))
         except (OSError,ValueError,KeyError) as exc:
             parser.error(f"Cannot track recording: {exc}")
+        return
+    if args.command == "discovery-import":
+        import sqlite3
+        from .discovery_evidence import import_recording
+        if default_profile:
+            parser.error("Specify the source --profile for discovery import")
+        try:
+            print(json.dumps(import_recording(args.profile, args.session, args.game), indent=2))
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            parser.error(f"Cannot import recording: {exc}")
         return
     if args.command == "temporal-analyze":
         from .temporal import analyze_temporal
