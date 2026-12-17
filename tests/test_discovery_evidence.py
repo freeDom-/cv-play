@@ -104,7 +104,8 @@ def test_corrupt_png_and_byte_limit(tmp_path, monkeypatch):
 
 def test_capacity_does_not_evict_or_break_retry(tmp_path, monkeypatch):
     profile, first, _ = sample(tmp_path)
-    _, second, _ = sample(tmp_path)
+    # Different evidence even if both traces have identical clock offsets.
+    _, second, _ = sample(tmp_path, passive=False)
     monkeypatch.setattr("cvplay.discovery_evidence.MAX_IMPORTS", 1)
     import_recording(profile.root, first.id, "first")
     with pytest.raises(ValueError, match="capacity reached"):
