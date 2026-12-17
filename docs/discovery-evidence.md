@@ -68,3 +68,23 @@ SQLite 3.55.0; 128 exact and 128 near queries per size):
 
 Random synthetic signatures do not model visually repetitive menus. The
 candidate budget is tested separately with deliberately colliding signatures.
+
+## Suggest a route across observed screens
+
+```sh
+cv-play --profile path/to/existing-profile discovery-route \
+  --sessions SESSION_A SESSION_B \
+  --start START_SHA256:START_CONTEXT --goal GOAL_SHA256:GOAL_CONTEXT
+```
+
+Take the digest and context from the state query. The route builds a bounded,
+read-only graph from up to 16 explicitly selected indexed sessions in one
+scope. An edge needs matching before/action/outcome observations from at
+least two distinct imports. A conflicting outcome excludes the action from
+the route, and unchanged screens never become progress. The shortest
+supported route is a candidate, not confirmation of success or permission to
+send input. Each proposed step identifies the expected next state and the
+supporting session IDs. New screens, conflicting modal paths and exhausted
+budgets return no route. Re-running after a restart uses the same stored
+evidence. Live guarded execution and active discovery of unseen menus are
+not enabled by this command.
