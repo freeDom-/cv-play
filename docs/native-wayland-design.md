@@ -370,3 +370,17 @@ checksum evidence. The helper validates the exact negotiated stride,
 chunk length, mapped bounds and existing stream identity before reading.
 No arbitrary stride, negative stride, dynamic dimensions or production
 capture is introduced; the portal worker remains tightly packed RGBx.
+
+
+## Isolated nonzero chunk offset qualification
+
+The fixture-only `--frame-offset` mode requests tightly packed RGBx
+320x240 with an additional 64-byte mapped prefix. It requires the exact
+64-byte chunk offset, full frame length, positive expected stride and
+remaining mapped capacity before reading. The producer fills the prefix
+with a nonzero sentinel; the visible-pixel digest must match the existing
+independent Python oracle. Separate fault cases advertise an unexpected
+offset or a negative stride without writing outside the allocation. Each
+must refuse without checksum output, while the producer remains alive.
+The existing modes and portal worker keep their previous contract. No
+arbitrary-offset negotiation, desktop capture or input is introduced.
