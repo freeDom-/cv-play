@@ -384,3 +384,21 @@ offset or a negative stride without writing outside the allocation. Each
 must refuse without checksum output, while the producer remains alive.
 The existing modes and portal worker keep their previous contract. No
 arbitrary-offset negotiation, desktop capture or input is introduced.
+
+
+## Bounded three-frame acquisition
+
+The fixture-only `--frames-three` mode collects exactly three RGBx
+320x240 checksums on the same core and stream, with a fixed three-entry
+array and the existing per-buffer bounds, identity and link checks. No
+partial checksums are emitted: the final core sync must complete and no
+invalidation may occur before the batch succeeds. The parent still
+bounds wall-clock runtime. The original modes and portal worker return
+one checksum as before. A changing synthetic source cycles through 16
+known pixel patterns; the independent Python oracle checks that exactly
+three distinct valid patterns arrive. Skipped producer phases are allowed.
+A second fixture emits at most two valid chunks before permanently
+truncating subsequent chunks; the entire batch must refuse without output.
+This tests bounded acquisition, not frame age, reliable producer sequence,
+continuous desktop identity, portal capture or input. Mid-batch source/link
+loss and timestamp/freshness qualification remain separate work.
