@@ -245,8 +245,9 @@ def test_truncated_padded_chunk_refused(isolated):
         consumer.communicate(timeout=3)
 
 
-@pytest.mark.parametrize("isolated",["offset","bad-offset","bad-stride"],indirect=True)
-def test_nonzero_chunk_offset_and_invalid_metadata(isolated,request):
+@pytest.mark.parametrize("isolated,valid",[("offset",True),("bad-offset",False),("bad-stride",False)],
+                         indirect=["isolated"])
+def test_nonzero_chunk_offset_and_invalid_metadata(isolated,valid):
     _,_,env,_,_,producer=isolated
     consumer=launch_capture(isolated,"--frame-offset")
     try:
@@ -254,7 +255,7 @@ def test_nonzero_chunk_offset_and_invalid_metadata(isolated,request):
         subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
         stdout,stderr=consumer.communicate(timeout=10)
         assert producer.poll() is None,"Producer failed before qualification"
-        if request.node.callspec.params["isolated"]=="offset":
+        if valid:
             assert consumer.returncode==0,(stdout,stderr)
             assert stdout.strip()==f"frame 320 240 {expected_digest()}"
         else:
