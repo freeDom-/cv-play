@@ -16,10 +16,10 @@ pytestmark=pytest.mark.skipif(sys.platform!="linux" or os.environ.get("CVPLAY_PI
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def compile_helper(source,output):
+def compile_helper(source,output,*,defines=()):
     flags=shlex.split(subprocess.check_output(
         ["pkg-config","--cflags","--libs","libpipewire-0.3"],text=True,timeout=10))
-    subprocess.run(["cc","-Wall","-Wextra","-O2",str(ROOT/source),"-o",str(output),*flags],
+    subprocess.run(["cc","-Wall","-Wextra","-O2",*defines,str(ROOT/source),"-o",str(output),*flags],
                    check=True,timeout=30)
 
 
@@ -47,7 +47,9 @@ def isolated(tmp_path,request):
         env["DBUS_SESSION_BUS_ADDRESS"]=os.environ["DBUS_SESSION_BUS_ADDRESS"]
     helper=tmp_path/"identity"
     source=tmp_path/"source"
-    compile_helper("native/pipewire_identity.c",helper)
+    mode=getattr(request,"param",False)
+    defines=("-DCVPLAY_TEST_MIDBATCH=1",) if mode=="midbatch" else ()
+    compile_helper("native/pipewire_identity.c",helper,defines=defines)
     compile_helper("tests/fixtures/pipewire_video_source.c",source)
     sockpath=runtime/"pipewire-0"
     with (tmp_path/"daemon.log").open("wb") as daemon_log, (tmp_path/"source.log").open("wb") as source_log:
@@ -58,7 +60,8 @@ def isolated(tmp_path,request):
             while not sockpath.is_socket() and daemon.poll() is None and time.monotonic()<end:
                 time.sleep(.025)
             assert sockpath.is_socket() and daemon.poll() is None,(tmp_path/"daemon.log").read_text(errors="replace")
-            mode=getattr(request,'param',False)
+            if mode=="midbatch":
+                mode="changing"
             command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded","short","offset","bad-offset","bad-stride","changing","changing-fault") else ["--frames"] if mode else [])
             producer=subprocess.Popen(command,env=env,stdout=source_log,stderr=subprocess.STDOUT)
             end=time.monotonic()+10
@@ -133,7 +136,7 @@ def test_no_protocol_fallback(isolated):
         right.close()
 
 
-def launch_capture(isolated,mode="--frame"):
+def launch_capture(isolated,mode="--frame",*,stderr=subprocess.PIPE):
     helper,path,env,node,serial,_=isolated
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
         sock.settimeout(2)
@@ -141,7 +144,7 @@ def launch_capture(isolated,mode="--frame"):
         sock.settimeout(None)
         return subprocess.Popen([str(helper),str(sock.fileno()),str(node),str(serial),mode],
                                 env=env,pass_fds=(sock.fileno(),),stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE,text=True)
+                                stderr=stderr,text=True)
 
 
 def capture_ports(isolated,consumer):
@@ -297,3 +300,44 @@ def test_incomplete_three_frame_batch_refuses_all_evidence(isolated):
     finally:
         terminate(consumer)
         consumer.communicate(timeout=3)
+
+
+@pytest.mark.parametrize("isolated",["midbatch"],indirect=True)
+@pytest.mark.parametrize("loss",["source","link"])
+def test_midbatch_invalidation_after_admitted_frame(isolated,loss,tmp_path):
+    _,_,env,_,_,producer=isolated
+    log=tmp_path/"midbatch.log"
+    marker=b"fixture: first frame admitted"
+    with log.open("wb") as errors:
+        consumer=launch_capture(isolated,"--frames-three-hold",stderr=errors)
+        try:
+            output,input_=capture_ports(isolated,consumer)
+            subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
+            deadline=time.monotonic()+8
+            while time.monotonic()<deadline and consumer.poll() is None:
+                if marker in log.read_bytes():
+                    break
+                time.sleep(.025)
+            assert marker in log.read_bytes(),log.read_text(errors="replace")
+            assert consumer.poll() is None and producer.poll() is None
+            if loss=="source":
+                terminate(producer)
+            else:
+                subprocess.run(["pw-link","-d",str(output),str(input_)],
+                               env=env,check=True,timeout=5)
+            stdout,_=consumer.communicate(timeout=5)
+            assert consumer.returncode==1 and not stdout,(stdout,log.read_text(errors="replace"))
+            if loss=="link":
+                assert producer.poll() is None
+            assert log.read_bytes().count(marker)==1
+        finally:
+            terminate(consumer)
+            consumer.communicate(timeout=3)
+
+
+def test_midbatch_rendezvous_not_available_in_normal_build(tmp_path):
+    helper=tmp_path/"normal-identity"
+    compile_helper("native/pipewire_identity.c",helper)
+    result=subprocess.run([str(helper),"3","1","1","--frames-three-hold"],
+                          capture_output=True,timeout=5)
+    assert result.returncode==2 and not result.stdout
