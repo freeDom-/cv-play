@@ -83,16 +83,22 @@ class DiscoveryCheckpoints:
                     requires_fresh_authorization=True)
 
     @staticmethod
-    def _load(db, job):
+    def _exists(db):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
+                          "name='discovery_checkpoints_v1'").fetchone() is not None
+
+    @classmethod
+    def _load(cls, db, job):
         _identifier(job, _ID, "Invalid discovery job identifier")
-        exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
-                            "name='discovery_checkpoints_v1'").fetchone()
         row = db.execute("""SELECT revision,
             CASE WHEN length(CAST(payload AS BLOB)) <= ? THEN payload END
-            FROM discovery_checkpoints_v1 WHERE job=?""", (_MAX_JSON_BYTES, job)).fetchone() if exists else None
+            FROM discovery_checkpoints_v1 WHERE job=?""", (_MAX_JSON_BYTES, job)).fetchone() if cls._exists(db) else None
         if row is None:
             raise KeyError("Unknown discovery checkpoint")
-        revision, raw = row
+        return row[0], cls._decode(*row)
+
+    @staticmethod
+    def _decode(revision, raw):
         if type(revision) is not int or revision < 0 or type(raw) is not str:
             raise ValueError("Invalid persisted discovery checkpoint")
         state = json.loads(raw)
@@ -110,7 +116,31 @@ class DiscoveryCheckpoints:
         _numbers(state["used"], limits)
         _counts(state["progress"])
         _references(state["evidence"])
-        return revision, state
+        return state
+
+    @classmethod
+    def summaries(cls, db):
+        """Bounded selection metadata without exposing recordings or scope."""
+        if not cls._exists(db):
+            return dict(checkpoints=[], invalid=0)
+        rows = db.execute("""SELECT job, revision,
+            CASE WHEN length(CAST(payload AS BLOB)) <= ? THEN payload END
+            FROM discovery_checkpoints_v1 ORDER BY job LIMIT ?""",
+            (_MAX_JSON_BYTES, _MAX_JOBS + 1)).fetchall()
+        if len(rows) > _MAX_JOBS:
+            raise ValueError("Invalid persisted discovery checkpoint capacity")
+        checkpoints, invalid = [], 0
+        for job, revision, raw in rows:
+            try:
+                _identifier(job, _ID, "Invalid discovery job identifier")
+                state = cls._decode(revision, raw)
+            except (ValueError, RecursionError):
+                invalid += 1
+                continue
+            checkpoints.append(dict(job=job, mode=state["mode"], status=state["status"],
+                                    used=state["used"], limits=state["limits"],
+                                    recordings=len(state["evidence"])))
+        return dict(checkpoints=checkpoints, invalid=invalid)
 
     def create(self, mode, scope, limits):
         mode = _new_mode(mode)
@@ -127,10 +157,15 @@ class DiscoveryCheckpoints:
             db.execute("INSERT INTO discovery_checkpoints_v1 VALUES (?,?,?)", (job, 0, canonical(state)))
         return self._render(job, 0, state)
 
+    @classmethod
+    def read(cls, db, job):
+        """Read a validated snapshot using an existing read-only connection."""
+        revision, state = cls._load(db, job)
+        return cls._render(job, revision, state)
+
     def get(self, job):
         with closing(self._profile.connect()) as db:
-            revision, state = self._load(db, job)
-        return self._render(job, revision, state)
+            return self.read(db, job)
 
     def resume_snapshot(self, job, *, mode, scope):
         """Return resume data only. The caller must separately obtain authority."""

@@ -717,6 +717,68 @@ $("conversion-validation-export").addEventListener("click",guard(async()=>{
 $("algorithm").dispatchEvent(new Event("change"));
 
 let liveJob=null,liveWindows=[],liveTimer=null,liveSequence=0,liveUrl=null,liveBackends={},liveGeneration=0,liveStarting=false,liveSetupProfile=null;
+let liveDiscovery=null,liveDiscoveryInspectGeneration=0;
+function resetLiveDiscovery(){
+    liveDiscovery=null;++liveDiscoveryInspectGeneration;
+    $("live-discovery-policy").value="off";$("live-discovery-id").value="";
+    $("live-discovery-saved").replaceChildren(new Option("Choose a checkpoint",""));
+    $("live-discovery-status").textContent="";
+}
+function liveDiscoveryChanged(){
+    const enabled=$("live-mode").value==="explore"&&nativeGame(managedProfiles.find(p=>p.id===$("live-profile").value)?.game);
+    const busy=!!liveJob||liveStarting,policy=$("live-discovery-policy").value;
+    $("live-discovery-options").hidden=!enabled;
+    $("live-discovery-policy").disabled=!enabled||busy;
+    $("live-discovery-new").hidden=!enabled||policy!=="new";
+    $("live-discovery-resume").hidden=!enabled||policy!=="resume";
+    $("live-discovery-slices").disabled=!enabled||busy||policy!=="new";
+    $("live-discovery-id").disabled=!enabled||busy||policy!=="resume";
+    $("live-discovery-inspect").disabled=!enabled||busy||policy!=="resume";
+    $("live-discovery-list").disabled=!enabled||busy||policy!=="resume";
+    $("live-discovery-saved").disabled=!enabled||busy||policy!=="resume";
+}
+function showLiveDiscovery(snapshot){
+    $("live-discovery-status").textContent="Checkpoint "+snapshot.job+" · "+snapshot.status+
+        " · "+snapshot.used.actions+"/"+snapshot.limits.actions+" reserved actions · "+
+        snapshot.evidence.length+" completed recordings · at least "+
+        snapshot.progress.screens_discovered+" observed states / "+
+        snapshot.progress.controls_discovered+" controls (not verified)";
+}
+$("live-discovery-policy").addEventListener("change",()=>{++liveDiscoveryInspectGeneration;liveDiscoveryChanged();});
+$("live-discovery-id").addEventListener("input",()=>{
+    liveDiscovery=null;++liveDiscoveryInspectGeneration;$("live-discovery-status").textContent="";
+});
+$("live-discovery-saved").addEventListener("change",()=>{
+    if(!$("live-discovery-saved").value)return;
+    $("live-discovery-id").value=$("live-discovery-saved").value;
+    liveDiscovery=null;++liveDiscoveryInspectGeneration;
+    $("live-discovery-status").textContent="Inspect this checkpoint before starting.";
+});
+$("live-discovery-list").addEventListener("click",guard(async()=>{
+    const profile=$("live-profile").value,generation=++liveDiscoveryInspectGeneration;
+    if(!profile||liveJob||liveStarting)return;
+    const result=await api("profiles/"+profile+"/discovery-checkpoints");
+    if(generation!==liveDiscoveryInspectGeneration||profile!==$("live-profile").value||
+            $("live-mode").value!=="explore"||liveJob||liveStarting)return;
+    const select=$("live-discovery-saved");
+    select.replaceChildren(new Option("Choose a checkpoint",""));
+    for(const entry of result.checkpoints.filter(row=>row.mode==="train")){
+        select.append(new Option(entry.status+" · "+entry.recordings+" recordings · "+entry.job,entry.job));
+    }
+    $("live-discovery-status").textContent=(select.options.length-1)+" saved exploration checkpoints"+
+        (result.invalid?" · "+result.invalid+" unreadable":"")+". Choose one and inspect it.";
+}));
+$("live-discovery-inspect").addEventListener("click",guard(async()=>{
+    const profile=$("live-profile").value,id=$("live-discovery-id").value.trim();
+    if(liveJob||liveStarting||!/^[a-f0-9]{32}$/.test(id))throw Error("Enter a 32-character checkpoint ID.");
+    const generation=++liveDiscoveryInspectGeneration;
+    liveDiscovery=null;
+    const result=await api("profiles/"+profile+"/discovery-checkpoints/"+id);
+    if(generation!==liveDiscoveryInspectGeneration||profile!==$("live-profile").value||
+            id!==$("live-discovery-id").value.trim()||$("live-mode").value!=="explore"||liveJob||liveStarting)return;
+    liveDiscovery={...result,profile};
+    showLiveDiscovery(liveDiscovery);
+}));
 function liveProfileChanged(){
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);
     const native=nativeGame(profile?.game),liveEnabled=!!liveBackends[profile?.game];
@@ -737,7 +799,7 @@ function liveProfileChanged(){
     $("live-mode").querySelector('option[value="continuous"]').disabled=!!native;
     if((unsupported&&$("live-mode").value==="explore")||(native&&$("live-mode").value==="continuous"))$("live-mode").value="preview";
     if(liveSetupProfile!==profile?.id){
-        liveSetupProfile=profile?.id;liveGeneration++;
+        liveSetupProfile=profile?.id;liveGeneration++;resetLiveDiscovery();
         $("live-native-check-status").textContent="";
         $("live-learning-variant").value="relative-v1";
         $("live-catalog").value="";$("live-capture-region").value="";$("window").replaceChildren();liveWindows=[];
@@ -776,6 +838,8 @@ function liveModeChanged(){
     $("live-stagnation").disabled=!nativeExplore;$("live-settle").disabled=!nativeExplore;
     $("live-remember-controls").disabled=!nativeExplore;$("live-remember-controls").checked=false;
     $("live-inspect-controls").disabled=!nativeExplore||!!liveJob||liveStarting;
+    if(!nativeExplore)resetLiveDiscovery();
+    liveDiscoveryChanged();
     $("live-control-status").textContent="";
     $("live-seconds").max=continuous||learning?120:30;
     if(!continuous&&!learning&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
@@ -875,16 +939,32 @@ $("live-form").addEventListener("submit",guard(async()=>{
     if(mode==="explore"&&nativeGame(profile.game)){
         body.exploration_options={stagnation_limit:Number($("live-stagnation").value),settle_ms:Number($("live-settle").value)};
         if($("live-remember-controls").checked)body.remember_controls=true;
+        const policy=$("live-discovery-policy").value;
+        if(policy==="new")body.discovery_checkpoint={slices:Number($("live-discovery-slices").value)};
+        if(policy==="resume"){
+            const id=$("live-discovery-id").value.trim();
+            if(liveDiscovery?.job!==id||liveDiscovery?.profile!==profile.id||
+                    !["open","paused"].includes(liveDiscovery.status))throw Error("Inspect a resumable checkpoint before starting.");
+            body.discovery_checkpoint={job:id,revision:liveDiscovery.revision};
+        }
     }
     if(mode==="continuous"||mode==="learn"){body.episodes=Number($("live-episodes").value);body.actions=Number($("live-actions").value);}
     if(mode==="learn"||mode==="evaluate")body.learning_variant=$("live-learning-variant").value;
     if(mode==="learn")body.authorize_learning=true;
     if(mode==="evaluate"){body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;$("live-learning-variant").disabled=true;
+    liveDiscoveryChanged();
     $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";$("live-telemetry").textContent="";
     try{
         const row=await api("live/start",body);
         $("live-remember-controls").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
+        if(row.discovery_checkpoint?.profile===profile.id){
+            liveDiscovery=row.discovery_checkpoint;
+            $("live-discovery-id").value=liveDiscovery.job;
+            $("live-discovery-policy").value="resume";
+            showLiveDiscovery(liveDiscovery);
+        }
+        liveDiscoveryChanged();
         $("live-state").textContent="Session "+row.id+" started";
         await pollLive();
     }catch(error){
@@ -892,7 +972,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
         throw error;
     }finally{
         liveStarting=false;
-        if(!liveJob){liveProfileChanged();}
+        if(!liveJob){liveProfileChanged();}else{liveDiscoveryChanged();}
     }
 }));
 $("live-stop").addEventListener("click",guard(async()=>{if(liveJob){await api("jobs/"+liveJob+"/cancel",{});$("live-state").textContent="Stop requested";}}));
@@ -909,6 +989,14 @@ async function pollLive(){
         const row=await api("jobs/"+id);
         if(generation!==liveGeneration||id!==liveJob)return;
         const progress=row.progress||{};
+        const checkpoint=row.result?.discovery_checkpoint||progress.discovery_checkpoint;
+        if(checkpoint?.profile===$("live-profile").value&&$("live-mode").value==="explore"){
+            liveDiscovery=checkpoint;
+            $("live-discovery-id").value=checkpoint.job;
+            $("live-discovery-policy").value="resume";
+            showLiveDiscovery(checkpoint);
+        }
+        liveDiscoveryChanged();
         if(progress.learning){const l=progress.learning;$("live-learning-progress").textContent=(progress.learning_variant||"relative-v1")+" · "+l.trials+" committed trials · "+l.positive+" positive · "+l.qualified_rules+" repeated nonconflicting rules";}
         if(progress.arm)$("live-learning-progress").textContent=(progress.learning_variant||"relative-v1")+" · Paired holdout: episode "+progress.episode+" · "+progress.arm;
         if(progress.reasoning)$("live-reasoning").textContent="Model requests: "+progress.reasoning.http_requests+"/"+progress.reasoning.budget+" · decisions: "+progress.reasoning.decisions;

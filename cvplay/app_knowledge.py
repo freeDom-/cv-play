@@ -59,6 +59,13 @@ class KnowledgeDashboard:
         caps.authorize(skill.action)
         return skill.to_dict()
 
+    def discovery_checkpoint(self,ident,job=None):
+        path,_=self._profile(ident)
+        from .discovery_checkpoints import DiscoveryCheckpoints
+        with closing(self._db(path)) as db:
+            return (DiscoveryCheckpoints.summaries(db) if job is None else
+                    DiscoveryCheckpoints.read(db,job))
+
     def overview(self,ident):
         path,caps=self._profile(ident)
         game=self.profiles.get(ident)["game"]
