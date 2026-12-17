@@ -2,6 +2,8 @@
 
 Visual-first game learning and playing framework. Version 0.26.0 adds experimental Wayland portal feasibility diagnostics, isolated PipeWire capture qualification and simpler Live Play authorization. Production Wayland gameplay remains disabled. This is a research preview, not universal autonomous game mastery.
 
+Development focus: [visual agent learning roadmap](docs/visual-agent-roadmap.md) — discover game controls, menus and mechanics during training, retain indexed game knowledge, and execute frozen local strategies without remote model calls.
+
 ## Quick start
 
 Python 3.11+ is required. Windows native Python is required for actual Windows game capture and input; the reference environment runs on Linux, Windows and WSL.
