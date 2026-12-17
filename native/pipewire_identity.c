@@ -20,6 +20,7 @@
 #define HEIGHT 240u
 #define STRIDE (WIDTH * 4u)
 #define PADDED_STRIDE (STRIDE + 64u)
+#define FIXTURE_OFFSET 64u
 
 struct probe {
     struct pw_main_loop *loop;
@@ -34,6 +35,7 @@ struct probe {
     uint64_t digest;
     enum spa_video_format pixel_format;
     uint32_t stride;
+    uint32_t expected_offset;
 };
 
 static int parse_uint(const char *s, uint64_t limit, uint64_t *value)
@@ -154,7 +156,7 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
         spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
             SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
             SPA_PARAM_BUFFERS_blocks, SPA_POD_Int(1),
-            SPA_PARAM_BUFFERS_size, SPA_POD_Int(p->stride * HEIGHT),
+            SPA_PARAM_BUFFERS_size, SPA_POD_Int(p->stride * HEIGHT + p->expected_offset),
             SPA_PARAM_BUFFERS_stride, SPA_POD_Int(p->stride),
             SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(
                 (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr)))
@@ -186,6 +188,7 @@ static void frame_process(void *userdata)
                 p->invalid = 1;
             } else if (c->size != 0) {
                 if (c->stride != (int32_t)p->stride || c->offset > d->maxsize ||
+                        (p->expected_offset && c->offset != p->expected_offset) ||
                         c->size != p->stride * HEIGHT || c->size > d->maxsize - c->offset ||
                         (c->flags & SPA_CHUNK_FLAG_CORRUPTED)) {
                     p->invalid = 1;
@@ -265,14 +268,15 @@ static int capture_frame(struct probe *p)
 int main(int argc, char **argv)
 {
     uint64_t fd, node, serial;
-    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded")))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
+    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded") && strcmp(argv[4], "--frame-offset")))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
         !parse_uint(argv[2], UINT32_MAX-1, &node) || !node ||
         !parse_uint(argv[3], UINT64_MAX, &serial) || !serial)
         return 2;
     struct probe p = { .node = (uint32_t)node, .serial = serial, .frame_mode = argc == 5,
         .pixel_format = argc == 5 && !strcmp(argv[4], "--frame-bgrx")
             ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx,
-        .stride = argc == 5 && !strcmp(argv[4], "--frame-padded") ? PADDED_STRIDE : STRIDE };
+        .stride = argc == 5 && !strcmp(argv[4], "--frame-padded") ? PADDED_STRIDE : STRIDE,
+        .expected_offset = argc == 5 && !strcmp(argv[4], "--frame-offset") ? FIXTURE_OFFSET : 0 };
     struct pw_context *context = NULL;
     struct pw_core *core = NULL;
     struct pw_registry *registry = NULL;
