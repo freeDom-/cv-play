@@ -420,3 +420,23 @@ a successful batch; normal three-frame and single-frame modes retain
 existing behavior. These cases prove mid-batch fail-closed behavior on
 source/link loss, not which individual PipeWire invalidation callback
 arrived first. Freshness, live compositor capture and input remain separate.
+
+
+## Isolated timestamp and freshness qualification
+
+The explicit `--frames-fresh` mode negotiates SPA Header metadata and
+requires three valid RGBx frames under a shared local CLOCK_MONOTONIC
+contract. Each nonempty frame must have a positive nonfuture PTS no more
+than two seconds old, zero header flags and strictly increasing sequence
+and PTS values. Gaps are allowed; identical pixel contents alone do not
+constitute a stale observation. The oldest admitted PTS is checked again
+after the final core sync and after teardown before publishing the batch.
+The parent still bounds runtime. A synthetic producer supplies monotonic
+headers or injects stale, future, repeated sequence, repeated PTS and
+corrupt-header cases. Each invalid case must reject the entire batch with
+no stdout. The independent Python oracle validates changing pixels for
+the positive case. Existing modes and portal worker are unchanged.
+This is a fixture clock contract, not evidence that compositor timestamps
+use the same timebase or truthfully represent capture time. No production
+capture/input is enabled. Actual compositor clock and target qualification
+remain operator-dependent.
