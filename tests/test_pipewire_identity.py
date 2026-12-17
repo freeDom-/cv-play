@@ -59,7 +59,7 @@ def isolated(tmp_path,request):
                 time.sleep(.025)
             assert sockpath.is_socket() and daemon.poll() is None,(tmp_path/"daemon.log").read_text(errors="replace")
             mode=getattr(request,'param',False)
-            command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded","short","offset","bad-offset","bad-stride") else ["--frames"] if mode else [])
+            command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded","short","offset","bad-offset","bad-stride","changing") else ["--frames"] if mode else [])
             producer=subprocess.Popen(command,env=env,stdout=source_log,stderr=subprocess.STDOUT)
             end=time.monotonic()+10
             node=None
@@ -164,11 +164,11 @@ def capture_ports(isolated,consumer):
     pytest.fail("Exact producer and capture ports were not registered")
 
 
-def expected_digest():
+def expected_digest(phase=0):
     value=14695981039346656037
     for y in range(240):
         for x in range(320):
-            for channel in (x&255,y&255,(x^y)&255):
+            for channel in ((x+phase)&255,y&255,(x^y)&255):
                 value=((value^channel)*1099511628211)&((1<<64)-1)
     return f"{value:016x}"
 
@@ -260,6 +260,25 @@ def test_nonzero_chunk_offset_and_invalid_metadata(isolated,valid):
             assert stdout.strip()==f"frame 320 240 {expected_digest()}"
         else:
             assert consumer.returncode==1 and not stdout,(stdout,stderr)
+    finally:
+        terminate(consumer)
+        consumer.communicate(timeout=3)
+
+
+@pytest.mark.parametrize("isolated",["changing"],indirect=True)
+def test_bounded_three_frame_acquisition(isolated):
+    _,_,env,_,_,producer=isolated
+    expected={f"frame 320 240 {expected_digest(phase)}" for phase in range(16)}
+    consumer=launch_capture(isolated,"--frames-three")
+    try:
+        output,input_=capture_ports(isolated,consumer)
+        subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
+        stdout,stderr=consumer.communicate(timeout=10)
+        assert consumer.returncode==0,(stdout,stderr)
+        lines=stdout.splitlines()
+        assert len(lines)==3 and len(set(lines))==3,lines
+        assert set(lines)<=expected,lines
+        assert producer.poll() is None
     finally:
         terminate(consumer)
         consumer.communicate(timeout=3)
