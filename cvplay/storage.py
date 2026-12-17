@@ -49,10 +49,16 @@ class Profile:
     def connect(self):
         return sqlite3.connect(self.root / "knowledge.sqlite3", timeout=10)
 
-    def check_environment(self, environment):
-        """Check compatibility without assigning an unused profile."""
-        with closing(self.connect()) as db:
-            row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
+    def check_environment(self, environment, *, db=None):
+        """Check compatibility without assigning an unused profile.
+
+        Pass the caller's connection to check in the same transaction as the
+        evidence read or write, rather than in a separate snapshot.
+        """
+        if db is None:
+            with closing(self.connect()) as connection:
+                return self.check_environment(environment, db=connection)
+        row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
         if row and row[0] != environment:
             raise ValueError("Profile belongs to a different environment")
 
@@ -60,9 +66,7 @@ class Profile:
         """Prevent mixing knowledge across explicitly selected environments."""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
-            if row and row[0] != environment:
-                raise ValueError("Profile belongs to a different environment")
+            self.check_environment(environment, db=db)
             db.execute("INSERT OR IGNORE INTO metadata VALUES ('environment',?)", (environment,))
 
     def setting(self, key):
