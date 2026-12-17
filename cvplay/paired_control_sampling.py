@@ -308,6 +308,12 @@ def match_windows(active, passive):
             or any(not _same_phase(
                 _elapsed_bracket(active.anchor, a.capture_started_at, a.capture_finished_at),
                 _elapsed_bracket(passive.anchor, b.capture_started_at, b.capture_finished_at), tolerance)
+                   for a, b in zip(active.samples, passive.samples))
+            or any(not _same_phase(
+                ((a.capture_started_at-active.boundary_at)*1000,
+                 (a.capture_finished_at-active.boundary_at)*1000),
+                ((b.capture_started_at-passive.boundary_at)*1000,
+                 (b.capture_finished_at-passive.boundary_at)*1000), tolerance)
                    for a, b in zip(active.samples, passive.samples))):
         raise ValueError("Control windows do not match in input generation or elapsed time")
     return active, passive

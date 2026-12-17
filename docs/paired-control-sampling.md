@@ -39,7 +39,9 @@ Native `Observation.captured_at` may be assigned before the grab completes.
 The sampler retains actual capture timestamps and the acquisition callback
 brackets for the anchor and samples, and requires the entire sample bracket
 to fit its slot. Pair matching accounts for both pre-frame and sample timing
-uncertainty. Timing misses, stale samples, an input-generation change, a scope
+uncertainty and also requires matching release-relative acquisition brackets,
+so opposite timing shifts cannot compose two tolerances. Timing misses, stale
+samples, an input-generation change, a scope
 or revision change, lost authorization or stop abort the window instead of
 substituting or returning partial evidence. The sampler collects at most eight
 observations and retains at most 32 MiB (including the anchor) per window. It

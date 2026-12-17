@@ -242,3 +242,22 @@ class TestPairedControlSampling(unittest.TestCase):
         src.on_observe = slow_native_grab
         with self.assertRaisesRegex(SamplingAborted, "acquisition missed"):
             src.sampler.passive(anchor, src.schedule, sham_release_ms=32)
+
+    def test_release_relative_drift_cannot_compose_two_tolerances(self):
+        src = Source()
+        passive = src.sampler.passive(src.anchor(), src.schedule, sham_release_ms=47)
+        anchor = src.anchor()
+        receipt = src.dispatch_outside_sampler()
+
+        def jitter(duration):
+            src.clock.step(duration)
+            elapsed = src.clock.now-anchor.capture_started_at
+            if any(abs(elapsed-value/1000) < 1e-8 for value in src.schedule.offsets_ms):
+                src.clock.step(.015)
+
+        src.sampler._wait = jitter
+        active = src.sampler.active(anchor, src.schedule, receipt)
+        # Each anchor-relative sample and boundary independently differs by
+        # only 15ms, but their opposite drift shifts post-release samples 30ms.
+        with self.assertRaisesRegex(ValueError, "elapsed time"):
+            match_windows(active, passive)
