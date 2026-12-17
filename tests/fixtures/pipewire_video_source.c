@@ -5,6 +5,7 @@
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/builder.h>
 #include <spa/param/buffers.h>
+#include <spa/buffer/meta.h>
 #include <string.h>
 #include <time.h>
 #include <stdint.h>
@@ -20,6 +21,9 @@ struct fixture {
     int bad_offset, bad_stride;
     int changing, later_fault;
     unsigned phase;
+    int timestamp_mode;
+    uint64_t sequence;
+    int64_t previous_pts;
     struct pw_stream *stream;
     struct spa_source *timer;
 };
@@ -71,9 +75,13 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
             SPA_PARAM_BUFFERS_size, SPA_POD_Int(f->stride * 240 + f->offset),
             SPA_PARAM_BUFFERS_stride, SPA_POD_Int(f->stride),
             SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(
-                (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr)))
+                (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr))),
+        f->timestamp_mode ? spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+            SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header),
+            SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_header))) : NULL
     };
-    f->format_ok = params[0] && pw_stream_update_params(f->stream, params, 1) >= 0;
+    f->format_ok = params[0] && (!f->timestamp_mode || params[1]) &&
+        pw_stream_update_params(f->stream, params, f->timestamp_mode ? 2 : 1) >= 0;
     if (!f->format_ok) {
         f->failed = 1;
         pw_main_loop_quit(f->loop);
@@ -111,6 +119,30 @@ static void process(void *userdata)
         d->chunk->size = f->stride * 240 - ((f->bad_chunk || (f->later_fault && f->phase >= 2u)) ? 4 : 0);
         d->chunk->stride = f->bad_stride ? -(int32_t)f->stride : (int32_t)f->stride;
         d->chunk->flags = 0;
+        if (f->timestamp_mode) {
+            struct spa_meta_header *h = spa_buffer_find_meta_data(buf, SPA_META_Header, sizeof(*h));
+            struct timespec t;
+            if (!h || clock_gettime(CLOCK_MONOTONIC, &t) != 0) {
+                f->failed = 1;
+                pw_main_loop_quit(f->loop);
+            } else {
+                int64_t pts = (int64_t)t.tv_sec * INT64_C(1000000000) + t.tv_nsec;
+                memset(h, 0, sizeof(*h));
+                h->seq = ++f->sequence;
+                h->pts = pts;
+                if (f->timestamp_mode == 2)
+                    h->pts = pts - INT64_C(3000000000);
+                else if (f->timestamp_mode == 3)
+                    h->pts = pts + INT64_C(3000000000);
+                else if (f->timestamp_mode == 4)
+                    h->seq = 1;
+                else if (f->timestamp_mode == 5 && f->previous_pts)
+                    h->pts = f->previous_pts;
+                else if (f->timestamp_mode == 6)
+                    h->flags = SPA_META_HEADER_FLAG_CORRUPTED;
+                f->previous_pts = h->pts;
+            }
+        }
         if (f->changing)
             f->phase = f->later_fault && f->phase >= 2u ? 2u : (f->phase + 1u) % 16u;
     }
@@ -120,9 +152,19 @@ static void process(void *userdata)
     }
 }
 
+static int timestamp_mode(const char *arg)
+{
+    const char *modes[] = {"--frames-fresh", "--frames-stale", "--frames-future",
+        "--frames-repeat-seq", "--frames-repeat-pts", "--frames-bad-header"};
+    for (unsigned i = 0; i < sizeof(modes)/sizeof(modes[0]); i++)
+        if (!strcmp(arg, modes[i]))
+            return (int)i + 1;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx") && strcmp(argv[1], "--frames-padded") && strcmp(argv[1], "--frames-short") && strcmp(argv[1], "--frames-offset") && strcmp(argv[1], "--frames-bad-offset") && strcmp(argv[1], "--frames-bad-stride") && strcmp(argv[1], "--frames-changing") && strcmp(argv[1], "--frames-changing-fault"))))
+    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx") && strcmp(argv[1], "--frames-padded") && strcmp(argv[1], "--frames-short") && strcmp(argv[1], "--frames-offset") && strcmp(argv[1], "--frames-bad-offset") && strcmp(argv[1], "--frames-bad-stride") && strcmp(argv[1], "--frames-changing") && strcmp(argv[1], "--frames-changing-fault") && !timestamp_mode(argv[1]))))
         return 2;
     struct fixture f = { .frames = argc == 2,
         .pixel_format = argc == 2 && !strcmp(argv[1], "--frames-bgrx")
@@ -133,7 +175,10 @@ int main(int argc, char **argv)
         .bad_offset = argc == 2 && !strcmp(argv[1], "--frames-bad-offset"),
         .bad_stride = argc == 2 && !strcmp(argv[1], "--frames-bad-stride"),
         .changing = argc == 2 && (!strcmp(argv[1], "--frames-changing") || !strcmp(argv[1], "--frames-changing-fault")),
-        .later_fault = argc == 2 && !strcmp(argv[1], "--frames-changing-fault") };
+        .later_fault = argc == 2 && !strcmp(argv[1], "--frames-changing-fault"),
+        .timestamp_mode = argc == 2 ? timestamp_mode(argv[1]) : 0 };
+    if (f.timestamp_mode)
+        f.changing = 1;
     static const struct pw_stream_events events = {
         PW_VERSION_STREAM_EVENTS, .state_changed = state_changed,
         .param_changed = format_changed, .process = process

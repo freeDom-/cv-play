@@ -6,6 +6,8 @@
 #include <pipewire/permission.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/param/buffers.h>
+#include <spa/buffer/meta.h>
+#include <time.h>
 #include <spa/pod/builder.h>
 #include <errno.h>
 #include <stdint.h>
@@ -22,6 +24,7 @@
 #define PADDED_STRIDE (STRIDE + 64u)
 #define FIXTURE_OFFSET 64u
 #define MAX_FRAMES 3u
+#define MAX_FRAME_AGE_NS INT64_C(2000000000)
 
 struct probe {
     struct pw_main_loop *loop;
@@ -35,7 +38,9 @@ struct probe {
     int frame_mode, format_ok, frame_seen, link_seen, stream_started;
     uint64_t digests[MAX_FRAMES];
     unsigned frame_count, frame_limit;
-    int hold_after_first;
+    int hold_after_first, require_fresh;
+    int64_t first_pts, last_pts;
+    uint64_t last_sequence;
     enum spa_video_format pixel_format;
     uint32_t stride;
     uint32_t expected_offset;
@@ -133,6 +138,36 @@ static void stream_state(void *userdata, enum pw_stream_state old,
     }
 }
 
+/* This experiment assumes a shared local CLOCK_MONOTONIC timebase.
+ * A compositor's PTS clock has not yet been qualified. */
+static int64_t monotonic_ns(void)
+{
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0 ||
+            t.tv_sec < 0 || (uint64_t)t.tv_sec > (INT64_MAX - 999999999) / INT64_C(1000000000))
+        return -1;
+    return (int64_t)t.tv_sec * INT64_C(1000000000) + t.tv_nsec;
+}
+
+static int fresh_pts(int64_t pts, int64_t now)
+{
+    return pts > 0 && now >= pts && now - pts <= MAX_FRAME_AGE_NS;
+}
+
+static int validate_header(struct probe *p, const struct spa_buffer *buf)
+{
+    const struct spa_meta_header *h = spa_buffer_find_meta_data(
+        buf, SPA_META_Header, sizeof(*h));
+    if (!h || h->flags != 0 || !fresh_pts(h->pts, monotonic_ns()) ||
+            (p->frame_count && (h->seq <= p->last_sequence || h->pts <= p->last_pts)))
+        return 0;
+    if (!p->frame_count)
+        p->first_pts = h->pts;
+    p->last_pts = h->pts;
+    p->last_sequence = h->seq;
+    return 1;
+}
+
 static void format_changed(void *userdata, uint32_t id, const struct spa_pod *param)
 {
     struct probe *p = userdata;
@@ -162,9 +197,13 @@ static void format_changed(void *userdata, uint32_t id, const struct spa_pod *pa
             SPA_PARAM_BUFFERS_size, SPA_POD_Int(p->stride * HEIGHT + p->expected_offset),
             SPA_PARAM_BUFFERS_stride, SPA_POD_Int(p->stride),
             SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(
-                (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr)))
+                (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr))),
+        p->require_fresh ? spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+            SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header),
+            SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_header))) : NULL
     };
-    if (!params[0] || pw_stream_update_params(p->stream, params, 1) < 0) {
+    if (!params[0] || (p->require_fresh && !params[1]) ||
+            pw_stream_update_params(p->stream, params, p->require_fresh ? 2 : 1) < 0) {
         p->invalid = 1;
         pw_main_loop_quit(p->loop);
         return;
@@ -195,7 +234,8 @@ static void frame_process(void *userdata)
                 if (c->stride != (int32_t)p->stride || c->offset > d->maxsize ||
                         (p->expected_offset && c->offset != p->expected_offset) ||
                         c->size != p->stride * HEIGHT || c->size > d->maxsize - c->offset ||
-                        (c->flags & SPA_CHUNK_FLAG_CORRUPTED)) {
+                        (c->flags & SPA_CHUNK_FLAG_CORRUPTED) ||
+                        (p->require_fresh && !validate_header(p, buf))) {
                     p->invalid = 1;
                 } else {
                     const uint8_t *pixels = (const uint8_t *)d->data + c->offset;
@@ -272,7 +312,8 @@ static int capture_frame(struct probe *p)
             PW_STREAM_FLAG_MAP_BUFFERS, params, 1) >= 0) {
         p->synced = 0;
         if (pw_main_loop_run(p->loop) >= 0 && p->synced && p->frame_seen &&
-                p->link_seen && !p->invalid)
+                p->link_seen && !p->invalid &&
+                (!p->require_fresh || fresh_pts(p->first_pts, monotonic_ns())))
             result = 0;
     }
     spa_hook_remove(&listener);
@@ -294,7 +335,7 @@ static int hold_mode(const char *arg)
 int main(int argc, char **argv)
 {
     uint64_t fd, node, serial;
-    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded") && strcmp(argv[4], "--frame-offset") && strcmp(argv[4], "--frames-three") && !hold_mode(argv[4])))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
+    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded") && strcmp(argv[4], "--frame-offset") && strcmp(argv[4], "--frames-three") && strcmp(argv[4], "--frames-fresh") && !hold_mode(argv[4])))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
         !parse_uint(argv[2], UINT32_MAX-1, &node) || !node ||
         !parse_uint(argv[3], UINT64_MAX, &serial) || !serial)
         return 2;
@@ -303,8 +344,9 @@ int main(int argc, char **argv)
             ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx,
         .stride = argc == 5 && !strcmp(argv[4], "--frame-padded") ? PADDED_STRIDE : STRIDE,
         .expected_offset = argc == 5 && !strcmp(argv[4], "--frame-offset") ? FIXTURE_OFFSET : 0,
-        .frame_limit = argc == 5 && (!strcmp(argv[4], "--frames-three") || hold_mode(argv[4])) ? MAX_FRAMES : 1u,
-        .hold_after_first = argc == 5 && hold_mode(argv[4]) };
+        .frame_limit = argc == 5 && (!strcmp(argv[4], "--frames-three") || !strcmp(argv[4], "--frames-fresh") || hold_mode(argv[4])) ? MAX_FRAMES : 1u,
+        .hold_after_first = argc == 5 && hold_mode(argv[4]),
+        .require_fresh = argc == 5 && !strcmp(argv[4], "--frames-fresh") };
     struct pw_context *context = NULL;
     struct pw_core *core = NULL;
     struct pw_registry *registry = NULL;
@@ -352,6 +394,9 @@ cleanup:
     if (owns_fd)
         close((int)fd);
     pw_deinit();
+    /* Teardown time also counts against the age budget at publication. */
+    if (result == 0 && p.require_fresh && !fresh_pts(p.first_pts, monotonic_ns()))
+        result = 1;
     if (result == 0) {
         if (p.frame_mode) {
             for (unsigned i = 0; i < p.frame_count; i++)

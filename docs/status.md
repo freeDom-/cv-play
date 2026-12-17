@@ -1,6 +1,6 @@
 # Development status
 
-Current milestone: v0.25.0 published. #199–214 reviewed and merged (112/112 exact-head feature CI jobs); both integrated #213 runs passed. Main feature tip `76499d3a819630f6eb69efc3d52c6b9d08e56b2b`. Both Ubuntu configurations qualified bounded three-frame acquisition and malformed batch refusal. Next mid-batch source/link invalidation candidate requires CI. Actual compositor portal consent, desktop frames, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
+Current milestone: v0.25.0 published. #199–215 reviewed and merged (119/119 exact-head feature CI jobs); both integrated #214 runs passed. Main feature tip `b34d0e74abf5d4879e6533b2eb95c8e2d230bccf`. Both Ubuntu configurations qualified deterministic mid-batch source/link invalidation. Next isolated timestamp and freshness candidate requires CI. Actual compositor portal consent, desktop frames/clock, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
