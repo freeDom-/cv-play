@@ -1,5 +1,6 @@
 """Exercise the production Windows broker seam with a checked mock transport."""
 from dataclasses import replace
+import ctypes
 import threading
 import time
 import unittest
@@ -10,6 +11,7 @@ from cvplay.actions import ExtendedAction
 from cvplay.core import Action, Observation
 from cvplay.paired_control_sampling import PairedSampler, Schedule, match_windows
 from cvplay.windows import WindowsGame
+from cvplay.win_input import Input, keyboard
 from test_actions import fake_windows
 
 
@@ -165,3 +167,94 @@ class TestWindowsControlReceipts(unittest.TestCase):
         assert len(active.samples) == 2 and all(s.frame == after.digest for s in active.samples)
         assert len(passive.samples) == 2 and all(s.frame == png.digest for s in passive.samples)
         assert env.user.SendInput.call_count == 2 and source.gate().input_generation == 1
+
+    def test_profile_lookup_exception_clears_and_cannot_revive_release(self):
+        env, source, _ = enabled_environment()
+        env.act(Action("a"))
+        verify = source._native_guard
+
+        def missing_profile():
+            raise KeyError("removed profile")
+
+        source._native_guard = lambda: env._control_guard(source.scope, missing_profile)
+        assert source.take_release_receipt() is None
+        source._native_guard = verify
+        assert source.gate().stopped and source.take_release_receipt() is None
+
+    def test_reentrant_guard_cannot_dispatch_nested_or_outer_action(self):
+        for during_snapshot in (True, False):
+            with self.subTest(during_snapshot=during_snapshot):
+                env, source, _ = enabled_environment()
+
+                def profile_and_emit():
+                    # Even a callback that catches the nested refusal cannot
+                    # make the outer dispatch or subsequent receipt usable.
+                    with self.assertRaisesRegex(RuntimeError, "Nested control"):
+                        env.act(Action("s"))
+                    return ("a"*64, 3)
+
+                source._native_guard = lambda: env._control_guard(source.scope, profile_and_emit)
+                if during_snapshot:
+                    assert source.gate().stopped
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "scope is stopped"):
+                        env.act(Action("a"))
+                env.user.SendInput.assert_not_called()
+                assert source.take_release_receipt() is None
+
+    def test_mismatched_event_cannot_get_an_ack_or_be_sent(self):
+        env, source, _ = enabled_environment()
+        env._keyboard = lambda *_: env._send(keyboard(ord("S"), 0))
+        with self.assertRaisesRegex(RuntimeError, "authorized receipt sequence"):
+            env.act(Action("a"))
+        env.user.SendInput.assert_not_called()
+        assert source.gate().stopped and source.take_release_receipt() is None
+
+    def test_wrong_thread_or_unmatched_acknowledgement_latches_but_keeps_cleanup(self):
+        for off_owner in (False, True):
+            with self.subTest(off_owner=off_owner):
+                env, source, _ = enabled_environment()
+                errors = []
+                acknowledged = []
+
+                def forged_ack():
+                    try:
+                        source._after_send(object())
+                    except RuntimeError as err:
+                        errors.append(str(err))
+
+                def send(_n, pointer, _size):
+                    event = ctypes.cast(pointer, ctypes.POINTER(Input)).contents
+                    acknowledged.append((event.ki.wVk, event.ki.dwFlags))
+                    if len(acknowledged) == 1:
+                        if off_owner:
+                            worker = threading.Thread(target=forged_ack)
+                            worker.start()
+                            worker.join(timeout=2)
+                        else:
+                            forged_ack()
+                    return 1
+
+                env.user.SendInput.side_effect = send
+                with self.assertRaisesRegex(RuntimeError, "no matching receipt ticket"):
+                    env.act(Action("a"))
+                assert len(errors) == 1
+                assert ("owner thread" if off_owner else "no matching receipt ticket") in errors[0]
+                assert acknowledged == [(ord("A"), 0), (ord("A"), 2)]
+                assert source.gate().stopped and source.take_release_receipt() is None
+
+    def test_interrupted_chord_may_release_attempted_controls_only(self):
+        env, source, _ = enabled_environment()
+        input_events = []
+
+        def send(_n, pointer, _size):
+            event = ctypes.cast(pointer, ctypes.POINTER(Input)).contents
+            input_events.append((event.ki.wVk, event.ki.dwFlags))
+            return 0 if len(input_events) == 2 else 1
+
+        env.user.SendInput.side_effect = send
+        chord = ExtendedAction.parse({"kind": "chord", "keys": ["a", "s"], "duration_ms": 50})
+        with self.assertRaisesRegex(RuntimeError, "rejected"):
+            env.act(chord)
+        assert input_events == [(65, 0), (83, 0), (83, 2), (65, 2)]
+        assert source.gate().stopped and source.take_release_receipt() is None

@@ -19,6 +19,11 @@ from .storage import canonical
 
 SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
            "enter": 0x0D, "escape": 0x1B, "tab": 0x09, **{f"f{i}": 0x6F+i for i in range(1, 13)}}
+_BUTTON_EVENTS = {"left": (2, 4), "right": (8, 16), "middle": (32, 64)}
+
+
+def _key_codes(keys):
+    return [(SPECIAL[k] if k in SPECIAL else ord(k.upper()), int(k in ("up", "down", "left", "right"))) for k in keys]
 
 
 class WindowsGame:
@@ -279,17 +284,20 @@ class WindowsGame:
 
     def _send(self,event):
         row=self._dispatch_diagnostics
+        source = getattr(self, "_control_receipts", None)
+        ticket = source._before_send(event) if source is not None else None
         row["attempted_events"]+=1
         try:
             win_input.dispatch(self.user,event)
         except BaseException:
             row["rejected_events"]+=1
             self._stopped.set()
+            if source is not None:
+                source._failed_send()
             raise
         row["accepted_events"]+=1
-        source = getattr(self, "_control_receipts", None)
         if source is not None:
-            source.accepted_event(event)
+            source._after_send(ticket)
 
     def _key_event(self,vk,scan,flags,extra):
         self._send(win_input.keyboard(vk,flags))
@@ -302,7 +310,7 @@ class WindowsGame:
             raise RuntimeError("Client geometry changed since observation")
 
     def _keyboard(self, keys, duration):
-        codes = [(SPECIAL[k] if k in SPECIAL else ord(k.upper()), int(k in ("up", "down", "left", "right"))) for k in keys]
+        codes = _key_codes(keys)
         pressed = []
         self._check()
         if any(self.user.GetAsyncKeyState(vk) & 0x8000 for vk, _ in codes):
@@ -379,7 +387,7 @@ class WindowsGame:
         if action.kind == "scroll":
             self._mouse_event(0x0800, 0, 0, action.ticks * 120 & 0xffffffff, 0)
             return
-        down, up = {"left": (2, 4), "right": (8, 16), "middle": (32, 64)}[action.button]
+        down, up = _BUTTON_EVENTS[action.button]
         current = action.point
 
         def guard():
@@ -405,11 +413,23 @@ class WindowsGame:
                 self._stopped.set()
                 raise
 
+    def _control_events(self, action):
+        self.action_capabilities.authorize(action)
+        if isinstance(action, Action) or action.kind in ("hold", "chord"):
+            codes = _key_codes((action.key,) if isinstance(action, Action) else action.keys)
+            return tuple(win_input.keyboard(vk, flags) for vk, flags in codes) + tuple(
+                win_input.keyboard(vk, flags | 2) for vk, flags in reversed(codes))
+        if action.kind in ("click", "drag"):
+            return tuple(win_input.mouse(flags) for flags in _BUTTON_EVENTS[action.button])
+        if action.kind == "scroll":
+            return (win_input.mouse(0x0800, action.ticks * 120 & 0xffffffff),)
+        return ()  # Pointer-only move uses no SendInput events.
+
     def act(self, action):
         source = getattr(self, "_control_receipts", None)
         if source is None:
             return self._act(action)
-        with source.track(action):
+        with source.track(action, lambda: self._control_events(action)):
             return self._act(action)
 
     def _act(self, action):

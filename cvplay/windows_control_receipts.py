@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import time
 
 from .paired_control_sampling import ObservationGate, ReleaseReceipt
+from .win_input import Input
 
 
 _MOUSE_BUTTON_EVENT = {
@@ -10,6 +11,24 @@ _MOUSE_BUTTON_EVENT = {
     0x08: ("right", False), 0x10: ("right", True),
     0x20: ("middle", False), 0x40: ("middle", True),
 }
+
+
+def _event_identity(event):
+    if type(event) is Input:
+        if event.type == 1:
+            key = event.ki
+            return ("key", key.wVk, key.wScan, key.dwFlags, key.time, key.dwExtraInfo)
+        if event.type == 0:
+            mouse = event.mi
+            return ("mouse", mouse.dx, mouse.dy, mouse.dwFlags, mouse.mouseData, mouse.time, mouse.dwExtraInfo)
+    raise RuntimeError("Unknown Windows input event cannot supply a receipt")
+
+
+def _transition(identity):
+    if identity[0] == "key":
+        return ("key", identity[1]), bool(identity[3] & 0x02)
+    button = _MOUSE_BUTTON_EVENT.get(identity[3])
+    return (("button", button[0]), button[1]) if button is not None else (None, False)
 
 
 class WindowsControlReceipts:
@@ -26,24 +45,35 @@ class WindowsControlReceipts:
         self._clock = time.monotonic
         self._generation = 0
         self._busy = False
+        self._checking = False
         self._invalid = False
-        self._held = set()
+        self._expected = ()
+        self._index = 0
+        self._pending = None
+        self._cleanup = set()
         self._released_at = None
         self._receipt = None
 
     def _invalidate(self):
         self._invalid = True
         self._receipt = None
+        self._pending = None
 
     def gate(self):
         self._owner_check()
-        if not self._busy and not self._invalid:
+        if self._checking:
+            self._invalidate()
+        elif not self._busy and not self._invalid:
+            self._checking = True
             try:
                 self._native_guard()
-            except (OSError, RuntimeError, ValueError):
+            except Exception:
                 self._invalidate()
+            finally:
+                self._checking = False
         return ObservationGate(self.scope, self._generation,
-                               idle=not (self._busy or self._invalid), stopped=self._invalid)
+                               idle=not (self._busy or self._checking or self._invalid),
+                               stopped=self._invalid)
 
     def take_release_receipt(self):
         """Return at most one still-current, locally acknowledged release."""
@@ -52,67 +82,97 @@ class WindowsControlReceipts:
         return receipt if state.idle else None
 
     @contextmanager
-    def track(self, action):
+    def track(self, action, expected_events):
         self._owner_check()
-        if self._busy:
-            self._invalidate()
-            raise RuntimeError("Nested control dispatch has no usable receipt")
         self._generation += 1
         self._receipt = None
-        self._held.clear()
-        self._released_at = None
+        if self._busy or self._checking:
+            self._invalidate()
+            raise RuntimeError("Nested control dispatch has no usable receipt")
         if self._invalid:
             raise RuntimeError("Paired control sampling scope is stopped")
+        self._busy = True  # Before any external callback; it may re-enter.
+        self._expected = ()
+        self._index = 0
+        self._pending = None
+        self._cleanup.clear()
+        self._released_at = None
         try:
             self._native_guard()
-        except (OSError, RuntimeError, ValueError):
-            self._invalidate()
-            raise
-        self._busy = True
-        started = self._clock()
-        try:
+            if self._invalid:
+                raise RuntimeError("Paired control sampling scope is stopped")
+            self._expected = tuple(_event_identity(event) for event in expected_events())
+            started = self._clock()
+            if self._invalid:
+                raise RuntimeError("Paired control sampling scope is stopped")
             yield
         except BaseException:
             self._invalidate()
             raise
         else:
-            if self._held:
+            if self._pending is not None or self._cleanup or self._index != len(self._expected):
                 self._invalidate()
             if not self._invalid and self._released_at is not None and started <= self._released_at:
                 self._receipt = ReleaseReceipt(self.scope, self._generation, action,
                                                started, self._released_at)
         finally:
             self._busy = False
+            self._expected = ()
+            self._pending = None
+            self._cleanup.clear()
 
-    def accepted_event(self, event):
-        """Called only after SendInput returns one accepted event."""
-        stamp = self._clock()
+    def _owned_event(self):
+        try:
+            self._owner_check()
+        except Exception:
+            self._invalidate()
+            raise
         if not self._busy:
             self._invalidate()
-            return
-        if event.type == 1:  # Keyboard, possibly an extended virtual key.
-            token, released = ("key", event.ki.wVk), bool(event.ki.dwFlags & 0x02)
-        elif event.type == 0:
-            flags = event.mi.dwFlags
-            if flags == 0x0800:  # Wheel has no acknowledged up event.
-                return
-            transition = _MOUSE_BUTTON_EVENT.get(flags)
-            if transition is None:
-                self._invalidate()
-                return
-            button, released = transition
-            token = ("button", button)
-        else:
+            raise RuntimeError("No matching owner-thread Windows dispatch attempt")
+
+    def _before_send(self, event):
+        """Authorize only the expected broker event; no transport exists here."""
+        self._owned_event()
+        try:
+            identity = _event_identity(event)
+        except Exception:
             self._invalidate()
-            return
+            raise
+        token, released = _transition(identity)
+        if (self._invalid or self._pending is not None or self._index == len(self._expected)
+                or identity != self._expected[self._index]):
+            self._invalidate()
+            if released and token in self._cleanup and identity in self._expected:
+                # The existing broker's finally block must still release an
+                # attempted key/button after an interrupted or rejected press.
+                self._cleanup.remove(token)
+                return None
+            raise RuntimeError("Windows input event did not match the authorized receipt sequence")
+        ticket = object()
+        self._pending = ticket, token, released
+        if token is not None and not released:
+            self._cleanup.add(token)  # Keep release cleanup even if transport rejects the press.
+        return ticket
+
+    def _after_send(self, ticket):
+        """Accept only the ticket from this attempt's just-acknowledged SendInput call."""
+        self._owned_event()
+        if ticket is None and self._invalid:
+            return  # Uncounted emergency cleanup cannot supply a receipt.
+        if self._pending is None or ticket is not self._pending[0] or self._invalid:
+            self._invalidate()
+            raise RuntimeError("Windows SendInput acknowledgement has no matching receipt ticket")
+        _, key, released = self._pending
+        self._pending = None
+        self._index += 1
         if released:
-            if token not in self._held:
+            if key not in self._cleanup:
                 self._invalidate()
-                return
-            self._held.remove(token)
-            self._released_at = stamp
-        else:
-            if token in self._held:
-                self._invalidate()
-                return
-            self._held.add(token)
+                raise RuntimeError("Windows release acknowledgement did not match a pressed control")
+            self._cleanup.remove(key)
+            self._released_at = self._clock()
+
+    def _failed_send(self):
+        self._owned_event()
+        self._invalidate()

@@ -27,13 +27,18 @@ A future supervised scheduler should:
    This slice never writes a recording or control ledger.
 
 The generation increments on every owner-thread attempt in a bound session.
-The release timestamp is measured just after Win32 `SendInput` accepts the
-last key-up or mouse-up event. Tracked press/release state, exact foreground
-target and geometry, relevant held input, current scope and stop are checked
-before an idle snapshot or receipt can be used. Failed dispatch, interrupted
-cleanup and observed invalid scopes latch the receipt source stopped.
-Pointer-only move and scroll have no supported release receipt. X11 is
-not wired and must not manufacture one.
+The broker checks each event against the authorized action's exact expected
+event sequence, and only its checked SendInput call can acknowledge the
+matching in-flight ticket. The release time is measured just after Win32
+accepts the last key-up or mouse-up event. On failure, already attempted
+controls may still be released by the existing cleanup path, but those
+events do not produce a receipt. A mismatched or wrong-thread acknowledgement,
+failed scope lookup, reentrant dispatch, interrupted action, or observed
+invalid scope latches the receipt source stopped and discards pending proof.
+Exact foreground target and geometry, relevant held input, current scope and
+stop are checked before an idle snapshot or receipt can be used. Pointer-only
+move and scroll have no supported release receipt. X11 is not wired and must
+not manufacture one.
 
 A SendInput acknowledgement is not proof the game received or interpreted
 an event. The sampled idle state proves no in-flight broker attempt in the
