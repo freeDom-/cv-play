@@ -394,6 +394,9 @@ cleanup:
     if (owns_fd)
         close((int)fd);
     pw_deinit();
+    /* Teardown time also counts against the age budget at publication. */
+    if (result == 0 && p.require_fresh && !fresh_pts(p.first_pts, monotonic_ns()))
+        result = 1;
     if (result == 0) {
         if (p.frame_mode) {
             for (unsigned i = 0; i < p.frame_count; i++)
