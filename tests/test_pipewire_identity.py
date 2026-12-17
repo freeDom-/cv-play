@@ -62,7 +62,8 @@ def isolated(tmp_path,request):
             assert sockpath.is_socket() and daemon.poll() is None,(tmp_path/"daemon.log").read_text(errors="replace")
             if mode=="midbatch":
                 mode="changing"
-            command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded","short","offset","bad-offset","bad-stride","changing","changing-fault") else ["--frames"] if mode else [])
+            command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded","short","offset","bad-offset","bad-stride","changing","changing-fault",
+                "fresh","stale","future","repeat-seq","repeat-pts","bad-header") else ["--frames"] if mode else [])
             producer=subprocess.Popen(command,env=env,stdout=source_log,stderr=subprocess.STDOUT)
             end=time.monotonic()+10
             node=None
@@ -341,3 +342,26 @@ def test_midbatch_rendezvous_not_available_in_normal_build(tmp_path):
     result=subprocess.run([str(helper),"3","1","1","--frames-three-hold"],
                           capture_output=True,timeout=5)
     assert result.returncode==2 and not result.stdout
+
+
+@pytest.mark.parametrize("isolated,valid",[
+    ("fresh",True),("stale",False),("future",False),("repeat-seq",False),
+    ("repeat-pts",False),("bad-header",False)],indirect=["isolated"])
+def test_timestamped_batch_freshness(isolated,valid):
+    _,_,env,_,_,producer=isolated
+    expected={f"frame 320 240 {expected_digest(phase)}" for phase in range(16)} if valid else set()
+    consumer=launch_capture(isolated,"--frames-fresh")
+    try:
+        output,input_=capture_ports(isolated,consumer)
+        subprocess.run(["pw-link",str(output),str(input_)],env=env,check=True,timeout=5)
+        stdout,stderr=consumer.communicate(timeout=10)
+        assert producer.poll() is None,"Timestamp producer failed before qualification"
+        if valid:
+            assert consumer.returncode==0,(stdout,stderr)
+            lines=stdout.splitlines()
+            assert len(lines)==3 and len(set(lines))==3 and set(lines)<=expected,lines
+        else:
+            assert consumer.returncode==1 and not stdout,(stdout,stderr)
+    finally:
+        terminate(consumer)
+        consumer.communicate(timeout=3)
