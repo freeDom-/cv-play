@@ -62,7 +62,7 @@ def _geometry(raw):
     return [raw[2] - raw[0], raw[3] - raw[1]]
 
 
-def _read_recording(root, session, game):
+def _read_recording(root, session, game, *, on_frame=None):
     """Adapt single screenshots and stored temporal keyframes, without capture."""
     sessions = _member(root, "sessions", directory=True)
     directory = _member(sessions, session, directory=True)
@@ -103,6 +103,8 @@ def _read_recording(root, session, game):
                     image.verify()
                 with Image.open(BytesIO(png), formats=["PNG"]) as image:
                     image.load()
+                    if on_frame is not None:
+                        on_frame(name[:-4], image)
             except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
                 raise ValueError("Invalid recorded PNG") from exc
             frames[name] = size

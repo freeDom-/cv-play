@@ -629,6 +629,12 @@ def _main(argv=None):
     discovery_import = sub.add_parser("discovery-import", help="Import a completed native training recording")
     discovery_import.add_argument("session")
     discovery_import.add_argument("--game", required=True, help="Local per-game discovery identifier")
+    state_index = sub.add_parser("discovery-state-index", help="Index visual states from imported evidence")
+    state_index.add_argument("session")
+    state_query = sub.add_parser("discovery-state-query", help="Query scoped local visual-state candidates")
+    state_query.add_argument("session")
+    state_query.add_argument("png", type=Path)
+    state_query.add_argument("--context")
     health = sub.add_parser("profile-health", help="Check an idle profile without creating it")
     health.add_argument("--quota-mib", type=int, default=1024)
     integration_parser = sub.add_parser("integration-validate", help="Run bounded local, synthetic vision and supervised Windows diagnostics")
@@ -1637,6 +1643,25 @@ def _main(argv=None):
             print(json.dumps(analyze_tracking(args.profile,args.session),indent=2))
         except (OSError,ValueError,KeyError) as exc:
             parser.error(f"Cannot track recording: {exc}")
+        return
+    if args.command in ("discovery-state-index", "discovery-state-query"):
+        import sqlite3
+        from .core import MAX_FRAME_BYTES
+        from .discovery_states import index_session, query_image
+        if default_profile:
+            parser.error("Specify the existing --profile for discovery states")
+        try:
+            if args.command == "discovery-state-index":
+                result = index_session(args.profile, args.session)
+            else:
+                if not args.png.is_file():
+                    raise ValueError("Query PNG must be a regular file")
+                with args.png.open("rb") as handle:
+                    result = query_image(args.profile, args.session, handle.read(MAX_FRAME_BYTES+1),
+                                         context=args.context)
+            print(json.dumps(result, indent=2))
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            parser.error(f"Cannot use discovery state index: {exc}")
         return
     if args.command == "discovery-import":
         import sqlite3
