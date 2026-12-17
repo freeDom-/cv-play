@@ -1,6 +1,6 @@
 # Development status
 
-Current milestone: v0.25.0 published. #199–211 reviewed and merged (91/91 exact-head feature CI jobs); integrated #210 runs and earlier Docker failed-job rerun passed. Main feature tip `2eae637fa9fcf64b9358394190111d2082f03dc0`. Both Ubuntu configurations qualified explicit isolated BGRx canonical RGB checksums. Next padded-row and truncated-chunk candidate requires CI. Actual compositor portal consent, desktop frames, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
+Current milestone: v0.25.0 published. #199–212 reviewed and merged (98/98 exact-head feature CI jobs); both integrated #211 runs passed. Main feature tip `88364f6c2ca9b98e6903e8e94485282f91371926`. Both Ubuntu configurations qualified padded RGBx and truncated chunk refusal. Next fixed nonzero-offset and malformed metadata candidate requires CI. Actual compositor portal consent, desktop frames, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
