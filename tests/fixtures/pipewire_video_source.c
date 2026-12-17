@@ -18,6 +18,8 @@ struct fixture {
     int bad_chunk;
     uint32_t offset;
     int bad_offset, bad_stride;
+    int changing;
+    unsigned phase;
     struct pw_stream *stream;
     struct spa_source *timer;
 };
@@ -99,7 +101,7 @@ static void process(void *userdata)
             for (unsigned x=0; x<320; ++x) {
                 size_t i = (size_t)y*f->stride + x*4;
                 int bgr = f->pixel_format == SPA_VIDEO_FORMAT_BGRx;
-                pixels[i+(bgr ? 2 : 0)] = (uint8_t)x;
+                pixels[i+(bgr ? 2 : 0)] = (uint8_t)(x + f->phase);
                 pixels[i+1] = (uint8_t)y;
                 pixels[i+(bgr ? 0 : 2)] = (uint8_t)(x^y);
                 pixels[i+3] = 0xff;
@@ -109,6 +111,8 @@ static void process(void *userdata)
         d->chunk->size = f->stride * 240 - (f->bad_chunk ? 4 : 0);
         d->chunk->stride = f->bad_stride ? -(int32_t)f->stride : (int32_t)f->stride;
         d->chunk->flags = 0;
+        if (f->changing)
+            f->phase = (f->phase + 1u) % 16u;
     }
     if (pw_stream_queue_buffer(f->stream, b) < 0) {
         f->failed = 1;
@@ -118,7 +122,7 @@ static void process(void *userdata)
 
 int main(int argc, char **argv)
 {
-    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx") && strcmp(argv[1], "--frames-padded") && strcmp(argv[1], "--frames-short") && strcmp(argv[1], "--frames-offset") && strcmp(argv[1], "--frames-bad-offset") && strcmp(argv[1], "--frames-bad-stride"))))
+    if (argc != 1 && (argc != 2 || (strcmp(argv[1], "--frames") && strcmp(argv[1], "--frames-bgrx") && strcmp(argv[1], "--frames-padded") && strcmp(argv[1], "--frames-short") && strcmp(argv[1], "--frames-offset") && strcmp(argv[1], "--frames-bad-offset") && strcmp(argv[1], "--frames-bad-stride") && strcmp(argv[1], "--frames-changing"))))
         return 2;
     struct fixture f = { .frames = argc == 2,
         .pixel_format = argc == 2 && !strcmp(argv[1], "--frames-bgrx")
@@ -127,7 +131,8 @@ int main(int argc, char **argv)
         .bad_chunk = argc == 2 && !strcmp(argv[1], "--frames-short"),
         .offset = argc == 2 && (!strcmp(argv[1], "--frames-offset") || !strcmp(argv[1], "--frames-bad-offset") || !strcmp(argv[1], "--frames-bad-stride")) ? 64u : 0u,
         .bad_offset = argc == 2 && !strcmp(argv[1], "--frames-bad-offset"),
-        .bad_stride = argc == 2 && !strcmp(argv[1], "--frames-bad-stride") };
+        .bad_stride = argc == 2 && !strcmp(argv[1], "--frames-bad-stride"),
+        .changing = argc == 2 && !strcmp(argv[1], "--frames-changing") };
     static const struct pw_stream_events events = {
         PW_VERSION_STREAM_EVENTS, .state_changed = state_changed,
         .param_changed = format_changed, .process = process
