@@ -15,7 +15,7 @@ from cvplay.win_input import Input, keyboard
 from test_actions import fake_windows
 
 
-def enabled_environment():
+def unbound_environment():
     env = fake_windows()
     env._capture_only = False
     env._capture_region = None
@@ -26,6 +26,11 @@ def enabled_environment():
     env._key_event = WindowsGame._key_event.__get__(env)
     env._mouse_event = WindowsGame._mouse_event.__get__(env)
     env.user.SendInput.return_value = 1
+    return env
+
+
+def enabled_environment():
+    env = unbound_environment()
     profile_scope = ["a"*64, 3]
     source = env.bind_control_receipts(game="fixture", profile="a"*64, revision=profile_scope[1],
                                        current_profile_scope=lambda: tuple(profile_scope), opt_in=True)
@@ -258,3 +263,37 @@ class TestWindowsControlReceipts(unittest.TestCase):
             env.act(chord)
         assert input_events == [(65, 0), (83, 0), (83, 2), (65, 2)]
         assert source.gate().stopped and source.take_release_receipt() is None
+
+    def test_binding_guard_blocks_dispatch_rebinding_and_cleans_up_on_failure(self):
+        for fault in ("act", "bind", "transport", "scope_lookup"):
+            with self.subTest(fault=fault):
+                env = unbound_environment()
+
+                def bind(callback):
+                    return env.bind_control_receipts(game="fixture", profile="a"*64, revision=3,
+                                                     current_profile_scope=callback, opt_in=True)
+
+                def good_scope():
+                    return ("a"*64, 3)
+
+                def reentrant_scope():
+                    if fault == "scope_lookup":
+                        raise KeyError("profile disappeared")
+                    attempted = {"act": lambda: env.act(Action("a")),
+                                 "bind": lambda: bind(good_scope),
+                                 "transport": lambda: env._send(keyboard(ord("A"), 0))}
+                    with self.assertRaisesRegex(RuntimeError, "re-enter Windows control receipt binding"):
+                        attempted[fault]()
+                    return good_scope()  # Swallowing refusal cannot validate the original binding.
+
+                with self.assertRaisesRegex(RuntimeError, "Cannot verify"):
+                    bind(reentrant_scope)
+                env.user.SendInput.assert_not_called()
+                assert env._control_receipt_binding is None
+                assert getattr(env, "_control_receipts", None) is None
+
+                source = bind(good_scope)
+                assert source.gate().idle and source.gate().input_generation == 0
+                env.act(Action("a"))
+                assert env.user.SendInput.call_count == 2
+                assert source.take_release_receipt().input_generation == 1

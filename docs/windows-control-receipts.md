@@ -4,7 +4,9 @@ An existing, explicitly authorized Windows session can bind a receipt source
 once, after a verified capture. This owner-thread component tracks releases
 already sent by the Windows broker. It has no dispatch method, does not alter
 the configured capabilities, and is not enabled by current CLI or dashboard
-flows.
+flows. Binding runs under a reentry guard before invoking the profile scope
+callback. Failed, cancelled, or reentrant binding attaches no receipt source
+and allows no input through that binding attempt.
 
 A future supervised scheduler should:
 

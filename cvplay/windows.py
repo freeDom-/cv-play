@@ -238,24 +238,38 @@ class WindowsGame:
                 return
             self._stopped.wait(min(.02, remaining))
 
+    def _guard_control_receipt_binding(self):
+        if getattr(self, "_control_receipt_binding", None) is not None:
+            self._require_owner()
+            # Keep rejecting until the outer binding has unwound; a callback
+            # that catches this exception must not make the old attempt valid.
+            self._control_receipt_binding = False
+            raise RuntimeError("Cannot re-enter Windows control receipt binding")
+
     def bind_control_receipts(self, *, game, profile, revision, current_profile_scope, opt_in=False):
         """Opt in to receipts on this already-authorized owner-thread broker."""
         self._require_owner()
+        self._guard_control_receipt_binding()
         if (opt_in is not True or not callable(current_profile_scope)
                 or getattr(self, "_control_receipts", None) is not None
                 or self._capture_only or not self._lease or self._observed_at is None):
             raise ValueError("An existing supervised input and capture scope is required")
-        from .paired_control_sampling import SamplingScope
-        from .windows_control_receipts import WindowsControlReceipts
-        scope = SamplingScope("windows", game, self._control_target(), profile, revision,
-                              "pil-rgb-thumbnail-v1-" + pillow_version.replace(".", "_").lower(),
-                              self.action_capabilities, self._geometry, self._capture_region)
-        source = WindowsControlReceipts(scope, self._require_owner,
-                                        lambda: self._control_guard(scope, current_profile_scope))
-        if not source.gate().idle:
-            raise RuntimeError("Cannot verify the current Windows sampling scope")
-        self._control_receipts = source
-        return source
+        binding = object()
+        self._control_receipt_binding = binding
+        try:
+            from .paired_control_sampling import SamplingScope
+            from .windows_control_receipts import WindowsControlReceipts
+            scope = SamplingScope("windows", game, self._control_target(), profile, revision,
+                                  "pil-rgb-thumbnail-v1-" + pillow_version.replace(".", "_").lower(),
+                                  self.action_capabilities, self._geometry, self._capture_region)
+            source = WindowsControlReceipts(scope, self._require_owner,
+                                            lambda: self._control_guard(scope, current_profile_scope))
+            if not source.gate().idle or self._control_receipt_binding is not binding:
+                raise RuntimeError("Cannot verify the current Windows sampling scope")
+            self._control_receipts = source
+            return source
+        finally:
+            self._control_receipt_binding = None
 
     def _control_target(self):
         return sha256(canonical((self.hwnd, self._window_identity)).encode("ascii")).hexdigest()
@@ -283,6 +297,7 @@ class WindowsGame:
         return dict(row) if row is not None else None
 
     def _send(self,event):
+        self._guard_control_receipt_binding()
         row=self._dispatch_diagnostics
         source = getattr(self, "_control_receipts", None)
         ticket = source._before_send(event) if source is not None else None
@@ -426,6 +441,7 @@ class WindowsGame:
         return ()  # Pointer-only move uses no SendInput events.
 
     def act(self, action):
+        self._guard_control_receipt_binding()
         source = getattr(self, "_control_receipts", None)
         if source is None:
             return self._act(action)
@@ -433,6 +449,7 @@ class WindowsGame:
             return self._act(action)
 
     def _act(self, action):
+        self._guard_control_receipt_binding()
         self._dispatch_diagnostics=dict(backend="sendinput",attempted_events=0,accepted_events=0,
                                         rejected_events=0,cursor_verified_moves=0,completed=False,
                                         game_delivery_verified=False)
