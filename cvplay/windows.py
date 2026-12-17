@@ -7,13 +7,15 @@ import sys
 import threading
 import time
 from dataclasses import replace
-from PIL import ImageGrab
+from hashlib import sha256
+from PIL import ImageGrab, __version__ as pillow_version
 from .core import Action, Observation, Outcome
 from .actions import ActionCapabilities
 from .integration import stop_requested
 from .capture_quality import capture_quality
 from .capture_region import validate_region, region_geometry, region_point
 from . import win_input
+from .storage import canonical
 
 SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
            "enter": 0x0D, "escape": 0x1B, "tab": 0x09, **{f"f{i}": 0x6F+i for i in range(1, 13)}}
@@ -231,6 +233,46 @@ class WindowsGame:
                 return
             self._stopped.wait(min(.02, remaining))
 
+    def bind_control_receipts(self, *, game, profile, revision, current_profile_scope, opt_in=False):
+        """Opt in to receipts on this already-authorized owner-thread broker."""
+        self._require_owner()
+        if (opt_in is not True or not callable(current_profile_scope)
+                or getattr(self, "_control_receipts", None) is not None
+                or self._capture_only or not self._lease or self._observed_at is None):
+            raise ValueError("An existing supervised input and capture scope is required")
+        from .paired_control_sampling import SamplingScope
+        from .windows_control_receipts import WindowsControlReceipts
+        scope = SamplingScope("windows", game, self._control_target(), profile, revision,
+                              "pil-rgb-thumbnail-v1-" + pillow_version.replace(".", "_").lower(),
+                              self.action_capabilities, self._geometry, self._capture_region)
+        source = WindowsControlReceipts(scope, self._require_owner,
+                                        lambda: self._control_guard(scope, current_profile_scope))
+        if not source.gate().idle:
+            raise RuntimeError("Cannot verify the current Windows sampling scope")
+        self._control_receipts = source
+        return source
+
+    def _control_target(self):
+        return sha256(canonical((self.hwnd, self._window_identity)).encode("ascii")).hexdigest()
+
+    def _control_guard(self, scope, current_profile_scope):
+        self._check()
+        profile_scope = current_profile_scope()
+        if (type(profile_scope) is not tuple or len(profile_scope) != 2 or type(profile_scope[1]) is not int
+                or profile_scope != (scope.profile, scope.revision) or not self._lease
+                or self._capture_only or self._control_target() != scope.target
+                or self.action_capabilities != scope.capabilities or self._geometry != scope.geometry
+                or self._capture_region != scope.region
+                or self._observed_region != region_geometry(scope.geometry, scope.region)):
+            raise RuntimeError("Windows sampling scope changed")
+        self._guard_geometry()
+        self._check_capture_area(scope.geometry)
+        relevant_keys = tuple(SPECIAL[k] if k in SPECIAL else ord(k.upper())
+                              for k in scope.capabilities.keys)
+        if any(self.user.GetAsyncKeyState(vk) & 0x8000 for vk in (1, 2, 4, 5, 6, *relevant_keys)):
+            raise RuntimeError("Relevant Windows input is physically held")
+        self._check()
+
     def dispatch_diagnostics(self):
         row=getattr(self,"_dispatch_diagnostics",None)
         return dict(row) if row is not None else None
@@ -245,6 +287,9 @@ class WindowsGame:
             self._stopped.set()
             raise
         row["accepted_events"]+=1
+        source = getattr(self, "_control_receipts", None)
+        if source is not None:
+            source.accepted_event(event)
 
     def _key_event(self,vk,scan,flags,extra):
         self._send(win_input.keyboard(vk,flags))
@@ -361,6 +406,13 @@ class WindowsGame:
                 raise
 
     def act(self, action):
+        source = getattr(self, "_control_receipts", None)
+        if source is None:
+            return self._act(action)
+        with source.track(action):
+            return self._act(action)
+
+    def _act(self, action):
         self._dispatch_diagnostics=dict(backend="sendinput",attempted_events=0,accepted_events=0,
                                         rejected_events=0,cursor_verified_moves=0,completed=False,
                                         game_delivery_verified=False)
