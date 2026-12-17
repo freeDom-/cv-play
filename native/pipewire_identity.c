@@ -1,4 +1,4 @@
-/* Experimental registry and single-frame probe, isolated fixture only.
+/* Experimental registry and bounded-frame probe, isolated fixture only.
  * The caller supplies an already-connected socket and the expected identity.
  * No connection by name, node selection by name, or fallback.
  */
@@ -21,6 +21,7 @@
 #define STRIDE (WIDTH * 4u)
 #define PADDED_STRIDE (STRIDE + 64u)
 #define FIXTURE_OFFSET 64u
+#define MAX_FRAMES 3u
 
 struct probe {
     struct pw_main_loop *loop;
@@ -32,7 +33,8 @@ struct probe {
     struct pw_stream *stream;
     uint32_t link_id;
     int frame_mode, format_ok, frame_seen, link_seen, stream_started;
-    uint64_t digest;
+    uint64_t digests[MAX_FRAMES];
+    unsigned frame_count, frame_limit;
     enum spa_video_format pixel_format;
     uint32_t stride;
     uint32_t expected_offset;
@@ -178,7 +180,7 @@ static void frame_process(void *userdata)
     struct spa_buffer *buf = b->buffer;
     /* A buffer may arrive before the link announcement. Drop it without
      * inspecting pixels; a subsequent buffer needs confirmed identity. */
-    if (!p->frame_seen && !p->invalid && p->format_ok && p->link_seen) {
+    if (p->frame_count < p->frame_limit && !p->invalid && p->format_ok && p->link_seen) {
         if (!buf || buf->n_datas != 1) {
             p->invalid = 1;
         } else {
@@ -204,13 +206,15 @@ static void frame_process(void *userdata)
                                 hash *= UINT64_C(1099511628211);
                             }
                         }
-                    p->digest = hash;
-                    p->frame_seen = 1;
-                    /* Recheck queued registry removals before success. */
-                    p->synced = 0;
-                    p->seq = pw_core_sync(p->core, PW_ID_CORE, 0);
-                    if (p->seq < 0)
-                        p->invalid = 1;
+                    p->digests[p->frame_count++] = hash;
+                    if (p->frame_count == p->frame_limit) {
+                        p->frame_seen = 1;
+                        /* Recheck queued registry removals before publishing any evidence. */
+                        p->synced = 0;
+                        p->seq = pw_core_sync(p->core, PW_ID_CORE, 0);
+                        if (p->seq < 0)
+                            p->invalid = 1;
+                    }
                 }
             }
         }
@@ -268,7 +272,7 @@ static int capture_frame(struct probe *p)
 int main(int argc, char **argv)
 {
     uint64_t fd, node, serial;
-    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded") && strcmp(argv[4], "--frame-offset")))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
+    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded") && strcmp(argv[4], "--frame-offset") && strcmp(argv[4], "--frames-three")))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
         !parse_uint(argv[2], UINT32_MAX-1, &node) || !node ||
         !parse_uint(argv[3], UINT64_MAX, &serial) || !serial)
         return 2;
@@ -276,7 +280,8 @@ int main(int argc, char **argv)
         .pixel_format = argc == 5 && !strcmp(argv[4], "--frame-bgrx")
             ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx,
         .stride = argc == 5 && !strcmp(argv[4], "--frame-padded") ? PADDED_STRIDE : STRIDE,
-        .expected_offset = argc == 5 && !strcmp(argv[4], "--frame-offset") ? FIXTURE_OFFSET : 0 };
+        .expected_offset = argc == 5 && !strcmp(argv[4], "--frame-offset") ? FIXTURE_OFFSET : 0,
+        .frame_limit = argc == 5 && !strcmp(argv[4], "--frames-three") ? MAX_FRAMES : 1u };
     struct pw_context *context = NULL;
     struct pw_core *core = NULL;
     struct pw_registry *registry = NULL;
@@ -325,9 +330,10 @@ cleanup:
         close((int)fd);
     pw_deinit();
     if (result == 0) {
-        if (p.frame_mode)
-            printf("frame %u %u %016" PRIx64 "\n", WIDTH, HEIGHT, p.digest);
-        else
+        if (p.frame_mode) {
+            for (unsigned i = 0; i < p.frame_count; i++)
+                printf("frame %u %u %016" PRIx64 "\n", WIDTH, HEIGHT, p.digests[i]);
+        } else
             puts("verified");
     }
     return result;
