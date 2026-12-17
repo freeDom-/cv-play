@@ -115,7 +115,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -161,6 +161,13 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= 20):
             raise ValueError("Invalid hybrid limits")
         caps = capabilities_for(env)
+        if paired_control_probe is not None:
+            from .paired_control_sampling import SamplingAborted
+            from .windows_control_probe import FirstWindowsControlProbe
+            if (type(paired_control_probe) is not FirstWindowsControlProbe or paired_control_probe._env is not env
+                    or session_mode != "explore" or local_policy is None or max_actions != 1
+                    or max_requests or skills or objective is not None or recording is None or caps.extended):
+                raise ValueError("Paired control probe requires an existing single-action tap exploration")
         if expected_capabilities is not None and caps != expected_capabilities:
             raise ValueError("Hybrid capability scope changed")
         if objective is not None and recording is None:
@@ -226,6 +233,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         monitor_interval=reasoning_capture_ms if not skills and local_policy is None else 0
         next_monitor=0.
         previous_monitor_digest=None
+        initial_digest=None
         if recording is not None:
             recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
@@ -298,6 +306,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             if preview is not None:
                 preview(frame.observation,generation)
             if ticks == 1 and recording is not None:
+                initial_digest=frame.digest
                 capture=getattr(env,"capture_diagnostics",lambda:None)()
                 recording.event("initial_observation",frame=recording.frame(frame.observation),
                                 geometry=frame.observation.geometry,terminal=False,terminal_source="unknown",
@@ -373,6 +382,20 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
                         caps.authorize(candidate.action)
+                        if paired_control_probe is not None:
+                            stage="paired_control_prepare"
+                            try:
+                                prepared = paired_control_probe.prepare(check.observation, initial_digest, stopping)
+                            except SamplingAborted:
+                                stop="paired control probe withheld action"
+                                break
+                            check = mailbox.publish(prepared)
+                            reason,validation=mismatch(candidate,check,reasoning=False)
+                            if reason:
+                                stale+=1
+                                stale_reasons[reason]+=1
+                                stop="paired control probe withheld stale action"
+                                break
                         # Avoid starting a request record when the session is
                         # already finished; still recheck after recording I/O.
                         if stopping():
@@ -388,6 +411,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
                         ended=stopping()
+                        if not ended and paired_control_probe is not None:
+                            paired_control_probe.verify_before_dispatch()
+                            ended=stopping()
                         refusal=("cancelled" if latched else "deadline") if ended else (
                             "proposal_age" if not fresh(candidate.frame,reasoning=local is None) else
                             "capture_age" if not fresh(check) else None)
@@ -399,6 +425,11 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             stage="dispatch"
                             try:
                                 outcome = telemetry.timed("dispatch",lambda:env.act(candidate.action))
+                                if paired_control_probe is not None:
+                                    try:
+                                        paired_control_probe.finish(candidate.action)
+                                    except SamplingAborted:
+                                        pass  # The existing action still needs its ordinary result.
                             finally:
                                 dispatch=getattr(env,"dispatch_diagnostics",lambda:None)()
                                 if dispatch is not None:
@@ -439,6 +470,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                                 learning_staged=reward_policy is not None and not reward_policy.frozen and outcome.reward is not None,
                                                 frame_changed=check.digest!=after.digest,visual_causal=False,
                                                 geometry=after.geometry)
+                                if paired_control_probe is not None:
+                                    stage="paired_control_record"
+                                    paired_control_probe.record(recording,generation-1)
                                 telemetry.effect(check.observation,after)
                                 if model_history:
                                     changed=check.digest!=after.digest
@@ -497,6 +531,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
                     reward=reward if known else None,stop=stop,
                     elapsed_seconds=time.monotonic()-start,promotion=False,session_telemetry=telemetry.describe(),
+                    **({"paired_control_probe":paired_control_probe.status} if paired_control_probe is not None else {}),
                     **({"reasoning_wait_skips":reasoning_wait_skips} if monitor_interval else {}),
                     **({"native_dispatch":native_dispatch} if native_dispatch is not None else {}),
                     **({"model_abstentions":abstentions,"fallback_requests":fallback_requests,"repeat_refusals":repeat_refusals,
