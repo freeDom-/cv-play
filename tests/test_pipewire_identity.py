@@ -47,7 +47,9 @@ def isolated(tmp_path,request):
         env["DBUS_SESSION_BUS_ADDRESS"]=os.environ["DBUS_SESSION_BUS_ADDRESS"]
     helper=tmp_path/"identity"
     source=tmp_path/"source"
-    compile_helper("native/pipewire_identity.c",helper,defines=("-DCVPLAY_TEST_MIDBATCH=1",))
+    mode=getattr(request,"param",False)
+    defines=("-DCVPLAY_TEST_MIDBATCH=1",) if mode=="midbatch" else ()
+    compile_helper("native/pipewire_identity.c",helper,defines=defines)
     compile_helper("tests/fixtures/pipewire_video_source.c",source)
     sockpath=runtime/"pipewire-0"
     with (tmp_path/"daemon.log").open("wb") as daemon_log, (tmp_path/"source.log").open("wb") as source_log:
@@ -58,7 +60,8 @@ def isolated(tmp_path,request):
             while not sockpath.is_socket() and daemon.poll() is None and time.monotonic()<end:
                 time.sleep(.025)
             assert sockpath.is_socket() and daemon.poll() is None,(tmp_path/"daemon.log").read_text(errors="replace")
-            mode=getattr(request,'param',False)
+            if mode=="midbatch":
+                mode="changing"
             command=[str(source)]+(["--frames-"+mode] if mode in ("bgrx","padded","short","offset","bad-offset","bad-stride","changing","changing-fault") else ["--frames"] if mode else [])
             producer=subprocess.Popen(command,env=env,stdout=source_log,stderr=subprocess.STDOUT)
             end=time.monotonic()+10
@@ -299,7 +302,7 @@ def test_incomplete_three_frame_batch_refuses_all_evidence(isolated):
         consumer.communicate(timeout=3)
 
 
-@pytest.mark.parametrize("isolated",["changing"],indirect=True)
+@pytest.mark.parametrize("isolated",["midbatch"],indirect=True)
 @pytest.mark.parametrize("loss",["source","link"])
 def test_midbatch_invalidation_after_admitted_frame(isolated,loss,tmp_path):
     _,_,env,_,_,producer=isolated
