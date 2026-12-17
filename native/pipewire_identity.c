@@ -35,6 +35,7 @@ struct probe {
     int frame_mode, format_ok, frame_seen, link_seen, stream_started;
     uint64_t digests[MAX_FRAMES];
     unsigned frame_count, frame_limit;
+    int hold_after_first;
     enum spa_video_format pixel_format;
     uint32_t stride;
     uint32_t expected_offset;
@@ -178,9 +179,11 @@ static void frame_process(void *userdata)
     if (!b)
         return;
     struct spa_buffer *buf = b->buffer;
+    int reached_barrier = 0;
     /* A buffer may arrive before the link announcement. Drop it without
      * inspecting pixels; a subsequent buffer needs confirmed identity. */
-    if (p->frame_count < p->frame_limit && !p->invalid && p->format_ok && p->link_seen) {
+    if (p->frame_count < p->frame_limit && !p->invalid && p->format_ok && p->link_seen &&
+            !(p->hold_after_first && p->frame_count != 0)) {
         if (!buf || buf->n_datas != 1) {
             p->invalid = 1;
         } else {
@@ -207,6 +210,8 @@ static void frame_process(void *userdata)
                             }
                         }
                     p->digests[p->frame_count++] = hash;
+                    if (p->hold_after_first && p->frame_count == 1)
+                        reached_barrier = 1;
                     if (p->frame_count == p->frame_limit) {
                         p->frame_seen = 1;
                         /* Recheck queued registry removals before publishing any evidence. */
@@ -223,6 +228,13 @@ static void frame_process(void *userdata)
         p->invalid = 1;
     if (p->invalid)
         pw_main_loop_quit(p->loop);
+    else if (reached_barrier) {
+        /* Fixture rendezvous only: the first buffer has been returned.
+         * Leave the loop active to receive real registry/stream events,
+         * but admit no further frames. No digest is disclosed. */
+        fputs("fixture: first frame admitted\n", stderr);
+        fflush(stderr);
+    }
 }
 
 static int capture_frame(struct probe *p)
@@ -269,10 +281,20 @@ static int capture_frame(struct probe *p)
     return result;
 }
 
+static int hold_mode(const char *arg)
+{
+#ifdef CVPLAY_TEST_MIDBATCH
+    return !strcmp(arg, "--frames-three-hold");
+#else
+    (void)arg;
+    return 0;
+#endif
+}
+
 int main(int argc, char **argv)
 {
     uint64_t fd, node, serial;
-    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded") && strcmp(argv[4], "--frame-offset") && strcmp(argv[4], "--frames-three")))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
+    if ((argc != 4 && (argc != 5 || (strcmp(argv[4], "--frame") && strcmp(argv[4], "--frame-bgrx") && strcmp(argv[4], "--frame-padded") && strcmp(argv[4], "--frame-offset") && strcmp(argv[4], "--frames-three") && !hold_mode(argv[4])))) || !parse_uint(argv[1], INT_MAX, &fd) || fd < 3 ||
         !parse_uint(argv[2], UINT32_MAX-1, &node) || !node ||
         !parse_uint(argv[3], UINT64_MAX, &serial) || !serial)
         return 2;
@@ -281,7 +303,8 @@ int main(int argc, char **argv)
             ? SPA_VIDEO_FORMAT_BGRx : SPA_VIDEO_FORMAT_RGBx,
         .stride = argc == 5 && !strcmp(argv[4], "--frame-padded") ? PADDED_STRIDE : STRIDE,
         .expected_offset = argc == 5 && !strcmp(argv[4], "--frame-offset") ? FIXTURE_OFFSET : 0,
-        .frame_limit = argc == 5 && !strcmp(argv[4], "--frames-three") ? MAX_FRAMES : 1u };
+        .frame_limit = argc == 5 && (!strcmp(argv[4], "--frames-three") || hold_mode(argv[4])) ? MAX_FRAMES : 1u,
+        .hold_after_first = argc == 5 && hold_mode(argv[4]) };
     struct pw_context *context = NULL;
     struct pw_core *core = NULL;
     struct pw_registry *registry = NULL;
