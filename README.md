@@ -1,6 +1,6 @@
 # cv-play
 
-Visual-first game learning and playing framework. Version 0.25.0 extends native Linux/X11 Live gameplay to verified single-frame managed clients and adds interactive qualification, readiness checks and display geometry evidence. This is a research preview, not universal autonomous game mastery.
+Visual-first game learning and playing framework. Version 0.26.0 adds experimental Wayland portal feasibility diagnostics, isolated PipeWire capture qualification and simpler Live Play authorization. Production Wayland gameplay remains disabled. This is a research preview, not universal autonomous game mastery.
 
 ## Quick start
 
