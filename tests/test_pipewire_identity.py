@@ -330,3 +330,11 @@ def test_midbatch_invalidation_after_admitted_frame(isolated,loss,tmp_path):
         finally:
             terminate(consumer)
             consumer.communicate(timeout=3)
+
+
+def test_midbatch_rendezvous_not_available_in_normal_build(tmp_path):
+    helper=tmp_path/"normal-identity"
+    compile_helper("native/pipewire_identity.c",helper)
+    result=subprocess.run([str(helper),"3","1","1","--frames-three-hold"],
+                          capture_output=True,timeout=5)
+    assert result.returncode==2 and not result.stdout
