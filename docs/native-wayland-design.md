@@ -402,3 +402,21 @@ truncating subsequent chunks; the entire batch must refuse without output.
 This tests bounded acquisition, not frame age, reliable producer sequence,
 continuous desktop identity, portal capture or input. Mid-batch source/link
 loss and timestamp/freshness qualification remain separate work.
+
+
+## Mid-batch source and link invalidation
+
+The isolated native test build enables `CVPLAY_TEST_MIDBATCH`, adding
+`--frames-three-hold`. The worker accepts one valid buffer, returns it,
+then emits a fixed acknowledgement to stderr (no digest or pixels).
+It holds further frame admission while the real PipeWire event loop
+continues running. Tests wait for that acknowledgement before removing
+the exact producer or unlinking the exact ports; the worker must exit
+with refusal and empty stdout within the parent deadline, rather than
+being killed by the timeout. The link-only case keeps the producer alive.
+A separate normal-build test verifies the rendezvous option is rejected
+without the compile-time flag. The barrier deliberately cannot complete
+a successful batch; normal three-frame and single-frame modes retain
+existing behavior. These cases prove mid-batch fail-closed behavior on
+source/link loss, not which individual PipeWire invalidation callback
+arrived first. Freshness, live compositor capture and input remain separate.
