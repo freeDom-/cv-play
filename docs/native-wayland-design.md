@@ -356,3 +356,17 @@ The portal worker still requests RGBx only. No desktop capture, variable
 stride, DMA-BUF, input, or production profile is enabled. Actual compositor
 consent and pixel acquisition remain unqualified; padded-stride and further
 format/size validation can proceed in the isolated fixture in parallel.
+
+
+## Isolated padded-row qualification
+
+The fixture-only `--frame-padded` mode requests RGBx 320x240 with an exact
+1344-byte positive stride (1280 visible bytes plus 64 padding bytes). The
+producer fills padding with a nonzero sentinel. The canonical checksum
+walks visible pixels row by row and excludes padding and the fourth
+channel. The same independently computed RGB oracle must match the tightly
+packed modes. A deliberately truncated padded chunk must fail without
+checksum evidence. The helper validates the exact negotiated stride,
+chunk length, mapped bounds and existing stream identity before reading.
+No arbitrary stride, negative stride, dynamic dimensions or production
+capture is introduced; the portal worker remains tightly packed RGBx.
