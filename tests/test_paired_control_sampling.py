@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from cvplay.actions import ActionCapabilities
+from cvplay.actions import ActionCapabilities, ExtendedAction
 from cvplay.core import Action, Observation
 from cvplay.paired_control_sampling import (
     ObservationGate, PairedSampler, ReleaseReceipt, SamplingAborted, SamplingScope,
@@ -35,7 +35,7 @@ class Source:
     def __init__(self):
         self.clock = Clock()
         self.scope = SamplingScope("windows", "fixture", "a"*64, "b"*64, 4, "png-v1",
-                                   ActionCapabilities(("a",)), (5, 5, 25, 25))
+                                   ActionCapabilities(("a",), ("hold",)), (5, 5, 25, 25))
         self.state = ObservationGate(self.scope, 8, True)
         self.before = pixels("red")
         self.after = pixels("green")
@@ -44,7 +44,7 @@ class Source:
         self.on_observe = None
         self.sampler = PairedSampler(self.observe, self.gate, opt_in=True,
                                      clock=self.clock, wait=self.clock.step)
-        self.schedule = Schedule((50, 105))
+        self.schedule = Schedule((125, 185))
         self.history = "c"*64
 
     def gate(self):
@@ -60,12 +60,13 @@ class Source:
     def anchor(self):
         return self.sampler.anchor(self.scope, self.history)
 
-    def dispatch_outside_sampler(self, key="a"):
+    def dispatch_outside_sampler(self, key="a", duration=.03):
         started = self.clock.now
-        self.clock.step(.03)
+        self.clock.step(duration)
         self.state = replace(self.state, input_generation=self.state.input_generation+1)
         self.changed = True
-        return ReleaseReceipt(self.scope, self.state.input_generation, Action(key), started, self.clock.now)
+        action = Action(key) if duration <= .03 else ExtendedAction("hold", keys=(key,), duration_ms=round(duration*1000))
+        return ReleaseReceipt(self.scope, self.state.input_generation, action, started, self.clock.now)
 
 
 class TestPairedControlSampling(unittest.TestCase):
@@ -81,7 +82,7 @@ class TestPairedControlSampling(unittest.TestCase):
 
     def test_separate_arms_use_measured_capture_times(self):
         src = Source()
-        passive = src.sampler.passive(src.anchor(), src.schedule)
+        passive = src.sampler.passive(src.anchor(), src.schedule, sham_release_ms=32)
         assert not src.changed and src.state.input_generation == 8
         anchor = src.anchor()
         receipt = src.dispatch_outside_sampler()
@@ -90,10 +91,10 @@ class TestPairedControlSampling(unittest.TestCase):
         assert match_windows(active, passive) == (active, passive)
         assert all(t.frame == passive.anchor.frame for t in passive.samples)
         assert all(t.frame != active.anchor.frame for t in active.samples)
-        assert passive.started_at != active.started_at
-        assert active.started_at == receipt.released_at
-        assert [round(t.elapsed_ms) for t in passive.samples] == [52, 107]
-        assert [round(t.elapsed_ms) for t in active.samples] == [57, 112]
+        assert passive.boundary_at != active.boundary_at
+        assert active.boundary_at == receipt.released_at
+        assert [round(t.elapsed_ms) for t in passive.samples] == [127, 187]
+        assert [round(t.elapsed_ms) for t in active.samples] == [132, 192]
         assert all(t.frame == t.observation.digest for t in active.samples)
 
     def test_passive_interrupts_for_input_scope_and_stop_while_waiting(self):
@@ -107,12 +108,12 @@ class TestPairedControlSampling(unittest.TestCase):
                 anchor = src.anchor()
                 src.clock.on_wait = lambda: setattr(src, "state", replace(src.state, **changed))
                 with self.assertRaisesRegex(SamplingAborted, reason):
-                    src.sampler.passive(anchor, src.schedule)
+                    src.sampler.passive(anchor, src.schedule, sham_release_ms=32)
         src = Source()
         anchor = src.anchor()
         src.clock.on_wait = lambda: setattr(src, "state", replace(src.state, scope=replace(src.scope, revision=5)))
         with self.assertRaisesRegex(SamplingAborted, "scope or revision"):
-            src.sampler.passive(anchor, src.schedule)
+            src.sampler.passive(anchor, src.schedule, sham_release_ms=32)
 
     def test_mid_capture_change_cannot_release_partial_window(self):
         src = Source()
@@ -124,7 +125,7 @@ class TestPairedControlSampling(unittest.TestCase):
 
         src.on_observe = during_capture
         with self.assertRaisesRegex(SamplingAborted, "scope or revision"):
-            src.sampler.passive(anchor, src.schedule)
+            src.sampler.passive(anchor, src.schedule, sham_release_ms=32)
 
     def test_stale_frame_or_wrong_geometry_aborts(self):
         for delta, geometry in ((-.001, (5, 5, 25, 25)), (.001, (5, 5, 26, 25))):
@@ -139,19 +140,19 @@ class TestPairedControlSampling(unittest.TestCase):
 
                 src.on_observe = capture
                 with self.assertRaisesRegex(SamplingAborted, "stale or outside"):
-                    src.sampler.passive(anchor, src.schedule)
+                    src.sampler.passive(anchor, src.schedule, sham_release_ms=32)
 
     def test_missed_deadline_and_frozen_clock_aborts(self):
         src = Source()
         anchor = src.anchor()
         src.lag = .030
         with self.assertRaisesRegex(SamplingAborted, "missed its scheduled"):
-            src.sampler.passive(anchor, src.schedule)
+            src.sampler.passive(anchor, src.schedule, sham_release_ms=32)
         src = Source()
         sampler = PairedSampler(src.observe, src.gate, opt_in=True,
                                 clock=src.clock, wait=lambda _: None)
         with self.assertRaisesRegex(SamplingAborted, "did not advance"):
-            sampler.passive(sampler.anchor(src.scope, src.history), src.schedule)
+            sampler.passive(sampler.anchor(src.scope, src.history), src.schedule, sham_release_ms=32)
 
     def test_active_requires_fresh_authorized_release_and_exact_generation(self):
         src = Source()
@@ -169,13 +170,13 @@ class TestPairedControlSampling(unittest.TestCase):
 
     def test_pair_refuses_shared_anchor_unknown_context_and_timing(self):
         src = Source()
+        passive = src.sampler.passive(src.anchor(), src.schedule, sham_release_ms=32)
         anchor = src.anchor()
-        passive = src.sampler.passive(anchor, src.schedule)
         active = src.sampler.active(anchor, src.schedule, src.dispatch_outside_sampler())
         with self.assertRaisesRegex(ValueError, "non-overlapping"):
-            match_windows(active, passive)
+            match_windows(replace(active, anchor=passive.anchor), passive)
         src = Source()
-        passive = src.sampler.passive(src.anchor(), src.schedule)
+        passive = src.sampler.passive(src.anchor(), src.schedule, sham_release_ms=32)
         src.history = "d"*64
         anchor = src.anchor()
         active = src.sampler.active(anchor, src.schedule, src.dispatch_outside_sampler())
@@ -183,7 +184,7 @@ class TestPairedControlSampling(unittest.TestCase):
             match_windows(active, passive)
         other = Source()
         with self.assertRaisesRegex(ValueError, "pre-trial anchor"):
-            other.sampler.passive(anchor, other.schedule)
+            other.sampler.passive(anchor, other.schedule, sham_release_ms=32)
 
     def test_capture_size_is_native_crop_not_png_dimensions(self):
         src = Source()
@@ -195,9 +196,49 @@ class TestPairedControlSampling(unittest.TestCase):
         anchor = src.anchor()
         src.lag = .2
         with self.assertRaisesRegex(SamplingAborted, "stale or outside"):
-            src.sampler.passive(anchor, src.schedule)
+            src.sampler.passive(anchor, src.schedule, sham_release_ms=32)
         src = Source()
         anchor = src.anchor()
         with patch("cvplay.paired_control_sampling._MAX_WINDOW_BYTES", len(src.before)*2):
             with self.assertRaisesRegex(SamplingAborted, "frame budget"):
-                src.sampler.passive(anchor, src.schedule)
+                src.sampler.passive(anchor, src.schedule, sham_release_ms=32)
+
+    def test_long_hold_and_passive_visit_same_animation_phase(self):
+        src = Source()
+        schedule = Schedule((560, 620))
+        animation_zero = src.clock.now
+
+        def animated():
+            stamp = src.clock.now
+            src.clock.step(.002)
+            return Observation(src.after if stamp-animation_zero >= .3 else src.before,
+                               stamp, src.scope.geometry)
+
+        src.on_observe = animated
+        anchor = src.anchor()
+        receipt = src.dispatch_outside_sampler(duration=.5)
+        active = src.sampler.active(anchor, schedule, receipt)
+        animation_zero = src.clock.now
+        baseline = src.anchor()
+        unmatched = src.sampler.passive(baseline, schedule, sham_release_ms=30)
+        with self.assertRaisesRegex(ValueError, "elapsed time"):
+            match_windows(active, unmatched)
+        animation_zero = src.clock.now
+        baseline = src.anchor()
+        matched = src.sampler.passive(baseline, schedule, sham_release_ms=502)
+        assert match_windows(active, matched) == (active, matched)
+        assert [s.frame for s in active.samples] == [s.frame for s in matched.samples]
+        assert [round(s.elapsed_ms) for s in matched.samples] == [560, 620]
+
+    def test_native_pre_grab_timestamp_does_not_hide_slow_acquisition(self):
+        src = Source()
+        anchor = src.anchor()
+
+        def slow_native_grab():
+            stamp = src.clock.now
+            src.clock.step(.100)
+            return Observation(src.before, stamp, src.scope.geometry)
+
+        src.on_observe = slow_native_grab
+        with self.assertRaisesRegex(SamplingAborted, "acquisition missed"):
+            src.sampler.passive(anchor, src.schedule, sham_release_ms=32)

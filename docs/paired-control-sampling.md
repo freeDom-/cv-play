@@ -15,7 +15,8 @@ configuration changes; never reuse an old revision when restoring settings.
 Use an already validated exact visual history, not a guessed alias.
 
 For a **passive** window, take a fresh anchor with an idle broker and explicitly
-call `passive` without any dispatch. For an **active** window, take a new fresh
+call `passive` with an explicit sham release offset and without any dispatch.
+For an **active** window, take a new fresh
 anchor before dispatch and only call `active` after the existing broker
 returns one verified action release. That receipt must identify the same
 scope, exactly the next input generation, authorized action, and actual start
@@ -25,12 +26,21 @@ release, and latch stop; observing unchanged pixels does not prove that no
 input was attempted. The sampler does not observe out-of-band operator input,
 so a supervised producer must prevent uncontrolled input during the window.
 
-Use the same bounded schedule for both windows. The active clock starts at
-release; the passive clock starts at the explicit, checked no-action boundary.
-Each frame must actually be taken in its scheduled slot; both the actual
-capture time and measured elapsed time are retained alongside frame identity and
-bytes. Timing misses, stale samples, an input-generation change, a scope or
-revision change, lost authorization or stop abort the window instead of
+Both windows use absolute elapsed offsets from their own pre-observation
+acquisition start, not from release. The passive window waits, polling stop
+and scope guards, through a sham release interval comparable to the measured
+active release offset (for example
+`1000*(active.boundary_at-active.anchor.capture_started_at)`). Both must leave
+at least 25 ms to settle before the first sample. A long hold therefore cannot
+place the active arm systematically later in a game's animation than the
+passive arm.
+
+Native `Observation.captured_at` may be assigned before the grab completes.
+The sampler retains actual capture timestamps and the acquisition callback
+brackets for the anchor and samples, and requires the entire sample bracket
+to fit its slot. Pair matching accounts for both pre-frame and sample timing
+uncertainty. Timing misses, stale samples, an input-generation change, a scope
+or revision change, lost authorization or stop abort the window instead of
 substituting or returning partial evidence. The sampler collects at most eight
 observations and retains at most 32 MiB (including the anchor) per window. It
 polls the broker while waiting, but cannot interrupt a blocking capture; the

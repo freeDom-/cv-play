@@ -16,6 +16,7 @@ _MAX_CAPTURE_AGE = 0.125
 _MAX_ANCHOR_AGE = 0.250
 _MAX_ACTION_DURATION = 1.500
 _POLL = 0.020
+_MIN_SETTLE = 0.025
 _EPSILON = 1e-8
 _MAX_WINDOW_BYTES = 32 * 1024 * 1024
 
@@ -86,7 +87,7 @@ class Schedule:
     tolerance_ms: int = 20
 
     def __post_init__(self):
-        # The offsets mirror the settled-control ledger's bounded schedule.
+        # Offsets are measured from the pre-observation acquisition start.
         if (type(self.offsets_ms) is not tuple or not 2 <= len(self.offsets_ms) <= 8
                 or any(type(n) is not int or not 25 <= n <= 5000 for n in self.offsets_ms)
                 or any(a >= b for a, b in zip(self.offsets_ms, self.offsets_ms[1:]))
@@ -111,7 +112,8 @@ class Anchor:
     gate: ObservationGate
     history: str
     frame: str
-    captured_at: float
+    capture_started_at: float
+    capture_finished_at: float
     ready_at: float
     observation: Observation = field(repr=False)
     sampler: object = field(repr=False, compare=False)
@@ -120,7 +122,8 @@ class Anchor:
 @dataclass(frozen=True)
 class TimedSample:
     frame: str
-    captured_at: float
+    capture_started_at: float
+    capture_finished_at: float
     elapsed_ms: float
     observation: Observation = field(repr=False)
 
@@ -131,7 +134,7 @@ class Window:
     anchor: Anchor
     schedule: Schedule
     generation: int
-    started_at: float
+    boundary_at: float
     completed_at: float
     samples: tuple[TimedSample, ...]
     release: ReleaseReceipt | None
@@ -174,32 +177,42 @@ class PairedSampler:
         self._check(scope, generation)
         started = self._now()
         obs = self._observe()
+        finished = self._now()
         self._check(scope, generation)
         now = self._now()
         if (type(obs) is not Observation or type(obs.png) is not bytes
                 or not 1 <= len(obs.png) <= MAX_FRAME_BYTES or obs.geometry != scope.geometry
-                or not _stamp(obs.captured_at) or not started <= obs.captured_at <= now
+                or not _stamp(obs.captured_at) or not started <= obs.captured_at <= finished
                 or now-started > _MAX_CAPTURE_AGE):
             raise SamplingAborted("Observation is stale or outside the verified geometry")
-        return obs, now
+        return obs, started, finished, now
 
     def anchor(self, scope, history):
         """Take a fresh pre-trial frame while the trusted broker is idle."""
         if type(scope) is not SamplingScope or not _valid(history, _HEX):
             raise ValueError("Expected a verified sampling scope and exact history")
         state = self._check(scope)
-        obs, ready = self._observe_checked(scope, state.input_generation)
-        return Anchor(state, history, obs.digest, obs.captured_at, ready, obs, self._identity)
+        obs, started, finished, ready = self._observe_checked(scope, state.input_generation)
+        return Anchor(state, history, obs.digest, started, finished, ready, obs, self._identity)
 
-    def passive(self, anchor, schedule):
-        """Open an explicit no-action window at the same idle input generation."""
+    def passive(self, anchor, schedule, *, sham_release_ms):
+        """Wait without any dispatch through the declared sham release boundary."""
         self._arguments(anchor, schedule)
+        if (type(sham_release_ms) not in (int, float)
+                or not math.isfinite(sham_release_ms) or not 0 <= sham_release_ms <= 2000):
+            raise ValueError("Invalid passive sham release timing")
         scope, generation = anchor.gate.scope, anchor.gate.input_generation
         self._check(scope, generation)
-        start = self._now()
-        if not anchor.ready_at <= start <= anchor.ready_at+_MAX_ANCHOR_AGE:
-            raise SamplingAborted("Passive anchor is no longer fresh")
-        return self._sample(anchor, schedule, start, generation, release=None)
+        started = self._now()
+        due = anchor.capture_started_at+sham_release_ms/1000
+        if not anchor.ready_at <= started <= anchor.ready_at+_MAX_ANCHOR_AGE or started > due+_EPSILON:
+            raise SamplingAborted("Passive anchor or sham interval was missed")
+        first_slot = anchor.capture_started_at+schedule.offsets_ms[0]/1000
+        if due+_MIN_SETTLE > first_slot+_EPSILON:
+            raise SamplingAborted("Sham release leaves insufficient settle time")
+        boundary = self._wait_until(scope, generation, due,
+                                    min(due+schedule.tolerance_ms/1000, first_slot-_MIN_SETTLE))
+        return self._sample(anchor, schedule, boundary, generation, release=None)
 
     def active(self, anchor, schedule, receipt):
         """Observe after a separately authorized and released broker action."""
@@ -223,37 +236,52 @@ class PairedSampler:
                 or anchor.sampler is not self._identity):
             raise ValueError("Expected a pre-trial anchor and a bounded schedule")
 
-    def _sample(self, anchor, schedule, start, generation, release):
+    def _wait_until(self, scope, generation, due, latest):
+        while True:
+            self._check(scope, generation)
+            now = self._now()
+            if now > latest+_EPSILON:
+                raise SamplingAborted("Missed control sample deadline")
+            if now >= due:
+                return now
+            self._wait(min(_POLL, due-now))
+            if self._now() <= now:
+                raise SamplingAborted("Sampling clock did not advance")
+
+    def _sample(self, anchor, schedule, boundary, generation, release):
         scope = anchor.gate.scope
         samples = []
-        previous = start
+        origin = anchor.capture_started_at
+        previous = boundary
         remaining_bytes = _MAX_WINDOW_BYTES-len(anchor.observation.png)
+        if boundary+_MIN_SETTLE > origin+schedule.offsets_ms[0]/1000+_EPSILON:
+            raise SamplingAborted("Release leaves insufficient settle time")
         for offset in schedule.offsets_ms:
-            due = start+offset/1000
+            due = origin+offset/1000
             latest = due+schedule.tolerance_ms/1000
-            while True:
-                self._check(scope, generation)
-                now = self._now()
-                if now > latest+_EPSILON:
-                    raise SamplingAborted("Missed control sample deadline")
-                if now >= due:
-                    break
-                self._wait(min(_POLL, due-now))
-                if self._now() <= now:
-                    raise SamplingAborted("Sampling clock did not advance")
-            obs, _ = self._observe_checked(scope, generation)
-            captured = obs.captured_at
-            if not due <= captured <= latest+_EPSILON or captured <= previous:
-                raise SamplingAborted("Capture timestamp missed its scheduled window")
+            self._wait_until(scope, generation, due, latest)
+            obs, started, finished, _ = self._observe_checked(scope, generation)
+            if not due <= started <= finished <= latest+_EPSILON or started <= previous:
+                raise SamplingAborted("Capture acquisition missed its scheduled window")
             remaining_bytes -= len(obs.png)
             if remaining_bytes < 0:
                 raise SamplingAborted("Control sampling frame budget exceeded")
-            samples.append(TimedSample(obs.digest, captured, (captured-start)*1000, obs))
-            previous = captured
+            samples.append(TimedSample(obs.digest, started, finished, (obs.captured_at-origin)*1000, obs))
+            previous = finished
         self._check(scope, generation)
         completed = self._now()
         return Window("active" if release is not None else "passive", anchor, schedule,
-                      generation, start, completed, tuple(samples), release)
+                      generation, boundary, completed, tuple(samples), release)
+
+
+def _elapsed_bracket(anchor, started, finished):
+    return ((started-anchor.capture_finished_at)*1000, (finished-anchor.capture_started_at)*1000)
+
+
+def _same_phase(left, right, tolerance):
+    # The true pixel acquisition time is only known to be within its bracket.
+    # Require a match for the furthest possible pair, not just the midpoints.
+    return max(abs(left[0]-right[1]), abs(left[1]-right[0])) <= tolerance+_EPSILON
 
 
 def match_windows(active, passive):
@@ -267,13 +295,19 @@ def match_windows(active, passive):
             or active.anchor.frame != passive.anchor.frame or active.anchor.history != passive.anchor.history
             or active.schedule != passive.schedule):
         raise ValueError("Control windows do not match in scope, context or schedule")
-    first, second = sorted((active, passive), key=lambda w: w.anchor.captured_at)
-    if first.completed_at >= second.anchor.captured_at:
+    first, second = sorted((active, passive), key=lambda w: w.anchor.capture_started_at)
+    if first.completed_at > second.anchor.capture_started_at:
         raise ValueError("Control windows must use separate, non-overlapping observations")
+    tolerance = active.schedule.tolerance_ms
     if (len(active.samples) != len(active.schedule.offsets_ms)
             or len(passive.samples) != len(passive.schedule.offsets_ms)
             or first.generation > second.anchor.gate.input_generation
-            or any(abs(a.elapsed_ms-b.elapsed_ms) > active.schedule.tolerance_ms+_EPSILON
+            or not _same_phase(_elapsed_bracket(active.anchor, active.boundary_at, active.boundary_at),
+                               _elapsed_bracket(passive.anchor, passive.boundary_at, passive.boundary_at),
+                               tolerance)
+            or any(not _same_phase(
+                _elapsed_bracket(active.anchor, a.capture_started_at, a.capture_finished_at),
+                _elapsed_bracket(passive.anchor, b.capture_started_at, b.capture_finished_at), tolerance)
                    for a, b in zip(active.samples, passive.samples))):
         raise ValueError("Control windows do not match in input generation or elapsed time")
     return active, passive
