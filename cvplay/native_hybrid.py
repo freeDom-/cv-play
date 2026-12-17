@@ -176,9 +176,9 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 if preview is not None:
                     preview(obs,actions)
             stage="native_scheduler"
-            paired_options = {} if paired_control_probe is None else {
-                "paired_control_probe": FirstWindowsControlProbe(env,profile,paired_control_probe),
-            }
+            probe = (None if paired_control_probe is None else
+                     FirstWindowsControlProbe(env,profile,paired_control_probe))
+            paired_options = {} if probe is None else {"paired_control_probe": probe}
             report = run_hybrid(env,frozen,decide,seconds=seconds,interval_ms=interval_ms,
                                 max_age_ms=max_age_ms,max_actions=max_actions,
                                 max_requests=max_requests if model is not None else 0,
@@ -215,6 +215,11 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 skip_reason=reason,matching_prior_sessions=prior_status["matching_sessions"],
                 profile_prior_sessions=prior_status["profile_sessions"],prior_eligible_keys=prior_status["eligible_keys"],
                 causal=False,reward_inferred=False,promotion=False)
+        if probe is not None:
+            cancel_pending = watchdog_stopped or (stop_event is not None and stop_event.is_set())
+            reason = probe.check_recording_stop(recording,cancelled=cancel_pending)
+            if reason is not None:
+                report.update(stop=reason,paired_control_probe=probe.status)
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
         if memory is not None:
             # Commit only after the terminal recording has been written successfully.

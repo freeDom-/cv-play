@@ -385,7 +385,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         if paired_control_probe is not None:
                             stage="paired_control_prepare"
                             try:
-                                prepared = paired_control_probe.prepare(check.observation, initial_digest, stopping)
+                                prepared = paired_control_probe.prepare(check.observation, initial_digest, stopping, deadline)
                             except SamplingAborted:
                                 stop="paired control probe withheld action"
                                 break
@@ -410,13 +410,15 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                             **({"model_revalidation":validation} if local is None and model_history else {}))
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
-                        ended=stopping()
-                        if not ended and paired_control_probe is not None:
+                        if paired_control_probe is not None and not stopping():
                             paired_control_probe.verify_before_dispatch()
-                            ended=stopping()
-                        refusal=("cancelled" if latched else "deadline") if ended else (
-                            "proposal_age" if not fresh(candidate.frame,reasoning=local is None) else
-                            "capture_age" if not fresh(check) else None)
+
+                        def admission_refusal():
+                            return (("cancelled" if latched else "deadline") if stopping() else
+                                    "proposal_age" if not fresh(candidate.frame,reasoning=local is None) else
+                                    "capture_age" if not fresh(check) else None)
+
+                        refusal = admission_refusal()
                         if refusal is None:
                             now=time.monotonic()
                             dispatch_ages.append((now-(check.observation.captured_at if max_reasoning_age_ms is not None else candidate.frame.observation.captured_at))*1000)
@@ -424,8 +426,21 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                 proposal_ages.append((now-candidate.frame.observation.captured_at)*1000)
                             stage="dispatch"
                             try:
-                                outcome = telemetry.timed("dispatch",lambda:env.act(candidate.action))
-                                if paired_control_probe is not None:
+                                if paired_control_probe is None:
+                                    outcome = telemetry.timed("dispatch",lambda:env.act(candidate.action))
+                                else:
+                                    def require_admission():
+                                        reason = admission_refusal()
+                                        if reason is not None:
+                                            raise DispatchInterrupted(reason)
+
+                                    try:
+                                        with paired_control_probe.check_dispatch(require_admission):
+                                            outcome = telemetry.timed("dispatch",lambda:env.act(candidate.action))
+                                    except DispatchInterrupted as exc:
+                                        recording.event("action_skipped",step=generation,reason="cancelled or stale before dispatch",
+                                                        dispatch_refusal=exc.reason)
+                                        raise
                                     try:
                                         paired_control_probe.finish(candidate.action)
                                     except SamplingAborted:
@@ -473,6 +488,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                 if paired_control_probe is not None:
                                     stage="paired_control_record"
                                     paired_control_probe.record(recording,generation-1)
+                                    stopping()
+                                    paired_control_probe.check_recording_stop(recording,cancelled=latched)
                                 telemetry.effect(check.observation,after)
                                 if model_history:
                                     changed=check.digest!=after.digest
@@ -524,6 +541,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 time.sleep(remaining)
         if ticks >= MAX_TICKS and stop == "deadline" and time.monotonic() < deadline:
             stop = "tick budget"
+        if paired_control_probe is not None:
+            stopping()
+            stop = paired_control_probe.check_recording_stop(recording,cancelled=latched) or stop
         if latched:
             stop = "cancelled"
         report = dict(actions=generation,local_actions=local_actions,

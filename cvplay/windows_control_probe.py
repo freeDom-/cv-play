@@ -1,4 +1,5 @@
 """One opt-in control pair on an existing authorized Windows exploration run."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import re
@@ -32,6 +33,7 @@ class FirstWindowsControlProbe:
         self._config = config
         self._source = self._sampler = self._stopping = None
         self._anchor = self._passive = self._pair = None
+        self._admission = self._written_step = self._deadline = None
         self.status = "not_attempted"
 
     def _gate(self):
@@ -39,14 +41,28 @@ class FirstWindowsControlProbe:
             raise SamplingAborted("Paired control probe stopped or exceeded the session deadline")
         return self._source.gate()
 
-    def prepare(self, before, lineage, stopping):
+    @contextmanager
+    def check_dispatch(self, admission):
+        self._admission = admission
+        try:
+            yield
+        finally:
+            self._admission = None
+
+    def _check_new_input(self):
+        if self._admission is not None:
+            self._admission()
+        elif self._stopping():
+            raise SamplingAborted("Paired control probe authorization expired")
+
+    def prepare(self, before, lineage, stopping, deadline):
         """Collect passive first, then acquire the exact existing action anchor."""
         if self.status != "not_attempted":
             raise RuntimeError("The paired-control probe is single use")
         self.status = "not_collected"
         if type(lineage) is not str or re.fullmatch(r"[a-f0-9]{64}", lineage) is None:
             raise SamplingAborted("Missing exact initial observation lineage")
-        self._stopping = stopping
+        self._stopping, self._deadline = stopping, deadline
         if stopping():
             raise SamplingAborted("Paired control probe stopped before binding")
         profile_path = self._profile.root.resolve()
@@ -64,7 +80,7 @@ class FirstWindowsControlProbe:
 
         self._source = self._env.bind_control_receipts(game=self._config.game, profile=profile_id,
                                                       revision=0, current_profile_scope=current_profile_scope,
-                                                      opt_in=True)
+                                                      before_new_input=self._check_new_input, opt_in=True)
         self._sampler = PairedSampler(self._env.observe, self._gate, opt_in=True,
                                       clock=time.monotonic, wait=time.sleep)
         context = sha256(canonical(("windows-first-local-action-v1", lineage)).encode()).hexdigest()
@@ -97,7 +113,7 @@ class FirstWindowsControlProbe:
             raise SamplingAborted("Control windows did not match in time and context") from exc
 
     def record(self, recording, step):
-        """Append one completed pair after the normal action_result exists."""
+        """Append one tentative pair after the normal action_result exists."""
         if self._pair is None:
             return
         active, passive = self._pair
@@ -137,6 +153,18 @@ class FirstWindowsControlProbe:
             offsets_ms=active.schedule.offsets_ms, tolerance_ms=active.schedule.tolerance_ms,
             sham_release_ms=self._config.sham_release_ms, active=active_event, passive=passive_event,
             broker_idle_only=True, operator_absence_verified=False, ledger_eligible=False,
+            requires_successful_session_end=True,
         )
+        self._written_step = step
         self.status = "recorded"
         self._pair = self._passive = self._anchor = None
+
+    def check_recording_stop(self, recording, *, cancelled):
+        reason = "cancelled" if cancelled else (
+            "deadline" if self._deadline is not None and time.monotonic() >= self._deadline else None
+        )
+        if reason and self._written_step is not None and self.status == "recorded":
+            self.status = "invalidated"
+            recording.event("paired_control_probe_invalidated", version=1, session=recording.id,
+                            step=self._written_step, reason=reason, ledger_eligible=False)
+        return reason

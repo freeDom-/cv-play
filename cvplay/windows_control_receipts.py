@@ -39,13 +39,16 @@ class WindowsControlReceipts:
     not attest what the game processed or exclude out-of-band operator input.
     """
 
-    def __init__(self, scope, owner_check, native_guard):
+    def __init__(self, scope, owner_check, native_guard, before_new_input=None):
         self.scope = scope
         self._owner_check, self._native_guard = owner_check, native_guard
+        self._before_new_input = before_new_input
         self._clock = time.monotonic
         self._generation = 0
         self._busy = False
         self._checking = False
+        self._admitting = False
+        self._unattempted_press = None
         self._invalid = False
         self._expected = ()
         self._index = 0
@@ -96,6 +99,7 @@ class WindowsControlReceipts:
         self._index = 0
         self._pending = None
         self._cleanup.clear()
+        self._unattempted_press = None
         self._released_at = None
         try:
             self._native_guard()
@@ -120,6 +124,7 @@ class WindowsControlReceipts:
             self._expected = ()
             self._pending = None
             self._cleanup.clear()
+            self._unattempted_press = None
 
     def _owned_event(self):
         try:
@@ -140,6 +145,14 @@ class WindowsControlReceipts:
             self._invalidate()
             raise
         token, released = _transition(identity)
+        if self._admitting:
+            self._invalidate()
+            raise RuntimeError("Nested Windows event admission")
+        if released and token == self._unattempted_press and token is not None and identity in self._expected:
+            # The broker records press intent before _send. If admission
+            # was refused before transport, no OS release belongs to it.
+            self._unattempted_press = None
+            return False
         if (self._invalid or self._pending is not None or self._index == len(self._expected)
                 or identity != self._expected[self._index]):
             self._invalidate()
@@ -149,6 +162,20 @@ class WindowsControlReceipts:
                 self._cleanup.remove(token)
                 return None
             raise RuntimeError("Windows input event did not match the authorized receipt sequence")
+        if not released and self._before_new_input is not None:
+            self._admitting = True
+            try:
+                self._before_new_input()
+                if self._invalid:
+                    raise RuntimeError("Paired control sampling scope is stopped")
+            except BaseException:
+                if token not in self._cleanup:
+                    self._unattempted_press = token
+                self._invalidate()
+                raise
+            finally:
+                self._admitting = False
+        # An owned release must not be prevented by a later deadline/stop.
         ticket = object()
         self._pending = ticket, token, released
         if token is not None and not released:

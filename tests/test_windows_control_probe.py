@@ -1,4 +1,5 @@
 """A matched control probe runs through the actual native worker call path."""
+import ctypes
 from dataclasses import replace
 from pathlib import Path
 import threading
@@ -8,9 +9,10 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from cvplay import native_hybrid, windows
+from cvplay import native_hybrid, windows, win_input
 from cvplay.actions import ActionCapabilities
 from cvplay.core import Action, Observation
+from cvplay.hybrid import DispatchInterrupted
 from cvplay.paired_control_sampling import SamplingAborted, Schedule
 from cvplay.visual_exploration import VisualExplorer
 from cvplay.windows_control_probe import WindowsControlProbe
@@ -84,6 +86,7 @@ class Fixture:
         self.closed = False
         self.captures = []
         self.native_events = 0
+        self.input_flags = []
         self.changed = False
         self.events = []
         self.frames = {}
@@ -92,7 +95,8 @@ class Fixture:
         self.red = Observation.from_image(Image.new("RGB", (20, 20), "red"))
         self.green = Observation.from_image(Image.new("RGB", (20, 20), "green"))
 
-    def send(self, *_args):
+    def send(self, _count, pinput, _size):
+        self.input_flags.append(ctypes.cast(pinput, ctypes.POINTER(win_input.Input)).contents.ki.dwFlags)
         self.native_events += 1
         self.changed = True
         self.clock.advance(.003)
@@ -243,3 +247,88 @@ class TestWindowsControlProbe(unittest.TestCase):
         with self.assertRaisesRegex(SamplingAborted, "scope or input changed before dispatch"):
             fixture.run()
         assert not fixture.paired() and fixture.native_events == 0 and fixture.closed
+
+    def test_expiry_or_cancel_inside_broker_track_never_sends_fresh_events(self):
+        for reason in ("deadline", "cancelled", "proposal_age"):
+            with self.subTest(reason=reason):
+                fixture = Fixture()
+                guards_after_request = 0
+
+                def delayed_guard(*_args):
+                    nonlocal guards_after_request
+                    guards_after_request += 1
+                    # First call is explicit scheduler revalidation. The
+                    # second runs inside source.track, after scheduler admission.
+                    if guards_after_request == 2:
+                        if reason == "cancelled":
+                            fixture.stopped.set()
+                        else:
+                            fixture.clock.advance(.2)
+
+                def arm_delay(kind):
+                    if kind == "action_request":
+                        fixture.env._check_capture_area.side_effect = delayed_guard
+
+                fixture.log_hook = arm_delay
+                with self.assertRaises(DispatchInterrupted) as raised:
+                    fixture.run(seconds=.3 if reason == "deadline" else 2,
+                                max_age_ms=250 if reason == "proposal_age" else 1000)
+                assert raised.exception.reason == reason
+                assert fixture.input_flags == [] and fixture.closed and not fixture.paired()
+                skip, = [e for e in fixture.events if e["event"] == "action_skipped"]
+                assert skip["dispatch_refusal"] == reason
+                assert fixture.events[-1]["event"] == "session_error"
+
+    def test_attempted_press_still_gets_one_owned_release_after_stop_or_deadline(self):
+        for reason in ("deadline", "cancelled"):
+            with self.subTest(reason=reason):
+                fixture = Fixture()
+
+                def wait(_duration, **_kwargs):
+                    if reason == "deadline":
+                        fixture.clock.advance(.3)
+                    else:
+                        fixture.stopped.set()
+
+                fixture.env._wait.side_effect = wait
+                result = fixture.run(seconds=.3)
+                assert result["stop"] == reason and result["actions"] == 1
+                assert fixture.input_flags == [0, 2] and not fixture.paired()
+
+    def test_stop_or_deadline_during_pair_append_is_linked_and_invalidates_record(self):
+        for reason in ("cancelled", "deadline"):
+            with self.subTest(reason=reason):
+                fixture = Fixture()
+
+                def interrupted_append(kind):
+                    if kind == "paired_control_probe":
+                        if reason == "cancelled":
+                            fixture.stopped.set()
+                        else:
+                            fixture.clock.advance(3)
+
+                fixture.log_hook = interrupted_append
+                self.assert_invalidated(fixture, reason)
+
+    def test_cancel_during_environment_cleanup_before_terminal_report_invalidates_pair(self):
+        fixture = Fixture()
+        close = fixture.env.close
+
+        def stop_after_scheduler():
+            close()
+            fixture.stopped.set()
+
+        fixture.env.close = stop_after_scheduler
+        self.assert_invalidated(fixture, "cancelled")
+
+    def assert_invalidated(self, fixture, reason):
+        result = fixture.run()
+        assert result["stop"] == reason and result["actions"] == 1
+        assert result["paired_control_probe"] == "invalidated"
+        pair, = fixture.paired()
+        invalidation, = [e for e in fixture.events if e["event"] == "paired_control_probe_invalidated"]
+        assert invalidation["reason"] == reason and not invalidation["ledger_eligible"]
+        assert pair["requires_successful_session_end"] and not pair["ledger_eligible"]
+        assert (invalidation["session"], invalidation["step"]) == (pair["session"], pair["step"])
+        assert fixture.events[-1]["event"] == "session_end"
+        assert fixture.events[-1]["paired_control_probe"] == "invalidated"
