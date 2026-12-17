@@ -16,7 +16,9 @@ OFFSETS = (100, 200)
 
 def ledger(root, **kwargs):
     return ContextualControlMemory(Profile(root), CAPS, kwargs.pop("region", None),
-                                   game=kwargs.pop("game", "test-game"), **kwargs)
+                                   game=kwargs.pop("game", "test-game"),
+                                   capture_size=kwargs.pop("capture_size", (1920, 1080)),
+                                   encoder=kwargs.pop("encoder", "test-encoder-v1"), **kwargs)
 
 
 def trial(action, target=AFTER):
@@ -84,6 +86,35 @@ def test_scope_and_history_aliases_or_schedule_never_combine(tmp_path):
     assert memory.inspect(BEFORE, action, (200, 400))["status"] == "insufficient_repeats"
     assert ledger(tmp_path, game="other").inspect(BEFORE, action, OFFSETS)["status"] == "insufficient_repeats"
     assert ledger(tmp_path, region=(0, 0, .5, .5)).inspect(BEFORE, action, OFFSETS)["status"] == "insufficient_repeats"
+    assert ledger(tmp_path, capture_size=(1280, 720)).inspect(BEFORE, action, OFFSETS)["status"] == "insufficient_repeats"
+    assert ledger(tmp_path, encoder="test-encoder-v2").inspect(BEFORE, action, OFFSETS)["status"] == "insufficient_repeats"
+
+
+def test_binding_profile_rejects_stale_ledger_for_read_and_write(tmp_path):
+    memory = ledger(tmp_path)
+    action = Action("enter")
+    for n in (1, 2):
+        record(memory, n, trial(action), trial(None, BEFORE.frame))
+    assert memory.inspect(BEFORE, action, OFFSETS)["status"] == "observed_difference"
+
+    # Committing descriptive evidence did not implicitly bind an unused profile.
+    Profile(tmp_path).bind_environment("linux-x11")
+    with pytest.raises(ValueError, match="different environment"):
+        memory.inspect(BEFORE, action, OFFSETS)
+    with pytest.raises(ValueError, match="different environment"):
+        record(memory, 3, trial(action))
+    # No leaked observations, and a rejected write did not consume this identity.
+    compatible = ledger(tmp_path, environment="linux-x11")
+    assert compatible.inspect(BEFORE, action, OFFSETS)["status"] == "insufficient_repeats"
+    assert record(compatible, 3, trial(action)) == "committed"
+
+
+@pytest.mark.parametrize("capture_size,encoder", [
+    (None, "v1"), ((True, 1080), "v1"), ((1920, 0), "v1"), ((1920, 1080), ""),
+])
+def test_requires_native_dimensions_and_encoder(tmp_path, capture_size, encoder):
+    with pytest.raises(ValueError):
+        ledger(tmp_path, capture_size=capture_size, encoder=encoder)
 
 
 def test_reject_unauthorized_batch_before_any_write(tmp_path):

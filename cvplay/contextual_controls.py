@@ -11,7 +11,7 @@ from .native_backend import get_native_backend
 from .storage import canonical
 
 _DIGEST = re.compile(r"[a-f0-9]{64}")
-_GAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_SCOPE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MAX_RECORDINGS = 256
 MAX_TRIALS = 32
 MAX_QUERY_TRIALS = 128
@@ -60,15 +60,21 @@ class ControlTrial:
 class ContextualControlMemory:
     """Additive, scoped ledger. Existing tap-only observations never migrate into it."""
 
-    def __init__(self, profile, caps, region, *, environment="windows", game):
-        if type(caps) is not ActionCapabilities or type(game) is not str or not _GAME.fullmatch(game):
+    def __init__(self, profile, caps, region, *, environment="windows", game, capture_size, encoder):
+        if (type(caps) is not ActionCapabilities or
+                any(type(value) is not str or not _SCOPE_ID.fullmatch(value) for value in (game, encoder))):
             raise ValueError("Invalid mixed-control scope")
+        if (type(capture_size) is not tuple or len(capture_size) != 2 or
+                any(type(n) is not int or not 1 <= n <= 2_000_000 for n in capture_size)):
+            raise ValueError("Expected verified native capture dimensions")
         get_native_backend(environment)
         profile.check_environment(environment)
         self.profile = profile
         self.caps = caps
-        self.scope = canonical(dict(version=1, environment=environment, game=game,
-                                    capabilities=caps.describe(), capture_region=validate_region(region)))
+        self.environment = environment
+        self.scope = canonical(dict(version=1, environment=environment, game=game, encoder=encoder,
+                                    capabilities=caps.describe(), capture_region=validate_region(region),
+                                    capture_size=capture_size))
 
     def _action(self, action):
         if action is None:
@@ -88,6 +94,7 @@ class ContextualControlMemory:
                          self._action(trial.action), canonical(trial.samples)))
         with closing(self.profile.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            self.profile.check_environment(self.environment, db=db)
             db.execute("""CREATE TABLE IF NOT EXISTS contextual_control_recordings_v1(
                 recording TEXT PRIMARY KEY,scope TEXT NOT NULL,trial_count INTEGER NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS contextual_control_trials_v1(
@@ -124,12 +131,13 @@ class ContextualControlMemory:
         report = dict(status="unknown_context", active_recordings=0, baseline_recordings=0,
                       observed_after=None, causal=False, reward_inferred=False, promotion=False,
                       dispatch_authority=False)
-        if context is None:
-            return report
-        if type(context) is not ControlContext:
+        if context is not None and type(context) is not ControlContext:
             raise ValueError("Invalid control context")
         with closing(self.profile.connect()) as db:
             db.execute("BEGIN")
+            self.profile.check_environment(self.environment, db=db)
+            if context is None:
+                return report
             present = db.execute("SELECT 1 FROM sqlite_master WHERE name='contextual_control_trials_v1'").fetchone()
             rows = db.execute("""SELECT recording,action,CASE WHEN length(samples)<=560 THEN samples END
                 FROM contextual_control_trials_v1 WHERE scope=? AND frame=? AND history=?

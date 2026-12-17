@@ -14,7 +14,11 @@ with post-settle sample offsets and frame digests. A missing sample is marked
 no-action controls itself.
 
 Comparisons stay within one game, native environment, capabilities, capture
-region, exact starting frame, history and sample schedule. At least two
+region, pre-resize physical capture dimensions, encoder version, exact starting
+frame, history, and sample schedule. A trusted producer must supply the actual
+pixel dimensions of the captured area and encoder version; a resized PNG's
+dimensions are not a substitute. Reads and writes recheck the profile binding
+in their own transaction without binding an unused profile. At least two
 distinct recordings per condition are needed. Repeated trials from one
 recording, or idempotent imports of the same recording, do not raise that count.
 An observed difference requires matching settled active results and passive
