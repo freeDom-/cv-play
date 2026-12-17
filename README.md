@@ -552,6 +552,10 @@ See [measured release notes](docs/releases/v0.21.0.md), [offline learning](docs/
 
 `cv-play wayland-check` reports advertised desktop portal capabilities without requesting permission, capturing pixels or injecting input. This is a diagnostic only; Wayland gameplay is not enabled. See [Wayland feasibility design](docs/native-wayland-design.md).
 
+### v0.26.0
+
+Wayland feasibility and Live Play authorization. See [release notes](docs/releases/v0.26.0.md) and [native Wayland design and interactive qualification](docs/native-wayland-design.md). Production Wayland gameplay is not enabled.
+
 ### v0.25.0
 
 Managed Linux desktop qualification. See [release notes](docs/releases/v0.25.0.md), [Linux X11 setup and qualification](docs/native-linux-x11.md), and [operator retest guide](docs/native-stabilization-retest.md). Openbox is tested on isolated Xvfb; other window managers, compositors, physical multi-monitor/scaling and Wayland remain unqualified.
