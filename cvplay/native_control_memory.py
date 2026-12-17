@@ -13,6 +13,17 @@ MAX_SUMMARY_BYTES = 4096
 MIN_TRIALS = 2
 
 
+def control_scope(caps, region, environment):
+    """Canonical identity of an existing native control ledger scope."""
+    scope=dict(version=1,state="native-pooled-v1",capabilities=caps.describe(),
+               capture_region=validate_region(region))
+    # Preserve the exact existing Windows ledger key. Other platforms
+    # use separate profile environments and explicit scope identities.
+    if environment!="windows":
+        scope["environment"]=environment
+    return canonical(scope)
+
+
 class ControlMemory:
     """Profile-local, exact capability and capture-scope observation summaries.
 
@@ -27,13 +38,7 @@ class ControlMemory:
         profile.check_environment(environment)
         self.profile=profile
         self.caps=caps
-        scope=dict(version=1,state="native-pooled-v1",capabilities=caps.describe(),
-                   capture_region=validate_region(region))
-        # Preserve the exact existing Windows ledger key. Other platforms
-        # use separate profile environments and explicit scope identities.
-        if environment!="windows":
-            scope["environment"]=environment
-        self.scope=canonical(scope)
+        self.scope=control_scope(caps,region,environment)
 
     def _validate(self,summary):
         if type(summary) is not dict or set(summary)-set(self.caps.keys):
