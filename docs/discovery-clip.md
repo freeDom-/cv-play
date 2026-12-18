@@ -149,7 +149,9 @@ backend checks and cleanup), and the associated post-observe call. Use them to
 distinguish host-side work and settling/writes from the old JSONL append
 `elapsed` fields, not to estimate game-response latency. The bounds do not
 attest any clock, OS event time, game delivery, screen presentation or cause of
-a visible change. Equal endpoints can reflect clock resolution. Incomplete or
-interrupted sessions do not expose these brackets; older and non-opt-in
-recordings have no host-call timing. The normal indexed discovery evidence and
+a visible change. Equal endpoints can reflect clock resolution. The reader
+needs an explicit eligible completion: the watchdog status before ordinary
+cleanup and external stop state at finalization must not indicate interruption.
+Incomplete or interrupted sessions do not expose brackets; older and
+non-opt-in recordings have no host-call timing. The normal indexed discovery evidence and
 its existing pins are unchanged.

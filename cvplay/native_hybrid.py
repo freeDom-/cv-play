@@ -234,7 +234,17 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             reason = probe.check_recording_stop(recording,cancelled=cancel_pending)
             if reason is not None:
                 report.update(stop=reason,paired_control_probe=probe.status)
-        recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
+        timing_completion = {}
+        if record_host_call_timing:
+            # Finalization can notice a stop that landed after the last result
+            # or visual-effect append, even on an ordinary action-budget exit.
+            # The watchdog status above predates its normal sentinel/cleanup;
+            # sample the external Event here without changing runtime stop state.
+            timing_completion["host_call_timing_eligible"] = (
+                not watchdog_stopped and report["stop"] not in ("cancelled", "interrupted") and
+                (stop_event is None or not stop_event.is_set()))
+        recording.event("session_end",steps=report["actions"],**timing_completion,
+                        **{k:v for k,v in report.items() if k!="session"})
         if memory is not None:
             # Commit only after the terminal recording has been written successfully.
             # A failed persistence operation must not invalidate an already complete trace.

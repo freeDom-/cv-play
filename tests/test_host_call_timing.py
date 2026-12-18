@@ -172,11 +172,13 @@ def test_cli_opt_in_writes_only_real_call_intervals_and_preserves_index_pins(nat
         assert [x[0] for x in current.calls] == ["observe", "observe", "act", "observe"]
         calls.append([end-begin for _,begin,end in current.calls])
         if not opt_in:
-            assert all("host_call_clock" not in row and "host_call_intervals_us" not in row for row in events)
+            assert all(not {"host_call_clock", "host_call_intervals_us", "host_call_timing_eligible"} & row.keys()
+                       for row in events)
             assert "host_call_timing" not in analyze_temporal(root, session)
             continue
 
         assert _event(events,"configuration")["host_call_clock"] == CLOCK
+        assert _event(events,"session_end")["host_call_timing_eligible"] is True
         assert [row["event"] for row in events if "host_call_intervals_us" in row] == ["action_result"]
         intervals = result["host_call_intervals_us"]
         # The 5 s focus countdown precedes scheduler start. Each bracket uses
@@ -202,6 +204,7 @@ def test_cli_opt_in_writes_only_real_call_intervals_and_preserves_index_pins(nat
         for event in events:
             event.pop("host_call_clock", None)
             event.pop("host_call_intervals_us", None)
+            event.pop("host_call_timing_eligible", None)
         log.write_text("".join(json.dumps(event)+"\n" for event in events))
         legacy, _ = _read_recording(root, session, "test")
         assert storage.canonical(indexed) == storage.canonical(legacy)
@@ -356,3 +359,87 @@ def test_cli_timing_opt_in_does_not_override_changed_window_identity(native, mon
                   "--keys", "a", "--max-actions", "1", "--authorize", "--record-host-call-timing"])
     assert exc.value.code == 2 and "Authorized window identity changed" in capsys.readouterr().err
     assert game.last is None and not (root/"sessions").exists()
+
+
+@pytest.mark.parametrize("event", ["action_result", "visual_effect"])
+def test_external_stop_during_recording_cannot_expose_already_recorded_timing(native, monkeypatch, event):
+    root, _, game, run = native
+    stop = threading.Event()
+    original = storage.Recording.event
+
+    def set_stop_during_append(self, kind, **fields):
+        if kind == event:
+            stop.set()
+        original(self, kind, **fields)
+
+    monkeypatch.setattr(storage.Recording, "event", set_stop_during_append)
+    stats = run(stop_event=stop, settle_ms=0)
+    # Legacy scheduler can leave through the action budget without polling the
+    # last external stop. Timing eligibility, not input or stop text, changes.
+    assert stats["stop"] == "action budget" and not stats["watchdog_stop"]
+    assert game.last.actions == 1 and len(game.last.calls) == 4 and game.last.closed
+    _, events = _events(root, stats["session"])
+    assert _event(events, "action_result")["host_call_intervals_us"]
+    assert _event(events, "session_end")["host_call_timing_eligible"] is False
+    assert analyze_temporal(root, stats["session"])["host_call_timing"]["timed_transitions"] == 0
+
+
+def test_pre_cleanup_watchdog_stop_cannot_expose_already_recorded_timing(native, monkeypatch):
+    root, _, game, run = native
+    original = storage.Recording.event
+
+    def set_watchdog_sentinel_after_result(self, kind, **fields):
+        original(self, kind, **fields)
+        if kind == "action_result":
+            native_hybrid.Watchdog.stop_file.touch()
+
+    monkeypatch.setattr(storage.Recording, "event", set_watchdog_sentinel_after_result)
+    stats = run(settle_ms=0)
+    assert stats["stop"] == "action budget" and stats["watchdog_stop"]
+    assert game.last.actions == 1 and len(game.last.calls) == 4
+    _, events = _events(root, stats["session"])
+    assert _event(events, "action_result")["host_call_intervals_us"]
+    assert _event(events, "session_end")["host_call_timing_eligible"] is False
+    assert analyze_temporal(root, stats["session"])["host_call_timing"]["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("marker", [None, 1, "true", {}])
+def test_malformed_completion_marker_refused(native, marker):
+    root, _, _, run = native
+    stats = run()
+    log, events = _events(root, stats["session"])
+    _event(events, "session_end")["host_call_timing_eligible"] = marker
+    log.write_text("".join(json.dumps(event)+"\n" for event in events))
+    with pytest.raises(ValueError,match="^Invalid host-call timing$"):
+        analyze_temporal(root, stats["session"])
+
+
+def test_missing_or_misplaced_or_duplicate_completion_marker_cannot_expose_timing(native):
+    root, _, _, run = native
+    stats = run()
+    log, events = _events(root, stats["session"])
+    del _event(events, "session_end")["host_call_timing_eligible"]
+    log.write_text("".join(json.dumps(event)+"\n" for event in events))
+    assert analyze_temporal(root, stats["session"])["host_call_timing"]["status"] == "unavailable"
+
+    _event(events, "action_result")["host_call_timing_eligible"] = True
+    log.write_text("".join(json.dumps(event)+"\n" for event in events))
+    with pytest.raises(ValueError,match="^Invalid host-call timing$"):
+        analyze_temporal(root, stats["session"])
+
+    del _event(events, "action_result")["host_call_timing_eligible"]
+    log.write_text("".join(json.dumps(event)+"\n" for event in events[:-1])
+                   +json.dumps(events[-1])[:-1]+', "host_call_timing_eligible": false, '
+                   +'"host_call_timing_eligible": true}\n')
+    with pytest.raises(ValueError,match="^Invalid host-call timing$"):
+        analyze_temporal(root, stats["session"])
+
+
+def test_eligible_marker_requires_native_stop_fields_of_expected_types(native):
+    root, _, _, run = native
+    stats = run()
+    log, events = _events(root, stats["session"])
+    _event(events, "session_end")["watchdog_stop"] = "true"
+    log.write_text("".join(json.dumps(event)+"\n" for event in events))
+    with pytest.raises(ValueError,match="^Invalid host-call timing$"):
+        analyze_temporal(root, stats["session"])
