@@ -1,0 +1,223 @@
+from contextlib import closing
+from hashlib import sha256
+import json
+import sqlite3
+import subprocess
+import sys
+
+from PIL import Image, ImageDraw
+import pytest
+
+from cvplay import discovery_route_regression as regression
+from cvplay.actions import ActionCapabilities
+from cvplay.core import Observation
+from cvplay.discovery_candidate_route import compile_candidate_route
+from cvplay.discovery_evidence import import_recording
+from cvplay.discovery_route_receipts import make_route_receipt
+from cvplay.discovery_states import ORIGIN, _hash, index_session
+from cvplay.storage import Profile, Recording, canonical
+
+CAPS = ActionCapabilities(("a", "b"))
+GEOMETRY = [2, 3, 42, 43]
+ACTION = dict(kind="tap", key="a")
+
+
+def _png(color):
+    canvas = Image.new("RGB", (40, 40), "#101010")
+    ImageDraw.Draw(canvas).rectangle((5, 6, 25, 30), fill=color)
+    return Observation.from_image(canvas)
+
+
+A, B, C, D, E, F, G = map(_png, ("red", "green", "orange", "blue", "purple", "brown", "yellow"))
+
+
+def _append(root, clock, frames=(B,), *, key="a", start=A, game="probe", index=True, extra=False):
+    rec = Recording(root)
+
+    def event(name, **kwargs):
+        nonlocal clock
+        clock += .1
+        rec.event(name, elapsed=clock, **kwargs)
+
+    def action(ordinal, before, outputs, button):
+        event("action_request", step=ordinal, key=button, action=dict(kind="tap", key=button),
+              before=rec.frame(before), geometry=GEOMETRY)
+        event("action_result", step=ordinal, after=rec.frame(outputs[0]), terminal=False,
+              reward=None, geometry=GEOMETRY)
+        for frame in outputs[1:]:
+            event("temporal_sample", step=ordinal, frame=rec.frame(frame), geometry=GEOMETRY)
+
+    event("session_context", environment="linux-x11", mode="explore")
+    event("configuration", mode="hybrid", action_capabilities=CAPS.describe())
+    event("initial_observation", frame=rec.frame(start), geometry=GEOMETRY)
+    action(0, start, frames, key)
+    if extra:
+        action(1, frames[-1], (F,), key)
+    event("session_end", steps=int(extra) + 1, stop="action budget", terminal=False)
+    assert import_recording(root, rec.id, game)["status"] == "imported"
+    if index:
+        evidence = index_session(root, rec.id)
+        assert evidence["status"] == "indexed"
+        assert index_session(root, rec.id)["evidence_sha256"] == evidence["evidence_sha256"]
+        digest = evidence["evidence_sha256"]
+    else:
+        with closing(sqlite3.connect(root / "knowledge.sqlite3")) as db:
+            raw, = db.execute("SELECT evidence FROM discovery_recordings_v1 WHERE session=?",
+                              (rec.id,)).fetchone()
+        digest = sha256(raw.encode()).hexdigest()
+    return dict(session=rec.id, evidence_sha256=digest)
+
+
+@pytest.fixture
+def frozen(tmp_path):
+    Profile(tmp_path).bind_environment("linux-x11")
+    s1, s2 = _append(tmp_path, 1), _append(tmp_path, 2)
+    original = _append(tmp_path, 3, (C, B))
+    start = f"{A.digest}:{ORIGIN}"
+    goal = f'{B.digest}:' + _hash([[A.digest, ACTION]])
+    receipt = make_route_receipt(tmp_path, [s1["session"], s2["session"]], start, goal)
+    scope = json.loads(receipt.data)["discovery_scope_sha256"]
+    candidate = compile_candidate_route(tmp_path, receipt.data,
+                                       receipt_sha256=receipt.digest,
+                                       expected_scope_sha256=scope, trial=original["session"])
+    return s1, original, candidate, scope
+
+
+def _manifest(trials):
+    return json.dumps(dict(schema_version=1, trials=trials), indent=2).encode()
+
+
+def _check(tmp_path, frozen, trials):
+    _, _, candidate, scope = frozen
+    cohort = _manifest(trials)
+    return regression.check_route_regression(tmp_path, candidate.data, cohort,
+                                             candidate_sha256=candidate.digest, scope_sha256=scope,
+                                             cohort_sha256=sha256(cohort).hexdigest())
+
+
+def test_actual_cli_reports_new_match_mismatch_unknown_and_unavailable(tmp_path, frozen):
+    source, original, candidate, scope = frozen
+    fresh = _append(tmp_path, 4, (D, B))
+    alias = _append(tmp_path, 5, (C, B, B), extra=True)
+    missed = _append(tmp_path, 6, (E,))
+    other_action = _append(tmp_path, 7, (F, B), key="b")
+    missing_index = _append(tmp_path, 8, (G, B), index=False)
+    wrong_scope = _append(tmp_path, 9, (B,), game="other")
+    cohort = _manifest([source, original, fresh, alias, missed, other_action, missing_index, wrong_scope])
+    (tmp_path / "cohort.json").write_bytes(cohort)
+    (tmp_path / "candidate.json").write_bytes(candidate.data)
+    database = tmp_path / "knowledge.sqlite3"
+    before = database.read_bytes()
+    result = subprocess.run([sys.executable, "-m", "cvplay.discovery_route_regression",
+        "--profile", str(tmp_path), "--candidate", str(tmp_path / "candidate.json"),
+        "--candidate-sha256", candidate.digest, "--scope-sha256", scope,
+        "--cohort", str(tmp_path / "cohort.json"), "--cohort-sha256", sha256(cohort).hexdigest()],
+        check=True, capture_output=True)
+    report = json.loads(result.stdout)
+    assert report["counts"] == dict(matched=1, recorded_mismatch=1, unknown=1, unavailable=5)
+    assert [(row["status"], row["reason"]) for row in report["trials"]] == [
+        ("unavailable", "pinned_source_or_original_trial"),
+        ("unavailable", "pinned_source_or_original_trial"),
+        ("matched", None),
+        ("unavailable", "reused_route_trace"),
+        ("recorded_mismatch", "unexpected_after"),
+        ("unknown", "unexpected_action"),
+        ("unavailable", "not_indexed"),
+        ("unavailable", "scope_mismatch")]
+    assert report["candidate_evidence_matches"] and report["selection"] == "operator_selected"
+    assert not any(report[k] for k in ("promotion", "approved_for_play", "executable",
+        "capture_independence_verified", "chronology_verified", "verified_delivery"))
+    assert database.read_bytes() == before and not result.stderr
+
+
+def test_rejects_both_clock_only_cohort_clones_in_either_order(tmp_path, frozen):
+    first = _append(tmp_path, 4, (D, B))
+    clone = _append(tmp_path, 5, (D, B, B), extra=True)
+    useful = _append(tmp_path, 6, (E, B))
+    for trials in ([first, clone, useful], [useful, clone, first]):
+        report = _check(tmp_path, frozen, trials)
+        by_id = {row["session"]: row["reason"] for row in report["trials"]}
+        assert by_id == {first["session"]: "reused_route_trace", clone["session"]: "reused_route_trace",
+                         useful["session"]: None}
+        assert report["counts"] == dict(matched=1, recorded_mismatch=0, unknown=0, unavailable=2)
+
+
+def test_same_original_pixels_rearranged_or_only_postgoal_is_unavailable(tmp_path, frozen):
+    moved = _append(tmp_path, 4, (B, C, B, A, B))
+    after_goal_only = _append(tmp_path, 5, (B,), extra=True)
+    report = _check(tmp_path, frozen, [moved, after_goal_only])
+    assert report["counts"]["unavailable"] == 2 and report["counts"]["matched"] == 0
+
+
+def test_unexpected_start_is_unknown_and_changed_or_missing_pins_unavailable(tmp_path, frozen):
+    outside = _append(tmp_path, 4, (D, B), start=E)
+    shifted = _append(tmp_path, 5, (F, B))
+    manifest = [outside, dict(shifted, evidence_sha256="f" * 64),
+                dict(session="0" * 32, evidence_sha256="e" * 64)]
+    report = _check(tmp_path, frozen, manifest)
+    assert [(entry["status"], entry["reason"]) for entry in report["trials"]] == [
+        ("unknown", "unexpected_start"), ("unavailable", "evidence_pin_changed"),
+        ("unavailable", "missing_or_invalid_evidence")]
+
+
+def test_cohort_validation_fails_closed_before_opening_profile(frozen):
+    source, original, candidate, scope = frozen
+    bad = [b"", b"{" * 4097, _manifest([]), _manifest([source] * 9),
+           _manifest([source, source]), _manifest([source, dict(original, evidence_sha256=source["evidence_sha256"])]),
+           _manifest([dict(source, evidence_sha256="invalid")]),
+           b'{"schema_version":1,"schema_version":1,"trials":[]}', b"\xff"]
+    for raw in bad:
+        with pytest.raises(ValueError):
+            regression.check_route_regression("no-database", candidate.data, raw,
+                candidate_sha256=candidate.digest, scope_sha256=scope, cohort_sha256=sha256(raw).hexdigest())
+    with pytest.raises(ValueError, match="pinned SHA-256"):
+        regression.check_route_regression("no-database", candidate.data, _manifest([source]),
+            candidate_sha256=candidate.digest, scope_sha256=scope, cohort_sha256="f"*64)
+
+
+def test_changed_snapshot_on_original_blocks_all_trials(tmp_path, frozen):
+    _, original, _, _ = frozen
+    fresh = _append(tmp_path, 4, (D, B))
+    with closing(sqlite3.connect(tmp_path / "knowledge.sqlite3")) as db, db:
+        db.execute("DELETE FROM discovery_state_session_v1 WHERE session=?", (original["session"],))
+    with pytest.raises(ValueError, match="Held-out recording is not indexed"):
+        _check(tmp_path, frozen, [fresh])
+
+
+def test_candidate_and_trial_use_same_wal_read_snapshot(tmp_path, frozen, monkeypatch):
+    fresh = _append(tmp_path, 4, (D, B))
+    path = tmp_path / "knowledge.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=wal").fetchone() == ("wal",)
+    original = regression._verify_candidate_in_snapshot
+    trace = []
+
+    def competing(db, *args):
+        db.set_trace_callback(trace.append)
+        verified = original(db, *args)
+        with closing(sqlite3.connect(path)) as writer, writer:
+            writer.execute("DELETE FROM discovery_state_session_v1 WHERE session=?", (fresh["session"],))
+        return verified
+
+    monkeypatch.setattr(regression, "_verify_candidate_in_snapshot", competing)
+    assert _check(tmp_path, frozen, [fresh])["counts"]["matched"] == 1
+    assert any("discovery_recordings_v1" in line and fresh["session"] in line for line in trace)
+    assert _check(tmp_path, frozen, [fresh])["trials"][0]["reason"] == "not_indexed"
+
+
+def test_corrupt_text_cli_never_echoes_sqlite_or_evidence(tmp_path, frozen):
+    _, _, candidate, scope = frozen
+    fresh = _append(tmp_path, 4, (D, B))
+    with closing(sqlite3.connect(tmp_path / "knowledge.sqlite3")) as db, db:
+        db.execute("UPDATE discovery_recordings_v1 SET evidence=CAST(? AS TEXT) WHERE session=?",
+                   (b"secret-test-value\xff", fresh["session"]))
+    cohort = _manifest([fresh])
+    (tmp_path / "cohort.json").write_bytes(cohort)
+    (tmp_path / "candidate.json").write_bytes(candidate.data)
+    result = subprocess.run([sys.executable, "-m", "cvplay.discovery_route_regression",
+        "--profile", str(tmp_path), "--candidate", str(tmp_path / "candidate.json"),
+        "--candidate-sha256", candidate.digest, "--scope-sha256", scope,
+        "--cohort", str(tmp_path / "cohort.json"), "--cohort-sha256", sha256(cohort).hexdigest()],
+        capture_output=True)
+    assert result.returncode == 2 and not result.stdout
+    assert b"secret-test-value" not in result.stderr

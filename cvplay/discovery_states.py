@@ -168,14 +168,14 @@ def index_session(root, session):
         if prior and prior[0] != digest:
             raise ValueError("Indexed evidence changed; rebuild the index")
         if prior:
-            return dict(status="already_indexed", scope=scope, inserted=0)
+            return dict(status="already_indexed", scope=scope, inserted=0, evidence_sha256=digest)
         before = db.total_changes
         _insert(db, rows)
         inserted = db.total_changes - before
         if db.execute("SELECT COUNT(*) FROM discovery_state_v1").fetchone()[0] > MAX_STATES:
             raise ValueError("Discovery state capacity reached; nothing was evicted")
         db.execute("INSERT INTO discovery_state_session_v1 VALUES (?,?)", (session, digest))
-    return dict(status="indexed", scope=scope, inserted=inserted)
+    return dict(status="indexed", scope=scope, inserted=inserted, evidence_sha256=digest)
 
 
 def _query_scope(db, session):
