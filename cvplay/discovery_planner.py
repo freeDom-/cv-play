@@ -132,9 +132,16 @@ def replay_route(root, training, trial, goal, *, max_hops=6):
         if receipt != (sha256(raw.encode()).hexdigest(),):
             raise ValueError("Trial not indexed on its current evidence")
     body = json.loads(raw)
-    states = iter(":".join(item) for item in _contexts(body))
-    start = next(states)
+    start = ":".join(next(_contexts(body)))
     candidate = suggest_route(root, training, start, goal, max_hops=max_hops)
+    return _replay_candidate(candidate, body, trial, start)
+
+
+def _replay_candidate(candidate, body, trial, start):
+    """Replay only the caller's already-derived scoped route."""
+    states = iter(":".join(item) for item in _contexts(body))
+    if next(states) != start:
+        raise ValueError("Held-out recording starts outside the pinned route")
     if candidate["scope"] != _hash([VERSION, body["scope"]]):
         raise ValueError("Trial and training scopes differ")
     base = dict(trial=trial, authority="descriptive_only")
