@@ -39,4 +39,14 @@ The scripted HTTP endpoint is not a vision model. The real X server and fixture-
 
 ## 5. Evidence to retain
 
-Record version/build revision, OS, display scale, model identifier and settings (not secrets), actual game behavior and job report. Export the relevant profile recording and SQLite ledger after stopping the application. Review screenshots for private content before sharing. Pending tests include focus loss, resize, Stop/F12, crop mapping, reviewed catalog, timeout/cancellation and other DPI/monitor cells. Report untested separately from failed. The remaining cross-platform roadmap is broader X11 window manager qualification, followed by consent-based Wayland support.
+For native **model play** or **Explore**, use **Download retest summary**
+under **Session report** once the session ends, in the same dashboard tab
+that started it. The local JSON contains counters and known status codes
+only. It omits screenshots, endpoint and model identifiers, window and
+profile identifiers, key names, paths, and raw errors. The next started
+session replaces this summary, so save each arm you want to compare. A
+`null` field means unavailable or unrecognized, not zero. Keep the two
+game reports separate and write down what actually happened on the screen;
+this export cannot prove delivery, restart, or native qualification.
+
+Record version/build revision, OS, display scale, model settings (not secrets), actual game behavior and the retest summary, when available. Export the relevant profile recording and SQLite ledger after stopping the application. Review screenshots for private content before sharing. Pending tests include focus loss, resize, Stop/F12, crop mapping, reviewed catalog, timeout/cancellation and other DPI/monitor cells. Report untested separately from failed. The remaining cross-platform roadmap is broader X11 window manager qualification, followed by consent-based Wayland support.
