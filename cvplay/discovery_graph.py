@@ -75,8 +75,8 @@ def _route(traces, start, goal, limit):
     return dict(status="no_supported_route", steps=[])
 
 
-def _route_evidence(root, sessions, start, goal, max_hops):
-    """Build the route and read its source receipts in one database snapshot."""
+def _route_evidence_in_snapshot(db, sessions, start, goal, max_hops):
+    """Build a route and its source receipts inside the caller's read transaction."""
     if (type(sessions) not in (tuple, list) or not 1 <= len(sessions) <= MAX_SESSIONS or
             any(type(s) is not str for s in sessions) or len(set(sessions)) != len(sessions)):
         raise ValueError("Select 1–16 distinct indexed sessions")
@@ -87,26 +87,32 @@ def _route_evidence(root, sessions, start, goal, max_hops):
     traces = []
     receipts = []
     scope = None
-    with closing(_connect(Path(root).resolve())) as db:
-        db.execute("BEGIN")
-        indexed = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_state_session_v1'").fetchone()
-        if not indexed:
-            raise ValueError("Index discovery states before planning")
-        for session in sorted(sessions):
-            raw = _evidence(db, session)
-            receipt = db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?", (session,)).fetchone()
-            digest = sha256(raw.encode()).hexdigest()
-            if receipt != (digest,):
-                raise ValueError("Selected session is not indexed on its current evidence")
-            body = json.loads(raw)
-            current = _hash([VERSION, body["scope"]])
-            if scope is not None and current != scope:
-                raise ValueError("Cannot combine sessions from different discovery scopes")
-            scope = current
-            traces.append((session, body))
-            receipts.append(dict(session=session, evidence_sha256=digest))
+    indexed = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_state_session_v1'").fetchone()
+    if not indexed:
+        raise ValueError("Index discovery states before planning")
+    for session in sorted(sessions):
+        raw = _evidence(db, session)
+        receipt = db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?", (session,)).fetchone()
+        digest = sha256(raw.encode()).hexdigest()
+        if receipt != (digest,):
+            raise ValueError("Selected session is not indexed on its current evidence")
+        body = json.loads(raw)
+        current = _hash([VERSION, body["scope"]])
+        if scope is not None and current != scope:
+            raise ValueError("Cannot combine sessions from different discovery scopes")
+        scope = current
+        traces.append((session, body))
+        receipts.append(dict(session=session, evidence_sha256=digest))
     result = dict(_route(traces, start, goal, max_hops), scope=scope,
                   authority="descriptive_only", requires_observation_after_each_action=True)
+    return result, receipts, traces
+
+
+def _route_evidence(root, sessions, start, goal, max_hops):
+    """Build the route and read its source receipts in one database snapshot."""
+    with closing(_connect(Path(root).resolve())) as db:
+        db.execute("BEGIN")
+        result, receipts, _ = _route_evidence_in_snapshot(db, sessions, start, goal, max_hops)
     return result, receipts
 
 

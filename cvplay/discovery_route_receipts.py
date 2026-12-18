@@ -24,6 +24,10 @@ class RouteReceipt:
 def make_route_receipt(root, sessions, start, goal, *, max_hops=6):
     """Rebuild an exact contextual route and pin all selected evidence rows."""
     result, sources = _route_evidence(root, sessions, start, goal, max_hops)
+    return _receipt_from_route(result, sources, start, goal, max_hops)
+
+
+def _receipt_from_route(result, sources, start, goal, max_hops):
     if result["status"] != "candidate":
         raise ValueError(f"No supported route to pin: {result['status']}")
     if len({s["evidence_sha256"] for s in sources}) != len(sources):
