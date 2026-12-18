@@ -7,8 +7,7 @@ import time
 
 from .actions import capabilities_for,action_dict
 from .hybrid import run_hybrid
-from .knowledge_library import environments
-from .live_learning import LearningLedger,RegionLearner
+from .live_learning import LearningLedger,RegionLearner,_offline_learning_environments
 from .live_diagnostics import context,record_failure
 from .replay import _read,_frame,_action,MAX_LOG_BYTES
 from .storage import Recording,canonical
@@ -107,11 +106,11 @@ def evaluate(profile,game,*,authorize=False,episodes=8,steps=32,cancelled=None,
         raise ValueError("Invalid independent holdout seeds")
     if any(fn is not None and not callable(fn) for fn in (cancelled,progress,admission)):
         raise ValueError("Invalid holdout callbacks")
-    factory=environments().get(game)
+    factory=_offline_learning_environments(variant,workflow=workflow).get(game)
     if factory is None:
         raise ValueError("Live learning requires a registered offline pointer game")
     caps=capabilities_for(factory)
-    ledger=LearningLedger(profile,game,caps,read_only=True,variant=variant)
+    ledger=LearningLedger(profile,game,caps,read_only=True,variant=variant,workflow=workflow)
     rows,before=ledger.snapshot()
     if not rows:
         raise ValueError("No committed live learning evidence")

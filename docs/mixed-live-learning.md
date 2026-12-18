@@ -30,3 +30,37 @@ The fixed comparison trains both relative-v1 and mixed-v2 in separate fresh prof
 ## Dashboard and supervised native retest
 
 Live gameplay exposes the learner selector only for offline Learn and Evaluate modes. The selected variant is frozen in the job and applies to the next session. Knowledge & replay displays the two separate ledger summaries and hypotheses without converting either to a playable catalog. Native Windows profiles cannot use either learner. The existing native capture-only, reviewed-catalog and separately authorized model modes remain unchanged; use the [interactive qualification matrix](native-windows-qualification.md) and [synthetic endpoint probe](reasoning-gateway.md) before reporting actual desktop success. No native operator run is claimed by this change.
+
+## Relocated menu and modal qualification
+
+This repo-owned offline game tests mixed keyboard and mouse decisions in one
+route. Clicking a menu widget opens a modal, Escape returns to a byte-identical
+menu, and Enter then enters the game. A final click on a relocated target
+produces a separate, visible goal screen. The learner sees observations,
+authorized action candidates, and the simulator's numeric outcomes. It does
+not receive the fixture's state, seed, widget geometry, or goal color.
+
+Run each line as a separate process against the same new, disposable profile:
+
+```bash
+cv-play --profile data/relocated-menu-qualification learn-live-offline --game relocated-mixed-menu --variant mixed-v2 --authorize --authorize-learning --seconds 10 --episodes 2 --max-actions 32
+cv-play --profile data/relocated-menu-qualification learn-live-offline --game relocated-mixed-menu --variant mixed-v2 --authorize --authorize-learning --seconds 10 --episodes 4 --max-actions 32
+cv-play --profile data/relocated-menu-qualification evaluate-live-offline --game relocated-mixed-menu --variant mixed-v2 --authorize --episodes 4 --steps 16
+```
+
+The measured run committed 29 trials across training seeds 320000000–320000005
+before evaluating seeds 720000000–720000003. Frozen replay reached the visible
+goal in all four cases, in 16 actions total. The paired nonlearning
+`VisualExplorer` reached none of the goals in 32 actions. A separate paired
+control using the same learner with empty evidence, allowing feedback within
+each episode but no persistence, reached all four goals in 36 actions. The
+test verifies goal screenshots, the logged action sequence, zero model
+requests, and unchanged frozen evidence. A separate unknown-palette start
+abstains before input.
+
+No held-out start PNG matches training. Four of the 16 action-before PNGs
+match training because the modal's rendering is deliberately shared. This
+tests relocation and short action context in a familiar synthetic game, not
+new visual vocabularies or unfamiliar games. The fixture is restricted to the
+explicit mixed-v2 offline CLI; it is not a dashboard game, a reviewed Play
+catalog, or a native input qualification. No evidence is promoted.
