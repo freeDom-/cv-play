@@ -106,20 +106,26 @@ def describe_effect(before, samples):
     return dict(status=status, samples=diffs, causal=False)
 
 
-def _events(path):
+def _events_from_stream(fp, *, on_event=None):
     consumed = 0
+    for index in range(MAX_EVENTS+1):
+        line = fp.readline(min(256*1024, MAX_LOG_BYTES-consumed)+1)
+        if not line:
+            return
+        consumed += len(line)
+        if index == MAX_EVENTS or consumed > MAX_LOG_BYTES or len(line) > 256*1024:
+            raise ValueError("Temporal recording exceeds event budget")
+        if on_event is not None:
+            on_event()
+        event = json.loads(line)
+        if not isinstance(event, dict) or not isinstance(event.get("event"), str):
+            raise ValueError("Invalid temporal event")
+        yield event
+
+
+def _events(path):
     with path.open("rb") as fp:
-        for index in range(MAX_EVENTS+1):
-            line = fp.readline(min(256*1024, MAX_LOG_BYTES-consumed)+1)
-            if not line:
-                return
-            consumed += len(line)
-            if index == MAX_EVENTS or consumed > MAX_LOG_BYTES or len(line) > 256*1024:
-                raise ValueError("Temporal recording exceeds event budget")
-            event = json.loads(line)
-            if not isinstance(event, dict) or not isinstance(event.get("event"), str):
-                raise ValueError("Invalid temporal event")
-            yield event
+        yield from _events_from_stream(fp)
 
 
 def analyze_temporal(root, session):

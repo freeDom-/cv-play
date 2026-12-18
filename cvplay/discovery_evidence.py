@@ -13,7 +13,7 @@ from .capture_region import validate_region
 from .core import Action, MAX_FRAME_BYTES
 from .native_backend import NATIVE_ENVIRONMENTS
 from .storage import canonical
-from .temporal import FRAME, ID, MAX_DATA_BYTES, MAX_STEPS, _events, _time
+from .temporal import FRAME, ID, MAX_DATA_BYTES, MAX_STEPS, _events_from_stream, _time
 
 MAX_IMPORTS = 256
 MAX_INDEX_BYTES = 32 * 1024 * 1024
@@ -66,7 +66,19 @@ def _read_recording(root, session, game, *, on_frame=None):
     """Adapt single screenshots and stored temporal keyframes, without capture."""
     sessions = _member(root, "sessions", directory=True)
     directory = _member(sessions, session, directory=True)
+    # Resolve the traditional log path first, as before. The same parser can
+    # instead be fed by a descriptor-pinned reader for raw route verification.
     log = _member(directory, "events.jsonl")
+
+    def open_member(name):
+        return (log if name == "events.jsonl" else _member(directory, name)).open("rb")
+
+    with open_member("events.jsonl") as stream:
+        return _read_open_recording(stream, open_member, game, on_frame=on_frame)
+
+
+def _read_open_recording(log, open_member, game, *, on_frame=None, budget=None):
+    """Parse the shared v1 log semantics with member access supplied by the caller."""
     frames = {}
     byte_budget = MAX_DATA_BYTES
     pixel_budget = MAX_DECODED_PIXELS
@@ -83,9 +95,11 @@ def _read_recording(root, session, game, *, on_frame=None):
         name = event.get(field)
         if type(name) is not str or not FRAME.fullmatch(name):
             raise ValueError("Invalid recorded frame reference")
+        if budget is not None:
+            budget.charge_ref()
         if name not in frames:
             limit = min(MAX_FRAME_BYTES, byte_budget)
-            with _member(directory, name).open("rb") as handle:
+            with open_member(name) as handle:
                 png = handle.read(limit + 1)
             if len(png) > limit:
                 raise ValueError("Recorded frames exceed byte budget")
@@ -99,6 +113,8 @@ def _read_recording(root, session, game, *, on_frame=None):
                     if pixels > pixel_budget:
                         raise ValueError("Recorded frames exceed decoded pixel budget")
                     pixel_budget -= pixels
+                    if budget is not None:
+                        budget.charge_pixels(pixels)
                     size = list(image.size)
                     image.verify()
                 with Image.open(BytesIO(png), formats=["PNG"]) as image:
@@ -116,7 +132,8 @@ def _read_recording(root, session, game, *, on_frame=None):
             raise ValueError("Capture geometry changed within the recording")
         return {"sha256": name[:-4], "elapsed": elapsed, "role": role}
 
-    for index, event in enumerate(_events(log)):
+    on_event = budget.charge_event if budget is not None else None
+    for index, event in enumerate(_events_from_stream(log, on_event=on_event)):
         kind = event["event"]
         elapsed = _time(event.get("elapsed"))
         if elapsed < last_elapsed or end is not None:

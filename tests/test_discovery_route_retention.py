@@ -13,6 +13,7 @@ from PIL import Image
 from cvplay import discovery_route_qualification as fixture
 from cvplay.app_profiles import ManagedProfiles
 from cvplay.discovery_evidence import import_recording
+from cvplay.discovery_clip import _SECURE_OPEN
 
 
 def _cli(module, *args):
@@ -93,16 +94,19 @@ def test_restored_workspace_retains_route_pins_and_raw_recordings(tmp_path):
     assert frozen.read_bytes() == candidate.data
     assert _recording_hashes(copy, sessions) == expected_raw
 
-    def verify():
+    def verify(*options):
         return _cli(
             "cvplay.discovery_candidate_route", "verify", "--profile", copy, "--candidate", frozen,
-            "--candidate-sha256", candidate.digest, "--scope-sha256", fixture._SCOPE,
+            "--candidate-sha256", candidate.digest, "--scope-sha256", fixture._SCOPE, *options,
         )
 
     assert verify() == {
         "candidate_sha256": candidate.digest, "offline_evidence_matches": True,
         "executable": False, "approved_for_play": False,
     }
+    if _SECURE_OPEN:
+        raw = verify("--raw-recordings-root", copy / "sessions")
+        assert raw["raw_recording_count"] == 3 and raw["referenced_png_bytes_verified"]
     assert _fixture_run(tmp_path, copy, frozen, candidate.digest, "after.json") == before
 
     # Invalidate a raw frame only in the throwaway restored copy. The pinned
@@ -112,6 +116,10 @@ def test_restored_workspace_retains_route_pins_and_raw_recordings(tmp_path):
         initial = next(row for row in map(json.loads, handle) if row["event"] == "initial_observation")
     (recording / initial["frame"]).rename(tmp_path / "withheld.png")
     assert verify()["offline_evidence_matches"]
+    if _SECURE_OPEN:
+        with pytest.raises(subprocess.CalledProcessError) as failure:
+            verify("--raw-recordings-root", copy / "sessions")
+        assert failure.value.returncode == 2 and not failure.value.stdout
     with pytest.raises(ValueError, match="Missing or unsafe recording member"):
         import_recording(copy, source_ids[0], fixture._GAME)
     assert _recording_hashes(profile, sessions) == expected_raw

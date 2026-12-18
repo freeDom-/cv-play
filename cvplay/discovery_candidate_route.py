@@ -91,6 +91,25 @@ def verify_candidate_route(root, data, *, expected_digest, expected_scope_sha256
         return expected
 
 
+def verify_candidate_raw_recordings(profile, data, *, raw_recordings_root, expected_digest,
+                                    expected_scope_sha256):
+    """Match an explicit raw tree to frozen evidence from a trusted profile.
+
+    Indexed verification uses the existing SQLite interface. The independent
+    raw root is descriptor-pinned only after that SQLite snapshot is closed.
+    Neither physical co-location, a filesystem snapshot, nor original whole-log
+    byte identity is verified.
+    """
+    from .discovery_candidate_raw import check_pinned_recordings, pinned_recordings_root
+
+    bound, trial = _candidate_inputs(data, expected_digest, expected_scope_sha256)
+    with _snapshot(profile) as db:
+        expected, checked = _verify_candidate_in_snapshot(db, data, bound, trial, expected_scope_sha256)
+    with pinned_recordings_root(raw_recordings_root) as sessions_fd:
+        count = check_pinned_recordings(sessions_fd, checked, trial)
+    return expected, count
+
+
 def _candidate_inputs(data, expected_digest, expected_scope_sha256):
     _pin(expected_digest, "candidate route")
     if type(data) is not bytes or not 1 <= len(data) <= MAX_BYTES:
@@ -129,6 +148,8 @@ def main(argv=None):
     verify_cmd = commands.add_parser("verify")
     verify_cmd.add_argument("--candidate", required=True, type=Path)
     verify_cmd.add_argument("--candidate-sha256", required=True)
+    verify_cmd.add_argument("--raw-recordings-root", type=Path,
+                            help="explicit local POSIX directory containing raw session subdirectories")
     for command in (compile_cmd, verify_cmd):
         command.add_argument("--profile", required=True, type=Path)
         command.add_argument("--scope-sha256", required=True)
@@ -140,14 +161,32 @@ def main(argv=None):
                 expected_scope_sha256=args.scope_sha256, trial=args.trial)
             print(candidate.data.decode("utf-8"), end="")
         else:
-            candidate = verify_candidate_route(
-                args.profile, _read_local_artifact(args.candidate, MAX_BYTES),
-                expected_digest=args.candidate_sha256, expected_scope_sha256=args.scope_sha256)
+            opts = dict(expected_digest=args.candidate_sha256, expected_scope_sha256=args.scope_sha256)
+            raw = {}
+            if args.raw_recordings_root is not None:
+                from .discovery_clip import _clip_directory, _read_member
+
+                with _clip_directory(args.candidate) as (parent_fd, name):
+                    data = _read_member(parent_fd, name, MAX_BYTES)
+                candidate, count = verify_candidate_raw_recordings(
+                    args.profile, data, raw_recordings_root=args.raw_recordings_root, **opts,
+                )
+                raw = dict(raw_recording_count=count, referenced_png_bytes_verified=True,
+                           canonical_log_evidence_matches=True, original_log_bytes_verified=False,
+                           profile_co_location_verified=False, capture_independence_verified=False,
+                           visual_outcome_verified=False)
+            else:
+                candidate = verify_candidate_route(
+                    args.profile, _read_local_artifact(args.candidate, MAX_BYTES), **opts)
             print(canonical(dict(candidate_sha256=candidate.digest, offline_evidence_matches=True,
-                                 executable=False, approved_for_play=False)))
+                                 executable=False, approved_for_play=False, **raw)))
     except (OSError, sqlite3.Error):
+        if args.command == "verify" and args.raw_recordings_root is not None:
+            parser.error("Could not read the pinned raw recordings or route inputs")
         parser.error("Could not read the pinned route inputs or discovery database")
     except (ValueError, TypeError, KeyError, StopIteration, RecursionError, OverflowError):
+        if args.command == "verify" and args.raw_recordings_root is not None:
+            parser.error("Pinned raw recordings or route inputs are invalid, unsupported or over budget")
         parser.error("Pinned route inputs or discovery evidence are invalid")
 
 

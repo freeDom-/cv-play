@@ -68,7 +68,8 @@ def _clip_directory(path):
         yield fd, path.name
 
 
-def _read_member(parent_fd, name, maximum):
+@contextmanager
+def _regular_member(parent_fd, name):
     if not name or Path(name).name != name or name in (".", ".."):
         raise ValueError("Use a single clip filename beside the manifest")
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -77,9 +78,14 @@ def _read_member(parent_fd, name, maximum):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError("Clip members must be regular files")
         with os.fdopen(fd, "rb", closefd=False) as handle:
-            return handle.read(maximum + 1)
+            yield handle
     finally:
         os.close(fd)
+
+
+def _read_member(parent_fd, name, maximum):
+    with _regular_member(parent_fd, name) as handle:
+        return handle.read(maximum + 1)
 
 
 def _unique(items):
