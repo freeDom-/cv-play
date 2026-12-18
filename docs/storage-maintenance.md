@@ -72,3 +72,20 @@ connection; the audit does not commit any changes. In particular,
 rebuilding a shared key from sorted sessions could silently change its
 representative. Keep the profile and a verified independent backup; do not
 drop/recreate these tables to clear a diagnostic.
+
+### Keep frozen route evidence together
+
+If retaining a frozen route, keep its exact candidate bytes and pins together
+with the profile, the source recordings and the replay trial. A verified
+workspace backup includes the candidate file when it is stored inside that
+workspace; keep any separately stored artifact and its pins separately.
+Stop external writers before backup and restore only to a new destination.
+
+The route verifier rederives the candidate from pinned, indexed SQLite
+evidence. `offline_evidence_matches` does not prove that the original
+recording files are still present or intact. Backup verification checks the
+files captured by that backup, not whether the workspace already lacked a
+referenced PNG before backup. The recording importer validates actual frame
+files and refuses a missing or changed frame. Do not remove older recordings
+just because the retention review lists them or a route still verifies.
+Restoring evidence does not select, approve, or promote a strategy.
