@@ -3,6 +3,7 @@ from collections import deque
 from dataclasses import replace
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sqlite3
@@ -39,6 +40,30 @@ _SCOPE = _hash([VERSION, dict(game=_GAME, environment=_EVIDENCE_FORMAT_ENV,
                 image_size=list(_SIZE), capture_size=list(_SIZE), capture_region=None,
                 action_capabilities=_CAPS.describe())])
 _FIXTURE_OWNER = object()
+_RESULT_BYTES = 4096
+_RESULT_LIMIT_SECONDS = 15
+# Keep the child startup private and independent of cwd, PYTHONPATH, site
+# hooks and user-installed Python modules. Load only modules already chosen
+# by the parent Python installation, not an import root from the manifest.
+_SOCKET_GUARD = """
+import sys
+def _deny_socket(event, args):
+    if event.startswith("socket."):
+        raise PermissionError("Python sockets are disabled in fixture evaluation")
+sys.addaudithook(_deny_socket)
+"""
+_BOOTSTRAP = _SOCKET_GUARD + """
+from pathlib import Path
+implementation_path, pillow_path = (Path(arg) for arg in sys.argv[1:3])
+del sys.argv[1:3]
+sys.path[:0] = [str(implementation_path.parent.parent), str(pillow_path.parent.parent)]
+from PIL import Image
+from cvplay import discovery_route_qualification
+if (Path(discovery_route_qualification.__file__).resolve() != implementation_path
+        or Path(Image.__file__).resolve() != pillow_path):
+    raise RuntimeError("Unexpected qualification implementation")
+discovery_route_qualification._worker()
+"""
 
 
 def _screen(index):
@@ -206,23 +231,88 @@ def _evaluate(root, path, digest, *, fault=None):
               and game._attempts == len(_ACTIONS)
               and actions == [action_dict(action) for action in _ACTIONS]
               and run["reasoning_requests"] == run["reasoning_actions"] == 0)
+    summary = {k: run[k] for k in ("actions", "terminal", "stop", "elapsed_seconds",
+                                    "reasoning_requests", "reasoning_actions", "route_qualification")}
     return dict(passed=passed, scope="built_in_offline_fixture_only", candidate_sha256=policy.digest,
                 action_attempts=game._attempts, fixture_deliveries=actions,
-                goal_observed=goal_observed, run=run, native=False, game_qualified=False,
+                goal_observed=goal_observed, run=summary, native=False, game_qualified=False,
                 approved_for_play=False, promotion=False)
 
 
 def _worker():
-    # Entry point for the fresh evaluator process. Reads pins only; no
-    # environment, game window, backend or model may be chosen by an input.
-    root, path, digest = sys.argv[1:]
-    print(json.dumps(_evaluate(Path(root), Path(path), digest)))
+    # Only the trusted isolated child receives paths in its private cwd; the
+    # CLI accepts none. Profile and candidate are read-only to evaluation.
+    root, path, digest, output = sys.argv[1:]
+    encoded = json.dumps(_evaluate(Path(root), Path(path), digest), allow_nan=False).encode("utf-8")
+    if len(encoded) > _RESULT_BYTES:
+        raise ValueError("Offline route evaluator result exceeds its budget")
+    with Path(output).open("xb") as handle:
+        handle.write(encoded)
+
+
+def _unique(items):
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("Duplicate offline evaluator result field")
+    return result
+
+
+def _read_result(path, digest):
+    data = _read_local_artifact(path, _RESULT_BYTES)
+    if len(data) > _RESULT_BYTES:
+        raise ValueError("Offline route evaluator result exceeds its budget")
+    try:
+        result = json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
+    except RecursionError as exc:
+        raise ValueError("Invalid offline route evaluator result") from exc
+    denied = {"native", "game_qualified", "approved_for_play", "promotion"}
+    if (type(result) is not dict or set(result) != denied | {"passed", "scope",
+            "candidate_sha256", "action_attempts", "fixture_deliveries", "goal_observed", "run"}
+            or any(result[k] is not False for k in denied)
+            or result["scope"] != "built_in_offline_fixture_only" or result["candidate_sha256"] != digest
+            or any(type(result[k]) is not bool for k in ("passed", "goal_observed"))):
+        raise ValueError("Invalid offline route evaluator result")
+    actions = [action_dict(a) for a in _ACTIONS]
+    count, deliveries, run = result["action_attempts"], result["fixture_deliveries"], result["run"]
+    if (type(count) is not int or not 0 <= count <= len(actions)
+            or type(deliveries) is not list or len(deliveries) > count
+            or deliveries != actions[:len(deliveries)]
+            or type(run) is not dict or set(run) != {"actions", "terminal", "stop", "elapsed_seconds",
+                    "reasoning_requests", "reasoning_actions", "route_qualification"}
+            or type(run["actions"]) is not int or run["actions"] != count
+            or type(run["terminal"]) is not bool
+            or any(type(run[k]) is not int or run[k] != 0 for k in ("reasoning_requests", "reasoning_actions"))
+            or type(run["elapsed_seconds"]) not in (int, float)
+            or not 0 <= run["elapsed_seconds"] <= _RESULT_LIMIT_SECONDS
+            or type(run["stop"]) is not str or run["stop"] not in (
+                "fixture route complete", "deadline", "cancelled", "tick budget", "action budget",
+                "terminal", "stale route before frame", "stale route postcondition", "route abstained",
+                "unexpected_before", "unexpected_after", "unexpected_action", "delivery_not_confirmed",
+                "stale_observation", "unfinished_step",
+                "route recapture generation", "route recapture proposal_age", "route recapture capture_age",
+                "route recapture geometry", "route recapture visual_change", "route admission deadline",
+                "route admission proposal_age", "route admission capture_age")):
+        raise ValueError("Invalid offline route evaluator trace")
+    status = run["route_qualification"]
+    complete = run["stop"] == "fixture route complete"
+    if (type(status) is not dict or set(status) != {"status", "reason", "verified", "planned", "authority"}
+            or status["status"] != ("complete" if complete else "abstained")
+            or status["reason"] != (None if complete else run["stop"])
+            or type(status["verified"]) is not int or not 0 <= status["verified"] <= len(deliveries)
+            or type(status["planned"]) is not int or status["planned"] != len(actions)
+            or status["authority"] != "descriptive_only"
+            or result["goal_observed"] != (status["verified"] == len(actions))
+            or complete != result["goal_observed"]
+            or result["passed"] != (complete and result["goal_observed"] and run["terminal"]
+                                    and deliveries == actions)):
+        raise ValueError("Invalid offline route evaluator outcome")
+    return result
 
 
 def qualify_fixture():
     """Record, index and freeze in scratch, then replay in a fresh process."""
     with tempfile.TemporaryDirectory(prefix="cv-play-route-qualification-") as directory:
-        root = Path(directory)
+        root = Path(directory).resolve()
         try:
             frozen = _train_fixture(root)
         except sqlite3.Error as exc:
@@ -231,15 +321,24 @@ def qualify_fixture():
         path.write_bytes(frozen.data)
         db = root / "knowledge.sqlite3"
         database_sha = sha256(db.read_bytes()).digest()
+        result_path = root / "result.json"
+        # Python -I ignores PYTHON* settings and the caller's current
+        # directory; -S also prevents sitecustomize or .pth execution.
+        # Keep only SystemRoot/WINDIR for Windows process loading.
+        child_env = {key: value for key, value in os.environ.items()
+                     if os.name == "nt" and key.upper() in ("SYSTEMROOT", "WINDIR")}
         try:
             completed = subprocess.run(
-                [sys.executable, "-B", "-c", "from cvplay.discovery_route_qualification import _worker; _worker()",
-                 str(root), str(path), frozen.digest], capture_output=True, text=True, timeout=15)
+                [sys.executable, "-I", "-B", "-S", "-c", _BOOTSTRAP,
+                 str(Path(__file__).resolve()), str(Path(Image.__file__).resolve()),
+                 str(root), str(path), frozen.digest, str(result_path)],
+                cwd=root, env=child_env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=_RESULT_LIMIT_SECONDS)
         except subprocess.TimeoutExpired as exc:
             raise ValueError("Offline route evaluator timed out") from exc
         if completed.returncode:
             raise ValueError("Offline route evaluator failed")
-        result = json.loads(completed.stdout)
+        result = _read_result(result_path, frozen.digest)
         if (sha256(db.read_bytes()).digest() != database_sha or path.read_bytes() != frozen.data):
             raise ValueError("Offline route evaluator modified its frozen inputs")
         result["fresh_process"] = True

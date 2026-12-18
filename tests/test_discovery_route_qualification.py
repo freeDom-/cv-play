@@ -10,8 +10,8 @@ import pytest
 
 from cvplay.actions import action_dict
 from cvplay.discovery_route_qualification import (
-    _ACTIONS, _CAPS, _FIXTURE_OWNER, _QualificationGame, _QualificationRoute,
-    _evaluate, _reject_reasoning, _train_fixture,
+    _ACTIONS, _BOOTSTRAP, _CAPS, _FIXTURE_OWNER, _RESULT_BYTES, _SOCKET_GUARD,
+    _QualificationGame, _QualificationRoute, _evaluate, _read_result, _reject_reasoning, _train_fixture,
 )
 from cvplay.hybrid import run_hybrid
 
@@ -85,9 +85,9 @@ def test_rejects_foreign_environment_reused_fixture_and_wrong_artifact_pin(froze
 
 
 def test_actual_cli_isolated_mixed_route_and_no_network(tmp_path):
-    # Both the CLI and its fresh child inherit this check. A connection or
-    # socket construction aborts the process even if a future worker tries
-    # to swallow the error. This verifies no Python networking, not a sandbox.
+    # A connection or socket construction aborts the genuine parent
+    # immediately. The isolated child deliberately ignores this hook and
+    # installs the exact bootstrap socket guard tested separately below.
     config = tmp_path / "startup"
     config.mkdir()
     (config / "sitecustomize.py").write_text(
@@ -97,12 +97,34 @@ def test_actual_cli_isolated_mixed_route_and_no_network(tmp_path):
         "        os._exit(79)\n"
         "sys.addaudithook(no_socket)\n"
     )
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
-        (str(config), str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH", ""))))
+    shadow = tmp_path / "pythonpath"
+    for folder, sentinel in ((tmp_path, "cwd-loaded"), (shadow, "path-loaded")):
+        fake = folder / "cvplay"
+        fake.mkdir(parents=True)
+        (fake / "__init__.py").write_text("")
+        (fake / "discovery_route_qualification.py").write_text(
+            "from pathlib import Path\n"
+            f"Path({str(tmp_path / sentinel)!r}).touch()\n"
+            "def _worker(): print('{\"passed\":true, \"forged\":true}')\n"
+        )
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(config), str(shadow))))
     forbidden = subprocess.run([sys.executable, "-B", "-c", "import socket; socket.socket()"],
                                cwd=tmp_path, env=env, timeout=5)
     assert forbidden.returncode == 79
-    cmd = [sys.executable, "-B", "-m", "cvplay.cli"]
+    for directory, sentinel in ((tmp_path, "cwd-loaded"), (config, "path-loaded")):
+        old_child = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "from cvplay.discovery_route_qualification import _worker; _worker()"],
+            cwd=directory, env=env, check=True, text=True, capture_output=True, timeout=5)
+        assert json.loads(old_child.stdout)["forged"] is True
+        marker = tmp_path / sentinel
+        assert marker.is_file()
+        marker.unlink()
+    # Start the real parent entry point from the same package as this test.
+    # An unisolated child would resolve the cwd or PYTHONPATH lookalike.
+    cmd = [sys.executable, "-B", "-c",
+           "import sys; sys.path.insert(0, sys.argv.pop(1)); from cvplay.cli import main; main()",
+           str(Path(__file__).resolve().parents[1])]
     completed = subprocess.run(cmd + ["qualification-discovery-route"], cwd=tmp_path, env=env,
                                check=True, text=True, capture_output=True, timeout=20)
     report = json.loads(completed.stdout)
@@ -112,9 +134,43 @@ def test_actual_cli_isolated_mixed_route_and_no_network(tmp_path):
     assert report["run"]["route_qualification"]["verified"] == 2 and report["goal_observed"]
     assert report["run"]["terminal"] and report["run"]["reasoning_requests"] == 0
     assert not any(report[k] for k in ("native", "game_qualified", "approved_for_play", "promotion"))
-    assert [path.name for path in tmp_path.iterdir()] == ["startup"]
+    assert {path.name for path in tmp_path.iterdir()} == {"startup", "cvplay", "pythonpath"}
+    assert "forged" not in report and len(report["candidate_sha256"]) == 64
     denied = subprocess.run(cmd + ["--profile", str(tmp_path / "must-not-exist"),
                                   "qualification-discovery-route"], cwd=tmp_path, env=env,
                             text=True, capture_output=True, timeout=20)
     assert denied.returncode == 2 and "own disposable profile" in denied.stderr
     assert not (tmp_path / "must-not-exist").exists()
+
+
+def test_evaluator_bootstrap_disables_python_socket_creation():
+    assert _BOOTSTRAP.startswith(_SOCKET_GUARD)
+    result = subprocess.run([sys.executable, "-I", "-B", "-S", "-c",
+                             _SOCKET_GUARD + "\nimport socket; socket.socket()"],
+                            capture_output=True, text=True, timeout=5)
+    assert result.returncode != 0
+    assert "Python sockets are disabled in fixture evaluation" in result.stderr
+
+
+def test_bounded_report_and_candidate_trace_shape(tmp_path, frozen):
+    surface = tmp_path / "result.json"
+    _, _, digest = frozen
+    report = _evaluate(*frozen)
+    surface.write_text(json.dumps(report), encoding="utf-8")
+    assert _read_result(surface, digest) == report
+    for changes in ({"approval": True}, {"native": True}, {"action_attempts": True},
+                    {"candidate_sha256": "0" * 64}, {"fixture_deliveries": []},
+                    {"goal_observed": False}):
+        surface.write_text(json.dumps(report | changes), encoding="utf-8")
+        with pytest.raises(ValueError, match="Invalid offline"):
+            _read_result(surface, digest)
+    surface.write_text(json.dumps(report | {"run": report["run"] | {"elapsed_seconds": float("inf")}}),
+                       encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid offline"):
+        _read_result(surface, digest)
+    surface.write_bytes(b" " * (_RESULT_BYTES + 1))
+    with pytest.raises(ValueError, match="result exceeds"):
+        _read_result(surface, digest)
+    surface.write_bytes(b'{"candidate_sha256":null,"candidate_sha256":null}')
+    with pytest.raises(ValueError, match="Duplicate offline"):
+        _read_result(surface, digest)

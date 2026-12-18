@@ -26,6 +26,15 @@ model, native backend, or OS input is used. Evaluation does not write game
 evidence or policy records; SQLite may still create ordinary WAL coordination
 sidecars for a read-only connection.
 
+The evaluator starts in the private temporary directory with Python's
+isolated/no-site startup. It loads the cv-play and Pillow package files already
+chosen by the genuine parent, ignores outer-directory modules and PYTHONPATH,
+and disables Python socket operations. The parent validates a bounded result
+file, not subprocess stdout. This is repo-owned Python wiring, not a sandbox
+against arbitrary in-process callers, compromised installed code, or a
+different interpreter. The cancellation callback is a trusted internal/test
+hook, not an operator-selected plugin.
+
 On success the JSON reports two fixture deliveries and two verified
 postconditions, zero reasoning requests, actual scheduler elapsed time,
 and unchanged database and candidate file bytes. The temporary directory
