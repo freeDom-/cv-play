@@ -1,17 +1,19 @@
 """Read-only replay of externally supplied ordered PNGs against a discovery index."""
 import argparse
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
 from io import BytesIO
 import json
+import os
+from os import open as _open
 from pathlib import Path
 import re
 import sqlite3
+import stat
 
 from PIL import Image
 
 from .core import MAX_FRAME_BYTES, Observation
-from .discovery_evidence import _member
 from .discovery_states import _connect, _lookup_png, _query_scope
 from .perception import LocalPerception
 from .temporal import changes
@@ -22,6 +24,47 @@ MAX_CLIP_BYTES = 32 * 1024 * 1024
 MAX_CLIP_PIXELS = 48 * 1024 * 1024
 MAX_OFFSET_MS = 60 * 60 * 1000
 _FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.png")
+_SECURE_OPEN = (
+    os.open in os.supports_dir_fd
+    and all(hasattr(os, flag) for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"))
+)
+
+
+@contextmanager
+def _clip_directory(path):
+    if not _SECURE_OPEN:
+        raise ValueError("Clip replay requires safe no-follow directory-relative file opens on this platform")
+    path = Path(path).absolute()
+    if any(part == ".." for part in path.parts) or not path.name:
+        raise ValueError("Use a clip manifest path without parent traversals")
+
+    # Open every directory component relative to its already-open parent.
+    # After the walk, the manifest and all PNGs use the same pinned directory,
+    # even if its pathname changes while the clip is being read.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = _open(path.anchor, flags)
+    try:
+        for part in path.parent.parts[1:]:
+            next_fd = _open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        yield fd, path.name
+    finally:
+        os.close(fd)
+
+
+def _read_member(parent_fd, name, maximum):
+    if not name or Path(name).name != name or name in (".", ".."):
+        raise ValueError("Use a single clip filename beside the manifest")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = _open(name, flags, dir_fd=parent_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Clip members must be regular files")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            return handle.read(maximum + 1)
+    finally:
+        os.close(fd)
 
 
 def _unique(items):
@@ -33,11 +76,7 @@ def _unique(items):
     return result
 
 
-def _manifest(path):
-    path = Path(path)
-    parent = path.parent.resolve()
-    with _member(parent, path.name).open("rb") as handle:
-        raw = handle.read(MAX_MANIFEST_BYTES + 1)
+def _manifest(raw):
     if len(raw) > MAX_MANIFEST_BYTES:
         raise ValueError("Clip manifest exceeds byte budget")
     try:
@@ -66,12 +105,17 @@ def _manifest(path):
         if has_time:
             previous = offset
         samples.append((row["file"], offset))
-    return parent, manifest["source"], timed, samples
+    return manifest["source"], timed, samples
 
 
 def replay_clip(root, session, manifest):
     """Read candidate matches and adjacent scene differences, never learning them."""
-    parent, source, timed, samples = _manifest(manifest)
+    with _clip_directory(manifest) as (parent_fd, name):
+        source, timed, samples = _manifest(_read_member(parent_fd, name, MAX_MANIFEST_BYTES))
+        return _replay_samples(root, session, parent_fd, source, timed, samples)
+
+
+def _replay_samples(root, session, parent_fd, source, timed, samples):
     root = Path(root).resolve()
     detector = LocalPerception()
     previous = None
@@ -86,8 +130,7 @@ def replay_clip(root, session, manifest):
             raise ValueError("Clip exceeds decoded pixel budget")
         for ordinal, (filename, offset) in enumerate(samples):
             limit = min(MAX_FRAME_BYTES, remaining)
-            with _member(parent, filename).open("rb") as handle:
-                png = handle.read(limit + 1)
+            png = _read_member(parent_fd, filename, limit)
             if not 1 <= len(png) <= limit:
                 raise ValueError("Clip frame exceeds encoded byte budget or is empty")
             remaining -= len(png)

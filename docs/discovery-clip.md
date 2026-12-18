@@ -35,6 +35,13 @@ action history, aligns no actions, and writes nothing to the discovery or
 control ledgers. A candidate is not a verified state, reward, cause, or
 permission to dispatch input.
 
-Only files beside the manifest are accepted, with no symlinked members. Limits:
+Clip replay requires an OS with safe directory-relative, no-follow file opens
+(Linux is supported). The command refuses to read files on platforms without
+those primitives, including Windows; ordinary discovery-state queries are
+unaffected. Use the actual directory path without any symlinked components.
+For example, on macOS a path under a symlinked `/tmp` must use its real location
+such as `/private/tmp` instead. Parent traversals (`..`) are also refused.
+The manifest and PNGs must be regular files in the same pinned directory.
+Limits:
 64 frames, 16 KiB manifest, 8 MiB per frame, 32 MiB total encoded frame data and
 48 Mi decoded pixels. A failed sample rejects the entire report.
