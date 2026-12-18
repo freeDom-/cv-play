@@ -3,7 +3,8 @@
 Export the frames you want to inspect as static PNGs. Put them next to a
 manifest and list them in presentation order, not filename order. Frames must
 already have the selected discovery index's image dimensions. The tool does not
-resize images, open video containers, extract audio, or fetch files.
+resize images, extract audio, fetch files, or open general-purpose containers
+(such as MP4 or WebM).
 
 ```json
 {
@@ -45,3 +46,29 @@ The manifest and PNGs must be regular files in the same pinned directory.
 Limits:
 64 frames, 16 KiB manifest, 8 MiB per frame, 32 MiB total encoded frame data and
 48 Mi decoded pixels. A failed sample rejects the entire report.
+
+### Decode one short local animated PNG
+
+Instead of a manifest of already-extracted keyframes, pass one animated PNG
+with `--apng`:
+
+```sh
+python -m cvplay.discovery_clip --profile path/to/existing-profile --session INDEXED_SESSION --apng clip.apng
+```
+
+This initial decoder accepts 2–64 frames with an 8-bit, noninterlaced RGB or
+RGBA canvas and no separate poster image, palette or compressed metadata.
+The composited canvas must stay opaque and match the discovery image size.
+It decodes one pass in presentation order, including cropped frame blend
+and disposal, with a 16 MiB container limit, a 4,096 chunk limit and the same
+decoded pixel and derived PNG limits as the manifest path. It reads a single
+pinned regular file using the same POSIX path rules. If the clip is unsupported
+or too long, export selected static PNGs and use the manifest instead.
+
+The report labels the source `animated_png` and clock `order_only`. It ignores
+frame delays and loops, so it cannot make a capture-rate or action-timing
+claim. The container hash identifies the supplied bytes only; per-frame
+hashes identify **derived static RGB PNGs**, not original capture artifacts.
+Re-encoding can turn a byte-exact static PNG match into a perceptual match.
+Candidate lookup and motion reports still use one read-only index snapshot.
+Nothing is imported, learned or authorized for play.
