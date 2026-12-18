@@ -115,7 +115,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None, _route_qualification=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None, _route_qualification=None, record_host_call_timing=False, _host_timing_interrupted=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -160,6 +160,12 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                  not max_age_ms <= max_reasoning_age_ms <= 30000)) or
                 type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= 20):
             raise ValueError("Invalid hybrid limits")
+        if (type(record_host_call_timing) is not bool or
+                (record_host_call_timing and (recording is None or session_mode != "explore" or not callable(_host_timing_interrupted)
+                 or local_policy is None or paired_control_probe is not None or _route_qualification is not None
+                 or reward_policy is not None or skills or max_requests or live_model is not None)) or
+                (not record_host_call_timing and _host_timing_interrupted is not None)):
+            raise ValueError("Host-call timing requires a standalone recorded native Explore session")
         if _route_qualification is not None:
             from .discovery_route_qualification import _QualificationGame, _QualificationRoute, _reject_reasoning
             if (type(_route_qualification) is not _QualificationRoute or type(env) is not _QualificationGame or
@@ -246,10 +252,22 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
         next_monitor=0.
         previous_monitor_digest=None
         initial_digest=None
+        call_intervals = None
+        clock_fields = {}
+        if record_host_call_timing:
+            from .host_call_timing import CLOCK, brackets
+            call_intervals = {}
+            clock_fields = {"host_call_clock": CLOCK}
+
+        def call(kind, fn):
+            if call_intervals is None:
+                return telemetry.timed(kind, fn)
+            return telemetry.timed(kind, fn, clock=time.monotonic, intervals=call_intervals)
+
         if recording is not None:
             recording.event("configuration",mode="hybrid",action_capabilities=caps.describe(),
                             seconds=seconds,max_age_ms=max_age_ms,max_actions=max_actions,
-                            scheduler="hybrid",
+                            scheduler="hybrid",**clock_fields,
                             **({"session_mode":session_mode} if session_mode is not None else {}),
                             **({"reasoning_capture_ms":monitor_interval} if monitor_interval else {}),
                             max_requests=max_requests,objective=objective.describe() if objective else None,
@@ -387,7 +405,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             if candidate is not None:
                 if not stopping():
                     stage="recapture"
-                    check = mailbox.publish(telemetry.timed("recapture",env.observe))
+                    if call_intervals is not None:
+                        call_intervals.clear()
+                    check = mailbox.publish(call("recapture",env.observe))
                     reason,validation=mismatch(candidate,check,reasoning=local is None,allow_guard=local is None)
                     if reason is None and local is None and revalidation=="guarded_menu_edges":
                         intermediate=match_observation(frame.observation,check.observation,candidate.action,guarded=True)
@@ -450,7 +470,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             stage="dispatch"
                             try:
                                 if paired_control_probe is None:
-                                    outcome = telemetry.timed("dispatch",lambda:env.act(candidate.action))
+                                    outcome = call("dispatch",lambda:env.act(candidate.action))
                                 else:
                                     def require_admission():
                                         reason = admission_refusal()
@@ -515,9 +535,18 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                     settle_until=min(deadline,time.monotonic()+settle_ms/1000)
                                     while time.monotonic()<settle_until and not stopping():
                                         time.sleep(min(.02,max(0,settle_until-time.monotonic())))
-                                after = mailbox.publish(telemetry.timed("post_capture",env.observe)).observation
+                                after = mailbox.publish(call("post_capture",env.observe)).observation
+                                after_name = recording.frame(after)
+                                timing_fields = {}
+                                if (call_intervals is not None and validation == "exact" and not latched and
+                                        check.observation.geometry is not None and
+                                        check.observation.geometry == after.geometry and
+                                        not _host_timing_interrupted() and time.monotonic() <= deadline):
+                                    timing = brackets(call_intervals, start, deadline)
+                                    if timing is not None:
+                                        timing_fields["host_call_intervals_us"] = timing
                                 recording.event("action_result",step=generation-1,
-                                                after=recording.frame(after),reward=outcome.reward,
+                                                after=after_name,reward=outcome.reward,**timing_fields,
                                                 reward_source="native",terminal=terminal,
                                                 reward_known=outcome.reward is not None,
                                                 reward_authority="environment_outcome" if outcome.reward is not None else "unknown",

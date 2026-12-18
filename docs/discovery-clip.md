@@ -131,3 +131,27 @@ presentation or prove when the movement started. Session-log elapsed values
 mark event creation, not the moment pixels were sampled or an input reached a
 game. Neither this fixture nor the file-based replay establishes action timing
 or causation.
+
+### Local host timing for recorded native exploration
+
+For an already authorized `visual-explore-live` session, add
+`--record-host-call-timing` to opt in on Windows or Linux X11, then use
+`cv-play --profile PATH temporal-analyze SESSION`. The timing appears only for
+completed recorded actions with a fresh exact revalidation, unchanged capture
+geometry and coherent, in-budget call intervals. This is separate from preview,
+paired control probes, model sessions, and external PNG/APNG replay. It adds no
+captures, inputs, files, pixels or network calls and does not change approvals.
+
+The six endpoints are quantized microseconds relative to this scheduler start
+(not a wall clock or a timebase shared between recordings). They bracket the
+existing pre-dispatch recapture call, the outer dispatch call (including its
+backend checks and cleanup), and the associated post-observe call. Use them to
+distinguish host-side work and settling/writes from the old JSONL append
+`elapsed` fields, not to estimate game-response latency. The bounds do not
+attest any clock, OS event time, game delivery, screen presentation or cause of
+a visible change. Equal endpoints can reflect clock resolution. The reader
+needs an explicit eligible completion: the watchdog status before ordinary
+cleanup and external stop state at finalization must not indicate interruption.
+Incomplete or interrupted sessions do not expose brackets; older and
+non-opt-in recordings have no host-call timing. The normal indexed discovery evidence and
+its existing pins are unchanged.

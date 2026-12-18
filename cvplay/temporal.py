@@ -106,7 +106,7 @@ def describe_effect(before, samples):
     return dict(status=status, samples=diffs, causal=False)
 
 
-def _events_from_stream(fp, *, on_event=None):
+def _events_from_stream(fp, *, on_event=None, object_pairs_hook=None):
     consumed = 0
     for index in range(MAX_EVENTS+1):
         line = fp.readline(min(256*1024, MAX_LOG_BYTES-consumed)+1)
@@ -117,15 +117,25 @@ def _events_from_stream(fp, *, on_event=None):
             raise ValueError("Temporal recording exceeds event budget")
         if on_event is not None:
             on_event()
-        event = json.loads(line)
+        event = json.loads(line, object_pairs_hook=object_pairs_hook)
         if not isinstance(event, dict) or not isinstance(event.get("event"), str):
             raise ValueError("Invalid temporal event")
         yield event
 
 
-def _events(path):
+def _events(path, *, object_pairs_hook=None):
     with path.open("rb") as fp:
-        yield from _events_from_stream(fp)
+        yield from _events_from_stream(fp, object_pairs_hook=object_pairs_hook)
+
+
+def _unique_timing_fields(pairs):
+    """Reject duplicate reserved metadata, without altering legacy keys."""
+    event = {}
+    for key, value in pairs:
+        if key in ("host_call_clock", "host_call_intervals_us", "host_call_timing_eligible") and key in event:
+            raise ValueError("Invalid host-call timing")
+        event[key] = value
+    return event
 
 
 def analyze_temporal(root, session):
@@ -167,6 +177,12 @@ def analyze_temporal(root, session):
     initialized = False
     terminal = False
     ended = False
+    host_clock = None
+    host_limit_us = None
+    host_timings = {}
+    last_host_offset = -1
+    interrupted = False
+    host_timing_eligible = None
 
     def finish():
         nonlocal active
@@ -176,7 +192,7 @@ def analyze_temporal(root, session):
             rows.append(row)
             active = None
 
-    for event in _events(directory / "events.jsonl"):
+    for event in _events(directory / "events.jsonl", object_pairs_hook=_unique_timing_fields):
         kind = event["event"]
         elapsed = _time(event.get("elapsed"))
         if elapsed < last_elapsed:
@@ -186,6 +202,27 @@ def analyze_temporal(root, session):
             raise ValueError("Events after recording end")
         if kind in ("session_end", "session_error"):
             ended = True
+            interrupted = (kind == "session_error" or event.get("watchdog_stop") is True or
+                           event.get("stop") in ("cancelled", "interrupted"))
+        if "host_call_clock" in event:
+            from .host_call_timing import CLOCK
+            seconds = event.get("seconds")
+            if (kind != "configuration" or host_clock is not None or initialized or
+                    event["host_call_clock"] != CLOCK or event.get("mode") != "hybrid" or
+                    event.get("session_mode") != "explore" or type(seconds) not in (float, int) or
+                    not .1 <= seconds <= 30):
+                raise ValueError("Invalid host-call timing")
+            host_clock = CLOCK
+            host_limit_us = int(seconds*1_000_000)
+        if "host_call_intervals_us" in event and (kind != "action_result" or host_clock is None):
+            raise ValueError("Invalid host-call timing")
+        if "host_call_timing_eligible" in event:
+            eligible = event["host_call_timing_eligible"]
+            if (kind != "session_end" or host_clock is None or host_timing_eligible is not None or
+                    type(eligible) is not bool or type(event.get("watchdog_stop")) is not bool or
+                    type(event.get("stop")) is not str):
+                raise ValueError("Invalid host-call timing")
+            host_timing_eligible = eligible
         if kind == "initial_observation":
             if initialized or pending is not None or rows:
                 raise ValueError("Duplicate or misplaced initial observation")
@@ -223,6 +260,13 @@ def analyze_temporal(root, session):
             row = dict(step=pending["step"], key=pending["key"], reward=reward,
                        reward_source=source, terminal=terminal, request_elapsed=pending["elapsed"],
                        sample_elapsed=[elapsed-pending["elapsed"]])
+            if "host_call_intervals_us" in event:
+                from .host_call_timing import validate_brackets
+                sampled = validate_brackets(event["host_call_intervals_us"])
+                if sampled["recapture"][0] < last_host_offset or sampled["post_capture"][1] > host_limit_us:
+                    raise ValueError("Invalid host-call timing")
+                last_host_offset = sampled["post_capture"][1]
+                host_timings[row["step"]] = sampled
             active = (row, before, [after])
             pending = None
         elif kind == "temporal_sample":
@@ -234,7 +278,20 @@ def analyze_temporal(root, session):
             active[2].append(after)
             active[0]["sample_elapsed"].append(elapsed-active[0]["request_elapsed"])
     finish()
-    return dict(schema_version=1, session=session, complete=initialized and last_kind == "session_end" and pending is None,
-                transitions=rows, counts=dict(Counter(row["status"] for row in rows)),
-                history_size=len(history.samples), frame_bytes=MAX_DATA_BYTES-budget,
-                causal=False, promotion=False)
+    report = dict(schema_version=1, session=session, complete=initialized and last_kind == "session_end" and pending is None,
+                  transitions=rows, counts=dict(Counter(row["status"] for row in rows)),
+                  history_size=len(history.samples), frame_bytes=MAX_DATA_BYTES-budget,
+                  causal=False, promotion=False)
+    if host_clock is not None:
+        if interrupted or not report["complete"] or host_timing_eligible is not True:
+            host_timings.clear()
+        for row in rows:
+            sampled = host_timings.get(row["step"])
+            if sampled is not None:
+                row["host_call_intervals_us"] = sampled
+                row["pre_return_to_dispatch_entry_us"] = sampled["dispatch"][0]-sampled["recapture"][1]
+                row["dispatch_return_to_post_entry_us"] = sampled["post_capture"][0]-sampled["dispatch"][1]
+        report["host_call_timing"] = dict(clock=host_clock, timed_transitions=len(host_timings),
+            status="available" if host_timings else "unavailable", clock_attested=False,
+            presentation_timing_verified=False, game_delivery_verified=False, causal=False)
+    return report
