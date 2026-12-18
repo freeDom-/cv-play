@@ -112,7 +112,14 @@ exactly one fixture-side A down/up, an unchanged passive window, and a
 terminal `recorded` pair linked to the ordinary one-tap result. The active
 window should show the tile change once repaint completes; delayed repaint
 or rejected sample timing is a result to record, not a reason to retry
-automatically. Restart the fixture for each run. Try the same flags without
-`--authorize` and with a changed window: neither may send the probe tap.
+automatically. Restart the fixture for each run.
+
+- Run once without `--authorize`: expect the CLI to refuse before capture or
+  input.
+- For the lost-target check, start an authorized run against the fixture's HWND
+  and close that fixture during the focus countdown. Keep the originally
+  supplied HWND; do not substitute another valid HWND, which would authorize a
+  different target. Expect refusal before capture or input.
+
 Report actual capture timing, any missing pair and each fixture-received
 event separately. This does not qualify an independent game.
