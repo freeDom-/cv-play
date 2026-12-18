@@ -82,6 +82,16 @@ def _pinned_receipt(data, expected_digest, trial):
     return data, expected_digest, payload, sessions, start, goal, limit
 
 
+def _has_profile_binding(db, environment):
+    """Match the exact bound scope without returning stored metadata."""
+    if type(environment) is not str:
+        return False
+    return db.execute("""
+        SELECT 1 FROM metadata WHERE key='environment' AND typeof(value)='text'
+        AND length(value)=? AND value COLLATE BINARY=?
+    """, (len(environment), environment)).fetchone() is not None
+
+
 def _checked_route_in_snapshot(db, bound, trial, *, require_bound_profile=False):
     """Check receipt, source evidence and the original replay in the caller's snapshot."""
     data, expected_digest, payload, sessions, start, goal, limit = bound
@@ -95,10 +105,8 @@ def _checked_route_in_snapshot(db, bound, trial, *, require_bound_profile=False)
     if digest in {source["evidence_sha256"] for source in sources}:
         raise ValueError("Held-out recording duplicates pinned route evidence")
     body = json.loads(raw)
-    if require_bound_profile:
-        binding = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
-        if binding != (body["scope"]["environment"],):
-            raise ValueError("Profile binding does not match the candidate route scope")
+    if require_bound_profile and not _has_profile_binding(db, body["scope"]["environment"]):
+        raise ValueError("Profile binding does not match the candidate route scope")
     report = _replay_candidate(candidate, body, trial, start)
     if report["status"] != "complete":
         raise ValueError(f"Held-out offline replay did not complete: {report['reason'] or report['status']}")

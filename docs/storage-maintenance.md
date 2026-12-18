@@ -20,6 +20,23 @@ cv-play workspace-storage frame-dedup-recover --workspace .cv-play-app
 cv-play workspace-storage recording-retention-plan --workspace .cv-play-app --keep 10 --older-than-days 30
 ```
 
+For one explicit frozen discovery route, add
+`--route-pins PROFILE_ID CANDIDATE CANDIDATE_SHA256 SCOPE_SHA256` to the
+recording retention plan. Use a stable, trusted workspace and candidate file.
+The plan checks that candidate's exact original source and held-out session
+IDs against the selected managed profile index. It labels those exact
+recording directories and reports pins even when absent from the age review
+or hidden by its display limit. It does not open a separate raw recording
+tree or prove the raw files are complete. Identical PNGs in another directory
+do not replace a pinned path. Other references, including external candidate
+files not selected here, are not checked.
+
+Review sizes count logical paths, not reclaimable bytes. The separate
+`workspace-storage usage` report measures inode-distinct file sizes, not
+allocated disk space. Live quota counts all logical recording paths; verified
+backups and restores keep independent copies and this review does not
+estimate external backup usage. All recordings remain protected.
+
 Keep a verified independent backup before maintenance. Frame files are immutable; do not edit linked files in place. If an apply fails or is interrupted, already completed replacements still preserve all bytes and paths; inspect and rebuild the plan before retrying. Explicit recovery removes only a temporary alias with a verified intact original target and at least one same-profile canonical source; unknown or external links fail closed. Do not remove any session file solely because it is old or a duplicate.
 
 Historical dashboard archive: 330 PNG files, 117 distinct hashes and 213 redundant copies across all profiles. The actual savings from the profile-local eligibility rules must be measured by the plan, not inferred from that global count.
