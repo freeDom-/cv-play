@@ -4,6 +4,7 @@ import time
 
 from .actions import ActionCapabilities
 from .hybrid import run_hybrid
+from .integration import stop_requested
 from .reactive import freeze
 from .storage import Recording
 from .watchdog import Watchdog
@@ -20,7 +21,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False, environment="windows", paired_control_probe=None):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False, environment="windows", paired_control_probe=None, record_host_call_timing=False):
     """No automatic learning: native desktop rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -30,6 +31,10 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     backend=get_native_backend(environment)
     if authorize is not True or type(authorize_model) is not bool or authorize_model != (model is not None):
         raise ValueError("Explicit window and model authorizations required")
+    if (type(record_host_call_timing) is not bool or record_host_call_timing and
+            (workflow != "cli" or preview_only or paired_control_probe is not None or
+             local_policy is None or model is not None or session_mode not in (None, "explore"))):
+        raise ValueError("Host-call timing is only supported by standalone native Explore")
     if type(hwnd) is not int or not 1<=hwnd<=2**64-1 or type(caps) is not ActionCapabilities or not (caps.keys or caps.extended):
         raise ValueError("Invalid native window or capabilities")
     backend.target_metadata(hwnd,expected_identity)
@@ -159,6 +164,15 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                         return True
                     last = now
                 return False
+            def timing_interrupted():
+                # Do not pulse, stop or latch the watchdog merely for metadata.
+                try:
+                    return (stop_event is not None and stop_event.is_set()) or stop_requested(monitor.stop_file)
+                except OSError:
+                    return True
+
+            timing_options = ({"record_host_call_timing": True, "_host_timing_interrupted": timing_interrupted}
+                              if record_host_call_timing else {})
             def decide(obs,history=None):
                 if model is None or (max_reasoning_age_ms is not None and model.calls>=model.max_calls):
                     return None
@@ -190,7 +204,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 live_model=model if isinstance(model,OpenAIModel) else None,
                                 native_history=model_intent=="menu",session_mode=metadata["mode"],
                                 reasoning_capture_ms=(500 if model_intent=="menu" else 250) if isinstance(model,OpenAIModel) else 0,
-                                **paired_options)
+                                **paired_options,**timing_options)
             stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()
         capture=getattr(env,"capture_diagnostics",lambda:None)()

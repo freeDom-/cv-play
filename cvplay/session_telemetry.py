@@ -11,20 +11,24 @@ class SessionTelemetry:
         self.rewards=Counter()
         self.effects=Counter()
 
-    def timed(self,kind,fn):
-        start=time.monotonic()
+    def timed(self,kind,fn, *, clock=None, intervals=None):
+        clock=time.monotonic if clock is None else clock
+        start=clock()
         try:
             result=fn()
         except BaseException:
-            self._duration(kind,start)
+            self._duration(kind,start,clock())
             raise
-        self._duration(kind,start)
+        end=clock()
+        self._duration(kind,start,end)
+        if intervals is not None:
+            intervals[kind]=(start,end)
         if kind in ("capture","recapture","post_capture"):
             self.captures[kind]+=1
         return result
 
-    def _duration(self,kind,start):
-        duration=max(0.,(time.monotonic()-start)*1000)
+    def _duration(self,kind,start,end):
+        duration=max(0.,(end-start)*1000)
         row=self.timings.setdefault(kind,[0,0.,0.])
         row[0]+=1
         row[1]+=duration

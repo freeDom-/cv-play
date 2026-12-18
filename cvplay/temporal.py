@@ -167,6 +167,11 @@ def analyze_temporal(root, session):
     initialized = False
     terminal = False
     ended = False
+    host_clock = None
+    host_limit_us = None
+    host_timings = {}
+    last_host_offset = -1
+    interrupted = False
 
     def finish():
         nonlocal active
@@ -186,6 +191,20 @@ def analyze_temporal(root, session):
             raise ValueError("Events after recording end")
         if kind in ("session_end", "session_error"):
             ended = True
+            interrupted = (kind == "session_error" or event.get("watchdog_stop") is True or
+                           event.get("stop") in ("cancelled", "interrupted"))
+        if "host_call_clock" in event:
+            from .host_call_timing import CLOCK
+            seconds = event.get("seconds")
+            if (kind != "configuration" or host_clock is not None or initialized or
+                    event["host_call_clock"] != CLOCK or event.get("mode") != "hybrid" or
+                    event.get("session_mode") != "explore" or type(seconds) not in (float, int) or
+                    not .1 <= seconds <= 30):
+                raise ValueError("Invalid host-call timing")
+            host_clock = CLOCK
+            host_limit_us = int(seconds*1_000_000)
+        if "host_call_intervals_us" in event and (kind != "action_result" or host_clock is None):
+            raise ValueError("Invalid host-call timing")
         if kind == "initial_observation":
             if initialized or pending is not None or rows:
                 raise ValueError("Duplicate or misplaced initial observation")
@@ -223,6 +242,13 @@ def analyze_temporal(root, session):
             row = dict(step=pending["step"], key=pending["key"], reward=reward,
                        reward_source=source, terminal=terminal, request_elapsed=pending["elapsed"],
                        sample_elapsed=[elapsed-pending["elapsed"]])
+            if "host_call_intervals_us" in event:
+                from .host_call_timing import validate_brackets
+                sampled = validate_brackets(event["host_call_intervals_us"])
+                if sampled["recapture"][0] < last_host_offset or sampled["post_capture"][1] > host_limit_us:
+                    raise ValueError("Invalid host-call timing")
+                last_host_offset = sampled["post_capture"][1]
+                host_timings[row["step"]] = sampled
             active = (row, before, [after])
             pending = None
         elif kind == "temporal_sample":
@@ -234,7 +260,20 @@ def analyze_temporal(root, session):
             active[2].append(after)
             active[0]["sample_elapsed"].append(elapsed-active[0]["request_elapsed"])
     finish()
-    return dict(schema_version=1, session=session, complete=initialized and last_kind == "session_end" and pending is None,
-                transitions=rows, counts=dict(Counter(row["status"] for row in rows)),
-                history_size=len(history.samples), frame_bytes=MAX_DATA_BYTES-budget,
-                causal=False, promotion=False)
+    report = dict(schema_version=1, session=session, complete=initialized and last_kind == "session_end" and pending is None,
+                  transitions=rows, counts=dict(Counter(row["status"] for row in rows)),
+                  history_size=len(history.samples), frame_bytes=MAX_DATA_BYTES-budget,
+                  causal=False, promotion=False)
+    if host_clock is not None:
+        if interrupted or not report["complete"]:
+            host_timings.clear()
+        for row in rows:
+            sampled = host_timings.get(row["step"])
+            if sampled is not None:
+                row["host_call_intervals_us"] = sampled
+                row["pre_return_to_dispatch_entry_us"] = sampled["dispatch"][0]-sampled["recapture"][1]
+                row["dispatch_return_to_post_entry_us"] = sampled["post_capture"][0]-sampled["dispatch"][1]
+        report["host_call_timing"] = dict(clock=host_clock, timed_transitions=len(host_timings),
+            status="available" if host_timings else "unavailable", clock_attested=False,
+            presentation_timing_verified=False, game_delivery_verified=False, causal=False)
+    return report
