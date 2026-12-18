@@ -1,6 +1,9 @@
 """A matched control probe runs through the actual native worker call path."""
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import ctypes
 from dataclasses import replace
+from io import StringIO
+import json
 from pathlib import Path
 import threading
 import time
@@ -9,7 +12,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from cvplay import native_hybrid, windows, win_input
+from cvplay import cli, native_hybrid, windows, win_input
 from cvplay.actions import ActionCapabilities
 from cvplay.core import Action, Observation
 from cvplay.hybrid import DispatchInterrupted
@@ -140,13 +143,18 @@ class Fixture:
         if probe:
             options["paired_control_probe"] = WindowsControlProbe("fixture", Schedule((90,135)), 34)
         options.update(kwargs)
+        with self.mock_native():
+            return native_hybrid.run_native_hybrid(self.profile, 1, caps, (), **options)
+
+    @contextmanager
+    def mock_native(self):
         with (patch.object(native_hybrid, "supported", lambda: True),
               patch.object(native_hybrid, "Watchdog", Watchdog),
               patch.object(native_hybrid, "Recording", self.recording),
               patch.object(windows, "WindowsGame", lambda *_a, **_k: self.env),
               patch.object(time, "monotonic", lambda: self.clock.now),
               patch.object(time, "sleep", self.clock.advance)):
-            return native_hybrid.run_native_hybrid(self.profile, 1, caps, (), **options)
+            yield
 
     def paired(self):
         return [event for event in self.events if event["event"] == "paired_control_probe"]
@@ -332,3 +340,72 @@ class TestWindowsControlProbe(unittest.TestCase):
         assert (invalidation["session"], invalidation["step"]) == (pair["session"], pair["step"])
         assert fixture.events[-1]["event"] == "session_end"
         assert fixture.events[-1]["paired_control_probe"] == "invalidated"
+
+
+class TestWindowsControlProbeCLI(unittest.TestCase):
+    def command(self, *, opt_in=True, authorize=True, settle=True):
+        args = ["--profile", "/fixture-cv-play-profile", "visual-explore-live", "--hwnd", "1",
+                "--keys", "a", "--max-actions", "1", "--seconds", "2"]
+        if settle:
+            args += ["--settle-ms", "0"]
+        if authorize:
+            args += ["--authorize"]
+        if opt_in:
+            args += ["--paired-control-probe", "fixture"]
+        return args
+
+    def test_explicit_opt_in_uses_the_real_cli_worker_and_ordinary_tap(self):
+        for opt_in in (False, True):
+            with self.subTest(opt_in=opt_in):
+                fixture, stdout = Fixture(), StringIO()
+                with (fixture.mock_native(), redirect_stdout(stdout),
+                      patch.object(cli, "Profile", return_value=fixture.profile),
+                      patch.object(windows, "window_identity", return_value=(100, 200)) as identify):
+                    cli.main(self.command(opt_in=opt_in))
+                assert identify.call_count == 2  # Before and after the focus countdown.
+                report = json.loads(stdout.getvalue().split("\n", 1)[1])
+                assert report["actions"] == 1 and report["http_requests"] == 0
+                assert fixture.input_flags == [0, 2] and fixture.closed
+                assert "control_observations" not in report and not report["native_delivery_verified"]
+                if opt_in:
+                    pair, = fixture.paired()
+                    assert pair["scope"]["game"] == "fixture" and pair["action"] == {"kind": "tap", "key": "a"}
+                    assert pair["offsets_ms"] == (90, 135) and not pair["ledger_eligible"]
+                    assert pair["broker_idle_only"] and not pair["operator_absence_verified"]
+                    assert report["paired_control_probe"] == fixture.events[-1]["paired_control_probe"] == "recorded"
+                else:
+                    assert not fixture.paired() and "paired_control_probe" not in report
+
+    def test_unsafe_cli_shapes_are_rejected_before_target_or_profile_access(self):
+        cases = [
+            (self.command(authorize=False), "--authorize"),
+            (self.command(settle=False), "--settle-ms 0"),
+            (self.command() + ["--max-actions", "2"], "--max-actions 1"),
+            (self.command() + ["--keys", "a,s"], "requires one key"),
+            (self.command() + ["--allow-holds"], "--allow-holds"),
+            (self.command() + ["--remember-controls"], "--remember-controls"),
+            (self.command() + ["--backend", "linux-x11"], "only on native Windows"),
+            (self.command() + ["--paired-control-probe", "../bad"], "Invalid bounded Windows paired-control probe"),
+        ]
+        for argv, message in cases:
+            with self.subTest(message=message):
+                fixture, stderr = Fixture(), StringIO()
+                with (fixture.mock_native(), redirect_stderr(stderr),
+                      patch.object(cli, "Profile") as profile,
+                      patch.object(windows, "window_identity") as identify):
+                    with self.assertRaises(SystemExit) as stopped:
+                        cli.main(argv)
+                assert stopped.exception.code == 2 and message in stderr.getvalue()
+                identify.assert_not_called()
+                profile.assert_not_called()
+                assert not fixture.captures and not fixture.input_flags
+
+    def test_changed_window_identity_after_countdown_never_dispatches_probe(self):
+        fixture, stderr = Fixture(), StringIO()
+        with (fixture.mock_native(), redirect_stdout(StringIO()), redirect_stderr(stderr),
+              patch.object(cli, "Profile", return_value=fixture.profile),
+              patch.object(windows, "window_identity", side_effect=[(100, 200), (100, 201)])):
+            with self.assertRaises(SystemExit) as stopped:
+                cli.main(self.command())
+        assert stopped.exception.code == 2 and "Authorized window identity changed" in stderr.getvalue()
+        assert not fixture.captures and not fixture.input_flags and not fixture.events

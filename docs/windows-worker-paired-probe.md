@@ -1,12 +1,30 @@
 # One paired-control probe in the Windows native worker
 
 The Python native worker accepts an optional `paired_control_probe` in an
-already-authorized, supervised Windows Explore run. It is not enabled by the
-CLI or dashboard. The run must be tap-only, with an explicit target identity,
-an existing `VisualExplorer`, no model or remembered-control writes, and
-`max_actions=1`. Standard opt-out behavior is unchanged.
+already-authorized, supervised Windows Explore run. Nothing is enabled by
+default, and the dashboard does not expose it. The CLI requires a separate
+native profile, one allowlisted key, `--max-actions 1`, `--settle-ms 0`,
+and the ordinary fresh `--authorize` option. Holds and remembered-control
+writes are refused, and no model is used. `--settle-ms 0` disables the
+ordinary extra post-tap wait; the paired sampler still measures both bounded
+windows from their respective original observations.
 
-For an already prepared, operator-approved `profile`, `hwnd` and
+List the exact authorized Windows window with `cv-play windows`, then use
+its HWND (replace `123456` below). Use a short supervised session in a stable,
+reversible offline scene; do not interact with the target after focusing it.
+
+```powershell
+cv-play --profile .cv-play/paired-fixture visual-explore-live --backend windows --hwnd 123456 --keys a --seconds 2 --max-actions 1 --settle-ms 0 --authorize --paired-control-probe pairing-fixture
+```
+
+The game ID is a local evidence label, not a way to select or authorize a
+window. The CLI uses the fixed diagnostic offsets of 90 and 135 ms with
+20 ms tolerance and a 34 ms sham release boundary. A slow or changing
+capture may withhold the tap or leave no pair. If the tap already happened,
+a failed active capture does not undo it. Standard Explore without the
+opt-in is unchanged.
+
+For direct Python use with an operator-approved `profile`, `hwnd` and
 `window_identity`:
 
 ```python
@@ -56,5 +74,45 @@ guards, not OS-wide absence of external input. The operator must prevent
 other sources from sending input during the run. Even a recorded pair is
 explicitly marked `ledger_eligible=false` and does not infer causality, game
 delivery or reward, update the control ledger, or promote a strategy.
-Only a mock Win32 worker fixture is exercised here; hardware timing, actual
+Only a mock Win32 worker fixture is automated here; hardware timing, actual
 games, durable admission and dashboard integration remain unverified.
+
+### Interactive Windows qualification fixture
+
+On a disposable native Windows desktop, first run the existing
+[adapter qualification](native-windows-qualification.md). It does not qualify
+paired timing. For the CLI test, run this separate, input-receiving-only Tk
+window in native Windows Python; it never sends input:
+
+```python
+import tkinter as tk
+
+root = tk.Tk()
+root.title("cv-play paired probe fixture")
+root.geometry("360x240")
+root.resizable(False, False)
+canvas = tk.Canvas(root, bg="#286498", highlightthickness=0)
+canvas.pack(fill="both", expand=True)
+canvas.create_rectangle(24, 86, 100, 198, fill="#e8a040", outline="")
+tile = canvas.create_rectangle(210, 86, 335, 198, fill="#40c080", outline="")
+canvas.create_text(180, 36, text="Authorized tap: A", fill="white")
+
+def released(_event):
+    print("A up", flush=True)
+    canvas.itemconfigure(tile, fill="#f3c853")
+
+root.bind("<KeyPress-a>", lambda event: print("A down", flush=True))
+root.bind("<KeyRelease-a>", released)
+root.mainloop()
+```
+
+Select the uniquely titled fixture via `cv-play windows` and run the CLI
+example above, giving it focus during the countdown. For a matched run, check
+exactly one fixture-side A down/up, an unchanged passive window, and a
+terminal `recorded` pair linked to the ordinary one-tap result. The active
+window should show the tile change once repaint completes; delayed repaint
+or rejected sample timing is a result to record, not a reason to retry
+automatically. Restart the fixture for each run. Try the same flags without
+`--authorize` and with a changed window: neither may send the probe tap.
+Report actual capture timing, any missing pair and each fixture-received
+event separately. This does not qualify an independent game.
