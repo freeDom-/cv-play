@@ -233,3 +233,46 @@ def test_learned_catalog_cli_refuses_desktop_sdl_setup(tmp_path, monkeypatch, ca
         cli.main(["qualification-learned-catalog"])
     assert exc.value.code == 2 and "dummy SDL" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
+
+
+def test_frozen_lake_augmented_appearance_holdout(tmp_path, monkeypatch):
+    import socket
+    import ssl  # Load trusted transport modules before installing the fail-fast test guard.
+    from cvplay.native_backend import NativeBackend
+    from external_appearance_fixture import measure
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Offline appearance benchmark attempted a socket or native backend")
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    monkeypatch.delenv("SDL_WINDOWID", raising=False)
+    monkeypatch.setattr(socket, "socket", forbidden)
+    monkeypatch.setattr(NativeBackend, "open", forbidden)
+    result = measure(tmp_path, monkeypatch)
+    assert result["training_rows"] == 231
+    assert (result["train_steps"], result["train_positive"]) == (783, 40)
+    identity = result["results"]["identity"]
+    assert identity["augmented_training_start_rgb_overlap"] == 2  # Known-screen control.
+    for arm in ("exact", "exact_guard", "augmented"):
+        assert identity["arms"][arm]["goals"] == 8
+
+    for variant in ("dusk", "screen-film", "inset-cycle"):
+        row = result["results"][variant]
+        assert row["unique_initial_png"] == 2
+        for scope in ("start", "all"):
+            for encoding in ("rgb", "png"):
+                assert row[f"augmented_training_{scope}_{encoding}_overlap"] == 0
+        assert row["arms"]["cold"]["sequences"] == row["arms"]["exact"]["sequences"]
+        assert row["arms"]["exact"]["goals"] == row["arms"]["cold"]["goals"] == 0
+        assert row["arms"]["exact_guard"]["withheld"] == 8
+        assert row["arms"]["exact_guard"]["actions"] == 0
+
+    film = result["results"]["screen-film"]
+    assert (film["arms"]["augmented"]["goals"], film["augmented_actions"], film["augmented_abstentions"]) == (8, 32, 0)
+    assert film["arms"]["augmented"]["standard_goals"] == film["arms"]["augmented"]["shifted_goals"] == 4
+    for variant in ("dusk", "inset-cycle"):
+        row = result["results"][variant]
+        assert (row["arms"]["augmented"]["goals"], row["augmented_actions"]) == (0, 0)
+        assert row["augmented_abstentions"] == row["augmented_local_decisions"] == 8
+    print("EXTERNAL_APPEARANCE_HOLDOUT", json.dumps(result, sort_keys=True))
