@@ -240,3 +240,150 @@ def test_swap_parent_to_symlink_before_open_refuses_alias(tmp_path, monkeypatch)
     with pytest.raises(OSError) as exc:
         replay_clip(profile.root, session, manifest)
     assert exc.value.errno in (errno.ELOOP, errno.ENOTDIR)
+
+
+def _numbered_export(tmp_path):
+    if not discovery_clip._SECURE_SCAN:
+        pytest.skip("This platform lacks directory-descriptor scanning")
+    profile, session, manifest = _prepared(tmp_path, timed=False)
+    directory = tmp_path.resolve() / "export"
+    directory.mkdir()
+    # Creation order disagrees with presentation order, and repetitions
+    # are not discarded.
+    for index, name in [(3, "z.png"), (1, "z.png"), (2, "a.png")]:
+        shutil.copyfile(manifest.parent / name, directory / f"frame-{index:03d}.png")
+    return profile, session, directory
+
+
+def _numbered_cli(profile, session, directory):
+    return subprocess.run(
+        [sys.executable, "-m", "cvplay.discovery_clip", "--profile", str(profile.root), "--session", session,
+         "--numbered-frames", str(directory)], timeout=15, capture_output=True, text=True,
+    )
+
+
+def test_numbered_cli_replays_frame_order_without_claiming_offsets(tmp_path):
+    profile, session, directory = _numbered_export(tmp_path)
+    before = _database_contents(profile)
+    directory_before = {path.name: path.read_bytes() for path in directory.iterdir()}
+    result = _numbered_cli(profile, session, directory)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["source"] == "numbered_png" and report["clock"] == "order_only"
+    first, second, third = report["samples"]
+    assert [row["ordinal"] for row in report["samples"]] == [0, 1, 2]
+    assert all(row["offset_ms"] is None for row in report["samples"])
+    assert first["sha256"] == third["sha256"] != second["sha256"]
+    assert [row["candidate"]["status"] for row in report["samples"]] == ["ambiguous", "exact", "ambiguous"]
+    assert first["change_from_previous"] is None
+    assert all(row["change_from_previous"]["frame_changed"] for row in (second, third))
+    assert all(report[k] is False for k in ("capture_verified", "action_alignment", "reward_inferred",
+                                             "dispatch_authority", "causal", "promotion"))
+    assert _database_contents(profile) == before
+    assert {path.name: path.read_bytes() for path in directory.iterdir()} == directory_before
+
+
+@pytest.mark.parametrize("entries, error", [
+    ((), "contiguous"),
+    (("frame-002.png",), "contiguous"),
+    (("frame-001.png", "frame-003.png"), "contiguous"),
+    (("frame-001.png", "frame-2.png"), "only numbered"),
+    (("frame-001.png", "clip.json"), "only numbered"),
+    (tuple(f"frame-{i:03d}.png" for i in range(1, 66)), "count budget"),
+])
+def test_numbered_rejects_bad_inventory_before_any_read(tmp_path, monkeypatch, entries, error):
+    profile, session, directory = _numbered_export(tmp_path)
+    for path in directory.iterdir():
+        path.unlink()
+    for entry in entries:
+        (directory / entry).touch()
+
+    def unexpected_read(*args):
+        pytest.fail("Unsafe inventory must be rejected before member reads")
+
+    monkeypatch.setattr(discovery_clip, "_read_member", unexpected_read)
+    with pytest.raises(ValueError, match=error):
+        discovery_clip.replay_numbered_frames(profile.root, session, directory)
+
+
+@pytest.mark.parametrize("target", ["symlink", "fifo", "directory"])
+def test_numbered_cli_rejects_nonregular_samples(tmp_path, target):
+    profile, session, directory = _numbered_export(tmp_path)
+    member = directory / "frame-002.png"
+    member.unlink()
+    if target == "symlink":
+        member.symlink_to(directory / "frame-003.png")
+    elif target == "fifo":
+        os.mkfifo(member)
+    else:
+        member.mkdir()
+    result = _numbered_cli(profile, session, directory)
+    assert result.returncode == 2 and not result.stdout
+    assert "regular files" in result.stderr or (target == "symlink" and "Errno" in result.stderr)
+
+
+def test_numbered_reads_from_the_same_pinned_directory_as_inventory(tmp_path, monkeypatch):
+    profile, session, directory = _numbered_export(tmp_path)
+    before = discovery_clip.replay_numbered_frames(profile.root, session, directory)
+    real_names = discovery_clip._numbered_names
+
+    def rename_after_enumeration(fd):
+        names = real_names(fd)
+        directory.rename(directory.with_name("held"))
+        directory.mkdir()
+        for name in names:
+            (directory / name).write_bytes(b"not the selected export")
+        return names
+
+    monkeypatch.setattr(discovery_clip, "_numbered_names", rename_after_enumeration)
+    assert discovery_clip.replay_numbered_frames(profile.root, session, directory) == before
+
+
+def test_numbered_rejects_symlinked_directory_and_parent_traversal(tmp_path):
+    profile, session, directory = _numbered_export(tmp_path)
+    alias = directory.with_name("alias")
+    alias.symlink_to(directory, target_is_directory=True)
+    with pytest.raises(OSError) as exc:
+        discovery_clip.replay_numbered_frames(profile.root, session, alias)
+    assert exc.value.errno in (errno.ELOOP, errno.ENOTDIR)
+    with pytest.raises(ValueError, match="parent traversals"):
+        discovery_clip.replay_numbered_frames(profile.root, session, directory / ".." / directory.name)
+
+
+def test_numbered_reuses_existing_clip_budgets(tmp_path, monkeypatch):
+    profile, session, directory = _numbered_export(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(discovery_clip, "MAX_CLIP_BYTES", (directory / "frame-001.png").stat().st_size)
+        with pytest.raises(ValueError, match="encoded byte budget"):
+            discovery_clip.replay_numbered_frames(profile.root, session, directory)
+    monkeypatch.setattr(discovery_clip, "MAX_CLIP_PIXELS", 20 * 20 * 3 - 1)
+    with pytest.raises(ValueError, match="decoded pixel budget"):
+        discovery_clip.replay_numbered_frames(profile.root, session, directory)
+
+
+def test_numbered_refuses_without_secure_scan_even_before_open(tmp_path, monkeypatch):
+    monkeypatch.setattr(discovery_clip, "_SECURE_SCAN", False)
+
+    def unexpected_open(*args, **kwargs):
+        pytest.fail("Platform without secure directory enumeration must not open paths")
+
+    monkeypatch.setattr(discovery_clip, "_open", unexpected_open)
+    with pytest.raises(ValueError, match="requires safe directory-descriptor"):
+        discovery_clip.replay_numbered_frames(tmp_path, "0" * 32, tmp_path / "export")
+
+
+def test_numbered_refuses_sample_swapped_to_symlink_after_inventory(tmp_path, monkeypatch):
+    profile, session, directory = _numbered_export(tmp_path)
+    real_names = discovery_clip._numbered_names
+
+    def swap_after_enumeration(fd):
+        names = real_names(fd)
+        member = directory / "frame-002.png"
+        member.rename(tmp_path / "moved.png")
+        member.symlink_to(tmp_path / "moved.png")
+        return names
+
+    monkeypatch.setattr(discovery_clip, "_numbered_names", swap_after_enumeration)
+    with pytest.raises(OSError) as exc:
+        discovery_clip.replay_numbered_frames(profile.root, session, directory)
+    assert exc.value.errno == errno.ELOOP
