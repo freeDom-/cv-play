@@ -60,6 +60,7 @@ def _main(argv=None):
     qualification.add_argument("--games",nargs="+",choices=("board","platformer","management","racing","rpg","strategy"),default=None)
     qualification.add_argument("--steps",type=int,default=24)
     sub.add_parser("qualification-discovery-route", help="Qualify a pinned route on a built-in offline fixture only")
+    sub.add_parser("qualification-control-memory", help="Measure the visual control-memory preference on a built-in offline fixture")
     qualification_eval=sub.add_parser("qualification-evaluate",help="Evaluate frozen multi-genre catalogs")
     qualification_eval.add_argument("id")
     comparison=sub.add_parser("qualification-compare-train",help="Train repeated multi-algorithm public comparisons")
@@ -853,6 +854,18 @@ def _main(argv=None):
             parser.error("Offline route qualification could not complete")
         print(json.dumps(report, indent=2))
         if not report["passed"]:
+            raise SystemExit(1)
+        return
+    if args.command == "qualification-control-memory":
+        if args.profile != Path(".cv-play/demo"):
+            parser.error("Control memory measurement only uses its own disposable profiles")
+        from .discovery_probe_fixture import measure_fixture
+        try:
+            report = measure_fixture()
+        except (ValueError, OSError, RuntimeError):
+            parser.error("Offline control memory measurement could not complete")
+        print(json.dumps(report, indent=2))
+        if not report["complete"]:
             raise SystemExit(1)
         return
     if args.command in ("qualification-train","qualification-evaluate"):
