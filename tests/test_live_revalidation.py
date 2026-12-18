@@ -1,4 +1,7 @@
 from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
 from PIL import Image,ImageDraw
 from cvplay.actions import ExtendedAction
 from cvplay.core import Observation,Action
@@ -34,19 +37,35 @@ def test_large_edge_changes_rejected():
     assert match_observation(a,Observation.from_image(im),click,guarded=True) is None
 
 
-def test_explicit_wait_budget_does_not_start_late_request(tmp_path):
+@pytest.mark.parametrize("capture_seconds,stop,insufficient", [
+    (.01, "insufficient time for model request", 1),
+    (.21, "deadline", 0),
+])
+def test_explicit_wait_budget_does_not_start_late_request(tmp_path, monkeypatch, capture_seconds,
+                                                          stop, insufficient):
     from test_hybrid import Game
-    from cvplay.hybrid import run_hybrid
+    from cvplay import hybrid
     from cvplay.storage import Recording
+
+    # A busy runner can cross the overall deadline before it sees the first
+    # frame. Use a scheduler clock to exercise both no-request reasons.
+    now = 12.0
+    monkeypatch.setattr(hybrid, "time", SimpleNamespace(monotonic=lambda: now))
+
+    class Captured(Game):
+        def observe(self):
+            nonlocal now
+            now += capture_seconds
+            return replace(super().observe(), captured_at=now)
+
     def forbidden(*args):
         raise AssertionError("late model request")
-    report=run_hybrid(Game(),(),forbidden,seconds=.2,max_requests=1,model_history=True,
-                      request_window_ms=1000,recording=Recording(tmp_path))
-    assert report["stop"]=="insufficient time for model request"
-    assert report["reasoning_requests"]==0 and report["insufficient_time"]==1
 
+    report = hybrid.run_hybrid(Captured(), (), forbidden, seconds=.2, max_requests=1, model_history=True,
+                               request_window_ms=1000, recording=Recording(tmp_path))
+    assert report["stop"] == stop
+    assert report["reasoning_requests"] == 0 and report["insufficient_time"] == insufficient
 
-import pytest
 
 @pytest.mark.parametrize("policy,changed_point,expected",[
     ("exact",(1,1),0),
