@@ -178,6 +178,28 @@ def index_session(root, session):
     return dict(status="indexed", scope=scope, inserted=inserted)
 
 
+def _query_scope(db, session):
+    raw = _evidence(db, session)
+    body = json.loads(raw)
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_state_session_v1'").fetchone():
+        raise ValueError("Index the discovery session before querying")
+    expected = sha256(raw.encode()).hexdigest()
+    if db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?", (session,)).fetchone() != (expected,):
+        raise ValueError("Index the current discovery evidence before querying")
+    return _hash([VERSION, body["scope"]]), body["scope"]["image_size"]
+
+
+def _lookup_png(db, scope, image_size, png, context=None):
+    if type(png) is not bytes or not 1 <= len(png) <= MAX_FRAME_BYTES:
+        raise ValueError("Unusable query PNG size")
+    with Image.open(BytesIO(png), formats=["PNG"]) as image:
+        if (list(image.size) != image_size or not 1 <= image.width <= 1280 or
+                not 1 <= image.height <= 960 or getattr(image, "is_animated", False)):
+            raise ValueError("Query PNG does not match the capture scope")
+        features = fingerprint(image)
+    return _lookup(db, scope, sha256(png).hexdigest(), features, context)
+
+
 def query_image(root, session, png, *, context=None):
     """Use an indexed session to select the exact profile/game/capture scope."""
     if type(png) is not bytes or not 1 <= len(png) <= MAX_FRAME_BYTES:
@@ -185,17 +207,5 @@ def query_image(root, session, png, *, context=None):
     root = Path(root).resolve()
     with closing(_connect(root)) as db:
         db.execute("BEGIN")
-        raw = _evidence(db, session)
-        body = json.loads(raw)
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_state_session_v1'").fetchone():
-            raise ValueError("Index the discovery session before querying")
-        expected = sha256(raw.encode()).hexdigest()
-        if db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?", (session,)).fetchone() != (expected,):
-            raise ValueError("Index the current discovery evidence before querying")
-        scope = _hash([VERSION, body["scope"]])
-        with Image.open(BytesIO(png), formats=["PNG"]) as image:
-            if (list(image.size) != body["scope"]["image_size"] or
-                    not 1 <= image.width <= 1280 or not 1 <= image.height <= 960 or getattr(image, "is_animated", False)):
-                raise ValueError("Query PNG does not match the capture scope")
-            features = fingerprint(image)
-        return _lookup(db, scope, sha256(png).hexdigest(), features, context)
+        scope, image_size = _query_scope(db, session)
+        return _lookup_png(db, scope, image_size, png, context)
