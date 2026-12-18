@@ -59,6 +59,7 @@ def _main(argv=None):
     qualification=sub.add_parser("qualification-train",help="Train independent public multi-genre fixtures")
     qualification.add_argument("--games",nargs="+",choices=("board","platformer","management","racing","rpg","strategy"),default=None)
     qualification.add_argument("--steps",type=int,default=24)
+    sub.add_parser("qualification-discovery-route", help="Qualify a pinned route on a built-in offline fixture only")
     qualification_eval=sub.add_parser("qualification-evaluate",help="Evaluate frozen multi-genre catalogs")
     qualification_eval.add_argument("id")
     comparison=sub.add_parser("qualification-compare-train",help="Train repeated multi-algorithm public comparisons")
@@ -839,6 +840,18 @@ def _main(argv=None):
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
+        if not report["passed"]:
+            raise SystemExit(1)
+        return
+    if args.command == "qualification-discovery-route":
+        if args.profile != Path(".cv-play/demo"):
+            parser.error("Route qualification creates only its own disposable profile")
+        from .discovery_route_qualification import qualify_fixture
+        try:
+            report = qualify_fixture()
+        except (ValueError, OSError, RuntimeError):
+            parser.error("Offline route qualification could not complete")
+        print(json.dumps(report, indent=2))
         if not report["passed"]:
             raise SystemExit(1)
         return
