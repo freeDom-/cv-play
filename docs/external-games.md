@@ -91,3 +91,39 @@ play, and this offline catalog is not usable as a native qualification.
 The command accepts no target profile, installs no provider, and retains no
 artifact or raw frames. It does not activate a strategy, promote a champion,
 or qualify Marble Age, Roguelike, Windows, or operator devices.
+
+### Offline appearance holdout (research fixture)
+
+```sh
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pytest -q -s \
+  tests/test_external_games.py::test_frozen_lake_augmented_appearance_holdout
+```
+
+This test learns from the existing frozen-credit fixture’s 100 episodes and
+verified PNG/action/native-outcome evidence. Its 24×24 normalized RGB
+prototype bank uses seven predetermined training views: identity, two gamma
+curves, two mild color casts, and a two-pixel shift in each direction.
+The reject distance and margin are selected on those training views only
+by leaving an entire training appearance out at a time (the underlying
+scenes are shared). The bank freezes before opening any holdout.
+
+Eight paired later seeds cover two starts on the **same FrozenLake map**.
+The transformed starts and every subsequent observed frame must differ from
+all original **and augmented** training examples in both PNG bytes and
+decoded pixels. The three novel presets are a color/gamma/checker film,
+a stronger vignetted dusk, and a palette-cycled inset. Count success only
+when the real provider returns a positive terminal reward and the recorded
+final PNG matches a transformed positive training goal. Pair the learned
+bank with frozen exact credit, empty-value cold credit, and the unchanged
+exact-frame catalog guard. Report goals, actions, and nonempty episodes
+separately so refusing to act cannot count as success.
+
+The bank reached 8/8 goals in 32 actions on the film preset; exact and cold
+credit reached 0/8, and the exact-frame guard withheld all eight. The bank
+also withheld all eight on each of the two harder presets. These are two
+logical starts and a limited renderer perturbation, not unseen maps,
+independent game scenarios, native desktop play or a promotion decision.
+No remote model, API, socket, native backend, or user profile is used;
+only pytest scratch contains temporary recordings. The benchmark logs elapsed time,
+local decision p95 and byte counts without imposing wall-time thresholds
+or changing existing CI jobs or release gates.
