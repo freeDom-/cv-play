@@ -72,13 +72,19 @@ xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \
   python -m pytest -q -s tests/test_native_control_x11.py::test_discovery_checkpoint_paired_movement_fixture
 ```
 
-The test checks initial save, reopening the application without a live worker,
-fresh authorization and revision, resumed completion, and a separate scratch
-profile. The three arms reuse the same window and reset fixture state, stop at
-four actions, and import and index their own recordings. Fixture-side event
-and position checks are separate from trace lineage. The printed fixture
-report measures actions, exact frame/key repeats, repeats of first-arm probes,
-model requests and wall time; identical costs are valid in this one-control
-scenario. This is native X11 capture/input on a built-in fixture, not an
-OS-process restart, independent game, or evidence that resume generally saves
+The test runs the same three arms twice: once by reopening the Application
+and JobQueue in one process, and once by cleanly exiting and relaunching
+cv-play's CLI dashboard in a different OS process. In both, the X11 fixture
+window stays alive, the old dashboard token is rejected, and resume requires
+fresh input authorization, matching capture scope, and a current checkpoint
+revision. Inspecting saved state or sending a denied resume does not start a
+worker. A separate profile supplies the scratch arm.
+
+Each run uses the same window and reset fixture state, stops at four actions,
+and imports and indexes the three distinct recordings. Fixture-side event and
+position checks are separate from trace lineage. The printed fixture report
+labels the restart mode and measures actions, exact frame/key repeats, repeats
+of first-arm probes, model requests and wall time. Identical costs are valid in
+this one-control scenario. These checks do not simulate an abrupt crash or a
+game restart, qualify an independent game, or show that resume generally saves
 probes. Do not submit the report to the operator-only Roguelike collector.

@@ -1,8 +1,14 @@
 """Native movement, ledger and application restart regressions on Xvfb."""
+from contextlib import contextmanager
 import json
 import os
+import re
+import selectors
+import signal
+import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -116,11 +122,54 @@ def exercise_control_memory(tmp_path,*,managed=False):
         assert not profile.history() and profile.champion()==(None,[])
 
 
-def test_discovery_checkpoint_paired_movement_fixture(tmp_path, monkeypatch):
+@contextmanager
+def _dashboard_process(root, cap):
+    # Use the production CLI, workspace lease and loopback HTTP. The disposable
+    # fixture already owns focus, and this test only reduces the action ceiling.
+    bootstrap = """
+import sys
+from cvplay import app_discovery, app_live, cli
+app_discovery.MAX_ACTIONS = int(sys.argv[2])
+app_live.FOCUS_DELAY = 0
+cli.main(["serve", "--workspace", sys.argv[1], "--port", "0", "--enable-native"])
+"""
+    command = [sys.executable, "-c", bootstrap, str(root), str(cap)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
+        completed = False
+        try:
+            # The CLI writes one short, flushed line after binding the port.
+            # No reserved-port handoff, sleep, or public listener is needed.
+            with selectors.DefaultSelector() as ready:
+                ready.register(process.stdout, selectors.EVENT_READ)
+                assert ready.select(timeout=15), "Dashboard process did not announce its loopback address"
+            line = process.stdout.readline()
+            announced = re.fullmatch(r"Open (http://127\.0\.0\.1:(\d+))/#token=([A-Za-z0-9_-]+)\n", line)
+            assert announced, "Dashboard process did not announce a valid loopback URL"
+            origin, port, token = announced.groups()
+            yield SimpleNamespace(origin=origin, server_port=int(port), token=token, pid=process.pid)
+            completed = True
+        finally:
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+                    raise
+            if completed:
+                assert process.returncode == 0, "Dashboard process did not exit cleanly"
+
+
+@pytest.mark.parametrize("separate_process", [False, True], ids=["application-reopen", "process-restart"])
+def test_discovery_checkpoint_paired_movement_fixture(tmp_path, monkeypatch, separate_process):
     # All three arms stop at the action cap, not by running down the clock.
     # This reduces the existing fixture allowance; no capture/input is mocked.
     cap, seconds = 4, 5
     monkeypatch.setattr(app_discovery, "MAX_ACTIONS", cap)
+
+    def serve():
+        return _dashboard_process(tmp_path, cap) if separate_process else native_server(tmp_path)
 
     def start_body(server, game, profile_id):
         row = next(r for r in call(server, "GET", "live/targets/linux-x11")
@@ -171,9 +220,13 @@ def test_discovery_checkpoint_paired_movement_fixture(tmp_path, monkeypatch):
                     probes=probes, costs=costs)
 
     with fixture("movement") as game:
-        with native_server(tmp_path) as server:
+        with serve() as server:
+            first_pid = getattr(server, "pid", os.getpid())
+            old_token = server.token
+            assert (first_pid != os.getpid()) is separate_process
             warm = create_profile(server, keys=("w",))["id"]
             body = start_body(server, game, warm)
+            assert int(body["window"]["pid"]) == os.getpid()  # Fixture belongs to the test, not the dashboard.
             first = run_arm(server, game, body, {"slices": 2})
             pause = first["report"]["discovery_checkpoint"]
             path = f"profiles/{warm}/discovery-checkpoints/{pause['job']}"
@@ -181,10 +234,15 @@ def test_discovery_checkpoint_paired_movement_fixture(tmp_path, monkeypatch):
             assert pause["used"] == dict(actions=cap, wall_ms=seconds * 1000, model_calls=0, retries=0)
             assert first["report"]["control_observations"]["matching_prior_sessions"] == 0
 
-        # A new Application and JobQueue in this test process; not an OS-process restart.
+        # The window remains alive on the same X server across both dashboard lifetimes.
         game.command("reset")
-        with native_server(tmp_path) as server:
-            assert not server.app.jobs.list() and not game.snapshot()["received"]
+        with serve() as server:
+            second_pid = getattr(server, "pid", os.getpid())
+            assert (first_pid != second_pid) is separate_process
+            assert (second_pid != os.getpid()) is separate_process
+            assert request(server, "GET", "/api/v1/jobs",
+                           headers={"Authorization": "Bearer " + old_token})[0] == 401
+            assert not call(server, "GET", "jobs") and not game.snapshot()["received"]
             snapshots = call(server, "GET", f"profiles/{warm}/discovery-checkpoints")
             assert [r["job"] for r in snapshots["checkpoints"]] == [pause["job"]]
             assert call(server, "GET", path) | {"profile": warm} == pause
@@ -194,9 +252,10 @@ def test_discovery_checkpoint_paired_movement_fixture(tmp_path, monkeypatch):
             start = "/api/v1/live/start"
             resume = resumed_body | {"discovery_checkpoint": select}
             assert request(server, "POST", start, resume | {"authorize": False})[0] == 400
+            assert request(server, "POST", start, resume | {"capture_region": [.1, .1, .9, .9]})[0] == 400
             wrong = select | {"revision": pause["revision"] - 1}
             assert request(server, "POST", start, resume | {"discovery_checkpoint": wrong})[0] == 409
-            assert not server.app.jobs.list() and not game.snapshot()["received"]
+            assert not call(server, "GET", "jobs") and not game.snapshot()["received"]
             assert call(server, "GET", path) | {"profile": warm} == pause
 
             resumed = run_arm(server, game, resumed_body, select)
@@ -224,5 +283,5 @@ def test_discovery_checkpoint_paired_movement_fixture(tmp_path, monkeypatch):
     arms = {label: arm["costs"] | {"retested_first_probes": sum(probe in first_probes for probe in arm["probes"])}
             for label, arm in (("resumed", resumed), ("scratch", cold))}
     print("NATIVE_DISCOVERY_FIXTURE " + json.dumps(
-        dict(source="built_in_isolated_xvfb_fixture", application_recreated=True, os_process_restart=False,
+        dict(source="built_in_isolated_xvfb_fixture", application_recreated=True, os_process_restart=separate_process,
              native_game_delivery_verified=False, first=first["costs"], **arms), sort_keys=True))

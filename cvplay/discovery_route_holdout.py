@@ -42,6 +42,12 @@ def _check_distinct_replay(replayed, traces):
 
 def check_held_out_route(root, data, expected_digest, trial):
     """Replay exact states offline; distinguish input content, not capture lineage."""
+    _, _, report = _checked_route(root, data, expected_digest, trial)
+    return report
+
+
+def _checked_route(root, data, expected_digest, trial, *, require_bound_profile=False):
+    """Return checked receipt, indexed scope and offline replay from one snapshot."""
     if (type(data) is not bytes or not 1 <= len(data) <= MAX_RECEIPT_BYTES or
             type(expected_digest) is not str or not DIGEST.fullmatch(expected_digest)):
         raise ValueError("Expected bounded route receipt and its pinned SHA-256")
@@ -68,27 +74,36 @@ def check_held_out_route(root, data, expected_digest, trial):
         if digest in {source["evidence_sha256"] for source in sources}:
             raise ValueError("Held-out recording duplicates pinned route evidence")
         body = json.loads(raw)
+        if require_bound_profile:
+            binding = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
+            if binding != (body["scope"]["environment"],):
+                raise ValueError("Profile binding does not match the candidate route scope")
         report = _replay_candidate(candidate, body, trial, start)
         if report["status"] != "complete":
             raise ValueError(f"Held-out offline replay did not complete: {report['reason'] or report['status']}")
         _check_distinct_replay(body["actions"][:report["verified"]], traces)
-    return dict(schema_version=1, format="discovery-route-offline-replay-v1",
+    replay = dict(schema_version=1, format="discovery-route-offline-replay-v1",
                 route_receipt_sha256=expected_digest, trial=trial,
                 trial_evidence_sha256=digest, replayed_transitions=report["verified"],
                 source_check="distinct_indexed_evidence_and_unseen_frame_digest",
                 authority="descriptive_only", capture_independence_verified=False,
                 verified_delivery=False, approved_for_play=False)
+    return payload, body["scope"], replay
 
 
-def _read_receipt(path):
+def _read_local_artifact(path, max_bytes):
     if path.is_symlink() or not path.is_file():
-        raise ValueError("Expected regular route receipt file")
+        raise ValueError("Expected regular local route artifact file")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            raise ValueError("Expected regular route receipt file")
-        return handle.read(MAX_RECEIPT_BYTES + 1)
+            raise ValueError("Expected regular local route artifact file")
+        return handle.read(max_bytes + 1)
+
+
+def _read_receipt(path):
+    return _read_local_artifact(path, MAX_RECEIPT_BYTES)
 
 
 def main(argv=None):
