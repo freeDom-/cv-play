@@ -77,3 +77,37 @@ hashes identify **derived static RGB PNGs**, not original capture artifacts.
 Re-encoding can turn a byte-exact static PNG match into a perceptual match.
 Candidate lookup and motion reports still use one read-only index snapshot.
 Nothing is imported, learned or authorized for play.
+
+### Replay a numbered export from a local video
+
+For a prerecorded MP4 or WebM, extract static PNGs with a trusted, updated
+decoder outside cv-play. For example, with FFmpeg you already installed, put
+the first 32 pictures from the selected video stream into a new empty directory
+that you own:
+
+```sh
+clip_frames=$(mktemp -d ./clip-png.XXXXXX) &&
+ffmpeg -nostdin -n -xerror -i ./local-clip.mp4 -map 0:V:0 -an -sn -dn \
+  -frames:v 32 -fps_mode passthrough -start_number 1 "$clip_frames/frame-%03d.png" &&
+python -m cvplay.discovery_clip --profile path/to/existing-profile --session INDEXED_SESSION \
+  --numbered-frames "$clip_frames"
+```
+
+Only replay a completed export. The directory must contain **only** 1–64
+regular static PNGs, named exactly `frame-001.png`, `frame-002.png`, and so on,
+without gaps. Do not put the source video, a manifest or other files in it.
+The existing per-file, total byte and decoded pixel limits still apply. The
+decoder output must match the scoped discovery image dimensions; cv-play does
+not resize, crop or correct exported frames. An independently sampled or
+compressed video can miss transitions or match only perceptually.
+
+cv-play does not launch the decoder and does not open the video. For
+untrusted media, use a separately trusted isolated decoder and give cv-play
+only the resulting PNG directory. Numbered replay reads files relative to the
+same pinned directory it enumerates, refuses symlinks, parent traversal and
+non-regular members, and writes nothing. It also requires directory-descriptor
+scanning; Windows cannot run this or the existing clip mode. The report uses
+`numbered_png` with `order_only`. Names are sample order, not original video
+frame numbers, codec keyframes, frame durations or verified timestamps. Use the existing
+manifest path if you need to supply relative offsets or explicitly select
+frames from different times.
