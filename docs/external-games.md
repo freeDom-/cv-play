@@ -33,3 +33,21 @@ This supplements the headless third-party learning tests and the built-in
 native GUI fixtures. It does not evaluate learning, establish native
 Windows support, or substitute for the operator's Marble Age or Roguelike
 retests. Do not select this test on a personal desktop.
+
+The same isolated step also evaluates an explicitly supplied frozen pixel
+catalog through `run_native_hybrid`. A scripted demonstration labels six
+guards from native captures. The catalog is frozen before evaluation and
+contains no action counter or provider state oracle. Both the demonstration
+and the setup of later starts use ordinary delivered SDL keys. The normal
+start executes six taps; a separately prepared right-facing start at the
+demonstrated state 10 has a different initial PNG and executes only `s,d`
+instead of beginning with `d`. An unrepresented state sends no input. The
+fixture checks delivered press/release pairs and compares the recorded native
+frames with the rendered game outcomes. The session itself reports unknown
+native reward and terminal status, and never invokes the reasoner.
+
+This checks conditional catalog playback on a fixed scenario, not discovery
+of the solution, generalization to another map, or verified native route
+approval. The prepared start differs in acquisition and sprite orientation,
+not in mechanics. The existing direct-backend bridge remains a separate
+scripted check.
