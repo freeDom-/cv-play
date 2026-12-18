@@ -14,6 +14,10 @@ The fixture reports exactly which actions it accepted; that is not a native
 receipt or proof of game delivery. The guard constructs history from actual
 fixture observations and accepted actions, not the artifact's expected states.
 
+A fixture-controlled monotonic clock keeps freshness and deadline tests independent
+of wall-clock scheduling. Staleness must stop before visual equality is checked;
+a fresh changed recapture must reach and fail the production visual comparison.
+
 The positive path compiles and verifies the pinned candidate then verifies
 two expected postconditions. Negative cases exercise identical pixels with
 different actual history, stale or changed recapture, cancellation after the

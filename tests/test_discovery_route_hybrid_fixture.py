@@ -6,12 +6,11 @@ from hashlib import sha256
 import json
 import sqlite3
 import threading
-import time
 
 import pytest
 from PIL import Image
 
-from cvplay import discovery_graph, discovery_route_holdout, visual_exploration
+from cvplay import capture_stream, discovery_graph, discovery_route_holdout, hybrid, visual_exploration
 from cvplay.actions import ActionCapabilities, action_dict
 from cvplay.core import Action, Observation, Outcome
 from cvplay.discovery_candidate_route import compile_candidate_route, verify_candidate_route
@@ -69,11 +68,24 @@ def candidate(monkeypatch):
         yield result, pin
 
 
+class FixtureClock:
+    def __init__(self):
+        self.now = 1.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        assert seconds >= 0
+        self.now += seconds
+
+
 class OfflineFixture:
     allowed_keys = CAPS.keys
     action_capabilities = CAPS
 
     def __init__(self, *, stale=False, changed_recapture=False, wrong_post=False):
+        self.clock = FixtureClock()
         self.stale = stale
         self.changed_recapture = changed_recapture
         self.wrong_post = wrong_post
@@ -88,11 +100,11 @@ class OfflineFixture:
         recapture = len(self.captures) == 1
         if self.stale and recapture:
             # Keep mailbox timestamps ordered while the original proposal ages out.
-            time.sleep(.15)
+            self.clock.sleep(.15)
         image = UNKNOWN if self.changed_recapture and recapture else IMAGES[self.state].digest
         obs = next(obs for obs in IMAGES if obs.digest == image)
         self.captures.append(image)
-        return replace(obs, captured_at=time.monotonic(), geometry=GEOMETRY)
+        return replace(obs, captured_at=self.clock.monotonic(), geometry=GEOMETRY)
 
     def act(self, action):
         assert self.owner == threading.get_ident()
@@ -160,7 +172,7 @@ class FixtureRoutePolicy:
 
     def _seen(self, obs):
         assert obs.geometry == GEOMETRY
-        assert 0 <= time.monotonic() - obs.captured_at <= 1
+        assert 0 <= self.env.clock.monotonic() - obs.captured_at <= 1
         self.sequence += 1
         history = _hash(list(self.trail)) if self.trail else ORIGIN
         return f"{obs.digest}:{history}", self.sequence
@@ -200,6 +212,9 @@ def exercise(candidate, env, monkeypatch, *, consent=None, substitute_gate=True,
     def forbidden(*_args, **_kwargs):
         pytest.fail("Model/fallback activity in the model-free fixture")
 
+    # Patch module-local clocks, not the global clock or admission predicates.
+    monkeypatch.setattr(hybrid, "time", env.clock)
+    monkeypatch.setattr(capture_stream, "time", env.clock)
     if substitute_gate:
         # Keep production module files/broker unchanged. This test substitutes
         # only the allowed policy type, not freshness, capture or dispatch.
@@ -251,8 +266,18 @@ def test_same_pixels_wrong_actual_history_never_dispatch(candidate, monkeypatch)
 @pytest.mark.parametrize("stale,changed_recapture", [(True, False), (False, True)])
 def test_stale_or_changed_recapture_never_dispatch(candidate, monkeypatch, stale, changed_recapture):
     env = OfflineFixture(stale=stale, changed_recapture=changed_recapture)
+    compared = []
+    real_match = hybrid.match_observation
+
+    def observe_match(proposal, recapture, action, *, guarded):
+        match = real_match(proposal, recapture, action, guarded=guarded)
+        compared.append((proposal.digest, recapture.digest, action, guarded, match))
+        return match
+
+    monkeypatch.setattr(hybrid, "match_observation", observe_match)
     result, _, recording = exercise(candidate, env, monkeypatch, max_age_ms=100)
     assert env.captures[:2] == [A, UNKNOWN if changed_recapture else A]
+    assert compared == ([(A, UNKNOWN, ENTER, False, None)] if changed_recapture else [])
     assert not any(event == "action_request" for event, _ in recording.events)
     assert result["stale_skips"] == 1
     assert result["actions"] == 0 and env.deliveries == [] and env.closed
