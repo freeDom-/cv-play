@@ -61,6 +61,7 @@ def _main(argv=None):
     qualification.add_argument("--steps",type=int,default=24)
     sub.add_parser("qualification-discovery-route", help="Qualify a pinned route on a built-in offline fixture only")
     sub.add_parser("qualification-control-memory", help="Measure the visual control-memory preference on a built-in offline fixture")
+    sub.add_parser("qualification-learned-catalog", help="Distill visual credit and play an owned offline FrozenLake fixture")
     qualification_eval=sub.add_parser("qualification-evaluate",help="Evaluate frozen multi-genre catalogs")
     qualification_eval.add_argument("id")
     comparison=sub.add_parser("qualification-compare-train",help="Train repeated multi-algorithm public comparisons")
@@ -866,6 +867,18 @@ def _main(argv=None):
             parser.error("Offline control memory measurement could not complete")
         print(json.dumps(report, indent=2))
         if not report["complete"]:
+            raise SystemExit(1)
+        return
+    if args.command == "qualification-learned-catalog":
+        if args.profile != Path(".cv-play/demo"):
+            parser.error("Learned catalog qualification uses only its own disposable profiles")
+        from .learned_catalog_qualification import qualify_fixture
+        try:
+            report = qualify_fixture()
+        except (ValueError, OSError, RuntimeError, TypeError, KeyError, ImportError):
+            parser.error("Offline learned catalog qualification could not complete; requires cv-play[external] and dummy SDL video/audio")
+        print(json.dumps(report, indent=2))
+        if not report["passed"]:
             raise SystemExit(1)
         return
     if args.command in ("qualification-train","qualification-evaluate"):

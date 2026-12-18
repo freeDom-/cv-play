@@ -141,3 +141,95 @@ def test_external_comparison_replays_before_holdout(tmp_path,monkeypatch):
         compare.evaluate_comparison(root,bad,authorize=True)
     with pytest.raises(ValueError,match="authorization"):
         compare.evaluate_comparison(root,trained["artifact"])
+
+
+def test_learned_catalog_qualification_cli_is_guarded_offline_and_reports_overlap(tmp_path, monkeypatch, capsys):
+    import socket
+    import ssl  # Load trusted transport modules before installing the fail-fast test guard.
+    from cvplay import cli
+    from cvplay.native_backend import NativeBackend
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Offline catalog qualification attempted a socket or native backend")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    monkeypatch.delenv("SDL_WINDOWID", raising=False)
+    monkeypatch.setattr(socket, "socket", forbidden)
+    monkeypatch.setattr(NativeBackend, "open", forbidden)
+    cli.main(["qualification-learned-catalog"])
+    raw = capsys.readouterr()
+    assert not raw.err
+    report = json.loads(raw.out)
+    assert not (tmp_path / ".cv-play").exists()
+    assert report["passed"] and report["wrong_scope_refused"]
+    assert report["fixture_guard"] == "exact_training_png_sha256"
+    assert not any(report[k] for k in ("native_desktop_tested", "model_authorized",
+                                       "generalization_claim", "promotion", "artifact_retained"))
+    assert report["training_episodes"] == 100
+    assert 0 < report["training_actions"] <= 4000
+    assert 0 < report["training_positive_terminals"] <= report["training_episodes"]
+    assert 0 < report["skills"] <= 64
+    assert len(report["bundle_sha256"]) == len(report["qualification_sha256"]) == 64
+    assert 0 < report["training_bytes"] <= report["scratch_bytes"] <= 16 * 1024 * 1024
+    assert report["training_holdout_seed_overlap"] == 0
+    assert report["holdout_initial_frames_seen_in_training"] == 8
+    assert report["unique_holdout_initial_frames"] == 1
+    result = report["evaluation"]
+    assert result["cold_goals"] == 1 and result["distilled_goals"] == 8
+    assert result["cold_credit"]["mean_reward"] == .125 and result["frozen_credit"]["mean_reward"] == 1.
+    assert result["cold_credit"]["http_requests"] == result["frozen_credit"]["http_requests"] == 0
+    assert all(row["actions"] == 6 and row["goal"] and row["native_simulator_return"] == 1.
+               and row["initial_seen_in_training"] and row["first_key"] == "c"
+               and not row["model_requests"] for row in result["holdout"])
+    shift = result["shifted"]
+    assert shift["initial_seen_in_training"] and shift["initial_png"] != result["holdout"][0]["initial_png"]
+    assert shift["setup_actions"] == 4 and shift["actions"] == 2 and shift["goal"] and shift["first_key"] == "b"
+    neg = result["novel_visual_negative"]
+    assert neg["guarded_unknown"] and neg["stop"] == "cancelled" and not neg["initial_seen_in_training"]
+    assert not neg["actions"] and not neg["goal"] and not neg["model_requests"] and not neg["native_simulator_terminal"]
+    assert not result["empty_catalog"]["actions"] and not result["empty_catalog"]["goal"]
+    print("EXTERNAL_LEARNED_CATALOG", json.dumps({
+        "training_actions": report["training_actions"], "cold_goals": result["cold_goals"],
+        "distilled_goals": result["distilled_goals"], "shifted_actions": shift["actions"],
+        "novel_actions": neg["actions"], "novel_sparse_match": neg["bare_catalog_would_propose"],
+        "same_initial_png_count": report["holdout_initial_frames_seen_in_training"],
+    }, sort_keys=True))
+
+
+def test_learned_catalog_cli_refuses_user_profile_before_writing(tmp_path, capsys):
+    from cvplay import cli
+    marker = tmp_path / "keep"
+    marker.write_text("unchanged", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--profile", str(tmp_path), "qualification-learned-catalog"])
+    assert exc.value.code == 2 and "disposable profiles" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == [marker] and marker.read_text(encoding="utf-8") == "unchanged"
+
+
+def test_learned_catalog_refuses_indistinguishable_conflicting_pinned_images():
+    from cvplay.learned_catalog_qualification import _catalog, _labels, _SIZE
+    from cvplay.strategy_bundle import StrategyScope
+
+    fixture = "external-frozen-lake"
+    scope = StrategyScope(fixture, "isolated-test", "offline-gym", _SIZE, FrozenLake.action_capabilities)
+    a, b = "a" * 64, "b" * 64
+    frame = bytes(160 * 160 * 3)
+    # A true scoring tie abstains; differing actions on identical pixels cannot
+    # produce a catalog even if two encoded observation IDs were recorded.
+    vals = {(a, "a"): (1., 2), (a, "b"): (1., 2), (b, "c"): (3., 3)}
+    assert _labels((a, b), vals) == {a: None, b: "c"}
+    with pytest.raises(ValueError, match="cannot distinguish"):
+        _catalog({a: frame, b: frame}, {a: "a", b: "c"}, scope)
+
+def test_learned_catalog_cli_refuses_desktop_sdl_setup(tmp_path, monkeypatch, capsys):
+    from cvplay import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SDL_VIDEODRIVER", "x11")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["qualification-learned-catalog"])
+    assert exc.value.code == 2 and "dummy SDL" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())

@@ -51,3 +51,43 @@ of the solution, generalization to another map, or verified native route
 approval. The prepared start differs in acquisition and sprite orientation,
 not in mechanics. The existing direct-backend bridge remains a separate
 scripted check.
+
+### Offline learned catalog qualification
+
+With the existing pinned external extra installed, run:
+
+```bash
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy cv-play qualification-learned-catalog
+```
+
+The command requires SDL's dummy video and audio drivers and refuses an
+explicit existing window. This disposable check uses the real FrozenLake
+adapter and credit learner for
+100 episodes of at most 40 actions each. It cross-checks the recorded native
+simulator outcomes, raw PNGs and first-visit discounted returns. It labels
+only unambiguous training images with a positive action value supported by
+at least two visits, then derives bounded exact pixel predicates from training
+RGB alone. No game-state oracle, scripted solution or evaluation frame sets the
+rules. The catalog and its private exact-PNG vocabulary are frozen before
+playback. The ordinary hybrid scheduler runs the catalog with a zero model
+budget on the in-process provider.
+
+The report pairs eight reserved evaluation seeds with the existing cold and
+frozen credit policies, counts rendered start overlap, and separately reports
+an alternate start, an empty-catalog check, and a one-pixel unknown-image
+negative. The alternate start has four explicitly scripted setup actions,
+not counted as learned playback. In the fixed 4×4 scenario the reserved seeds
+have the same starting pixels as training; the alternate start can also be a
+previously observed image. This is measured retention of learned actions on
+known appearances, not a held-out map or evidence of visual generalization.
+The simulator supplies the terminal goal and return; its recorded terminal
+image must also match known positive training evidence.
+
+Sparse pixel predicates on their own may match an unfamiliar image. This
+fixture has an additional exact training-PNG guard before any simulator input
+and tests it by changing a pixel. The synthetic change tests rejection, not
+recognition across appearance changes. No such guard is added to native
+play, and this offline catalog is not usable as a native qualification.
+The command accepts no target profile, installs no provider, and retains no
+artifact or raw frames. It does not activate a strategy, promote a champion,
+or qualify Marble Age, Roguelike, Windows, or operator devices.
