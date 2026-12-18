@@ -10,8 +10,10 @@ from cvplay.actions import ActionCapabilities
 from cvplay.contextual_controls import ContextualControlMemory, ControlContext, ControlTrial
 from cvplay.core import Action
 from cvplay.discovery_mechanics import inspect_mechanics, main
-from cvplay.discovery_states import ORIGIN, VERSION
+from cvplay.discovery_evidence import import_recording
+from cvplay.discovery_states import ORIGIN, VERSION, index_session
 from cvplay.storage import Profile, canonical
+from test_discovery_evidence import sample
 
 
 A, B, C = ("a" * 64, "b" * 64, "c" * 64)
@@ -77,10 +79,11 @@ def test_reports_competing_outcomes_without_conflating_reward_sources(database):
     report = inspect_mechanics("unused", [S2, S1, S3])
     hypothesis, = report["hypotheses"]
     assert hypothesis["competing_visual_outcomes"]
-    assert hypothesis["conflicting_reward_values"] == {"native": False, "visual_proxy": False}
+    assert hypothesis["conflicting_reward_values"] == {"visual_proxy": False}
     evidence = {row["session"]: row for outcome in hypothesis["outcomes"] for row in outcome["observations"]}
     assert evidence[S1]["first_changed_observation"] == "passive"
-    assert evidence[S1]["reward"] == 0 and evidence[S1]["reward_source"] == "native"
+    assert evidence[S1]["reward"] == 0 and evidence[S1]["reward_source"] == "unattributed"
+    assert evidence[S1]["indexed_reward_class"] == "native"
     assert evidence[S2]["first_changed_observation"] == "result"
     assert evidence[S2]["reward"] == 1 and evidence[S2]["reward_source"] == "visual_proxy"
     assert evidence[S3]["reward"] is None and evidence[S3]["reward_source"] == "unknown"
@@ -97,14 +100,35 @@ def test_same_frame_and_action_after_a_different_history_stays_separate(database
     assert not any(hypothesis["competing_visual_outcomes"] for hypothesis in results)
 
 
-def test_reports_native_reward_conflict_only_within_the_same_source(database):
+@pytest.mark.parametrize("source,conflict", [("native", False), ("visual_proxy", True)])
+def test_reports_conflicts_only_for_attributed_reward_sources(database, source, conflict):
     db, _ = database
-    add_evidence(db, S1, (B,), source="native", reward=0)
-    add_evidence(db, S2, (B,), source="native", reward=1)
+    add_evidence(db, S1, (B,), source=source, reward=0)
+    add_evidence(db, S2, (B,), source=source, reward=1)
     result, = inspect_mechanics("unused", [S1, S2])["hypotheses"]
     assert not result["competing_visual_outcomes"]
-    assert result["conflicting_reward_values"] == {"native": True, "visual_proxy": False}
+    assert result["conflicting_reward_values"] == {"visual_proxy": conflict}
     assert result["outcomes"][0]["source_sessions"] == 2
+
+
+@pytest.mark.parametrize("reward,label,indexed,reported", [
+    (7, None, "native", "unattributed"),
+    (7, "native", "native", "unattributed"),
+    (7, "visual_proxy", "visual_proxy", "visual_proxy"),
+    (None, None, "unknown", "unknown"),
+])
+def test_reward_attribution_through_native_recording_import_and_index(tmp_path, reward, label, indexed, reported):
+    profile, rec, _ = sample(tmp_path, passive=False, reward=reward, reward_source=label)
+    assert import_recording(profile.root, rec.id, "test")["status"] == "imported"
+    index_session(profile.root, rec.id)
+    with closing(profile.connect()) as db:
+        raw, = db.execute("SELECT evidence FROM discovery_recordings_v1 WHERE session=?", (rec.id,)).fetchone()
+    assert json.loads(raw)["actions"][0]["reward_source"] == indexed
+    group, = inspect_mechanics(profile.root, [rec.id])["hypotheses"]
+    outcome, = group["outcomes"]
+    row, = outcome["observations"]
+    assert row["reward"] == reward and row["reward_source"] == reported
+    assert row["indexed_reward_class"] == indexed
 
 
 def test_scoped_passive_comparison_uses_explicit_exact_schedule(database):

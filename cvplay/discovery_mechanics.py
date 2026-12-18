@@ -43,24 +43,27 @@ def _collect_actions(groups, body, session, caps):
                 source not in ("unknown", "native", "visual_proxy")):
             raise ValueError("Invalid indexed discovery reward")
         key = _recorded_action(action["action"], caps)
+        # Import schema v1 uses "native" as a default when an event omits
+        # reward_source. Its indexed rows cannot attest to an explicit label.
+        attributed_source = "unattributed" if source == "native" else source
         groups[before, history, key].append(dict(
             session=session, step=action["step"], result=frames[1]["sha256"],
             final=frames[-1]["sha256"], recorded_terminal=action["terminal"],
             first_changed_observation=first_change,
-            reward_source=source, reward=reward,
+            reward_source=attributed_source, indexed_reward_class=source, reward=reward,
         ))
 
 
 def _hypotheses(observations):
     outcomes = defaultdict(list)
-    values = {"native": set(), "visual_proxy": set()}
+    proxy_rewards = set()
     for row in observations:
         outcomes[row["result"], row["final"], row["recorded_terminal"]].append(row)
-        if row["reward_source"] in values:
-            values[row["reward_source"]].add(row["reward"])
+        if row["reward_source"] == "visual_proxy":
+            proxy_rewards.add(row["reward"])
     return dict(
         competing_visual_outcomes=len(outcomes) > 1,
-        conflicting_reward_values={source: len(rewards) > 1 for source, rewards in values.items()},
+        conflicting_reward_values={"visual_proxy": len(proxy_rewards) > 1},
         outcomes=[dict(result=result, final=final, recorded_terminal=terminal,
                        observations=rows, source_sessions=len({r["session"] for r in rows}))
                   for (result, final, terminal), rows in sorted(outcomes.items())],

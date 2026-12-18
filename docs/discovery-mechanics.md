@@ -13,9 +13,14 @@ different games, environments, capabilities, screenshot sizes, capture regions
 or physical capture dimensions; missing physical dimensions are refused. Each
 hypothesis uses the exact before-frame digest, indexed history, and action.
 Alternatives report the immediate result, last observation and recorded terminal
-flag, with per-session and step provenance. Unknown rewards stay null. Recorded
-native and visual-proxy rewards retain their labels and are never compared as
-the same measure. An observed change first seen in a passive sample is an
+flag, with per-session and step provenance. Unknown rewards stay null. Import
+schema v1 defaults missing numeric reward labels to `native`. The indexed
+format lost the distinction between that default and an explicit native label,
+so both are reported as `unattributed` while `indexed_reward_class` preserves
+the stored classification. Explicit `visual_proxy` stays attributed: the
+importer never uses it as a default. Only attributable reward values can be
+reported as conflicting within a source. The report does not modify existing
+recordings or index receipts. An observed change first seen in a passive sample is an
 observation-order fact, not a measured physical delay or proof of causation.
 No visible objective is inferred.
 
