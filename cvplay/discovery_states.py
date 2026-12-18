@@ -7,6 +7,7 @@ from io import BytesIO
 import json
 import re
 import sqlite3
+from struct import Struct
 
 from PIL import Image
 
@@ -22,6 +23,14 @@ MAX_HAMMING = 3
 MAX_RGB_DISTANCE = 8 * 8 * 3 * 9
 ORIGIN = "0" * 64
 
+# Optional exact RGB comparison only. This never narrows legacy PNG lookup.
+_MAX_RGB_PNG_CHUNKS = 4096
+_PNG_HEADER = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
+_PNG_END = b"\0\0\0\0IEND\xaeB`\x82"
+_PNG_CHUNK_HEADER = Struct(">I4s")
+_PNG_CHUNK_NAME = re.compile(rb"[A-Za-z]{2}[A-Z][A-Za-z]")
+_PNG_RGB_DEPTHS = {0: (1, 2, 4, 8), 2: (8,), 3: (1, 2, 4, 8), 4: (8,), 6: (8,)}
+
 
 def _hash(value):
     return sha256(canonical(value).encode()).hexdigest()
@@ -29,7 +38,11 @@ def _hash(value):
 
 def fingerprint(image):
     """Pairs of adjacent luminance pixels plus coarse spatial RGB verification."""
-    color = image.convert("RGB")
+    with image.convert("RGB") as color:
+        return _rgb_fingerprint(color)
+
+
+def _rgb_fingerprint(color):
     small = color.resize((9, 8), Image.Resampling.BOX).convert("L").tobytes()
     bits = 0
     for y in range(8):
@@ -197,15 +210,68 @@ def _query_scope(db, session):
     return _hash([VERSION, body["scope"]]), body["scope"]["image_size"]
 
 
-def _lookup_png(db, scope, image_size, png, context=None):
+def _comparable_png(png):
+    # Clip replay already checks PNG checksums with Pillow. This header-only
+    # walk establishes one supported, unambiguous layout through the end.
+    # Do not rely on Pillow's mode: a 16-bit decoder can expose 8-bit channels,
+    # and a duplicate IHDR can override the first before pixels are decoded.
+    if len(png) < 45 or not png.startswith(_PNG_HEADER) or not png.endswith(_PNG_END):
+        return False
+    depth, color_type, compression, filtering, interlace = png[24:29]
+    if depth not in _PNG_RGB_DEPTHS.get(color_type, ()) or compression or filtering or interlace > 1:
+        return False
+
+    position = 33  # past the 8-byte signature and fixed-size IHDR chunk
+    palette = data = past_data = False
+    for _ in range(_MAX_RGB_PNG_CHUNKS - 1):
+        if len(png) - position < 12:
+            return False
+        length, kind = _PNG_CHUNK_HEADER.unpack_from(png, position)
+        position += 12 + length  # skip the chunk body and CRC without copying
+        if position > len(png) or not _PNG_CHUNK_NAME.fullmatch(kind):
+            return False
+        if kind == b"IDAT":
+            if past_data or (color_type == 3 and not palette):
+                return False
+            data = True
+        elif kind == b"IEND":
+            return data and length == 0 and position == len(png)
+        elif kind == b"PLTE":
+            if (data or palette or color_type in (0, 4) or not 1 <= length <= 768 or length % 3
+                    or (color_type == 3 and length // 3 > (1 << depth))):
+                return False
+            palette = True
+        elif kind[:1].isupper() or kind in (b"tRNS", b"acTL", b"fcTL", b"fdAT"):
+            # Reject other critical chunks (including a second IHDR), any
+            # declared transparency, and non-static image framing.
+            return False
+        elif data:
+            past_data = True
+    return False
+
+
+def _lookup_png(db, scope, image_size, png, context=None, *, include_rgb_digest=False):
     if type(png) is not bytes or not 1 <= len(png) <= MAX_FRAME_BYTES:
         raise ValueError("Unusable query PNG size")
     with Image.open(BytesIO(png), formats=["PNG"]) as image:
         if (list(image.size) != image_size or not 1 <= image.width <= 1280 or
                 not 1 <= image.height <= 960 or getattr(image, "is_animated", False)):
             raise ValueError("Query PNG does not match the capture scope")
-        features = fingerprint(image)
-    return _lookup(db, scope, sha256(png).hexdigest(), features, context)
+        rgb_digest = None
+        if include_rgb_digest and _comparable_png(png):
+            # We can compare an opaque frame without guessing the backdrop.
+            with image.convert("RGB") as color:
+                features = _rgb_fingerprint(color)
+                opaque = "transparency" not in image.info
+                if opaque and "A" in image.getbands():
+                    with image.getchannel("A") as alpha:
+                        opaque = alpha.getextrema() == (255, 255)
+                if opaque:
+                    rgb_digest = sha256(color.tobytes()).digest()
+        else:
+            features = fingerprint(image)
+    candidate = _lookup(db, scope, sha256(png).hexdigest(), features, context)
+    return (candidate, rgb_digest) if include_rgb_digest else candidate
 
 
 def query_image(root, session, png, *, context=None):

@@ -196,6 +196,7 @@ def _replay_samples(root, session, source, timed, count, frames):
     root = Path(root).resolve()
     detector = LocalPerception()
     previous = None
+    previous_rgb = None
     remaining = MAX_CLIP_BYTES
     rows = []
     with closing(_connect(root)) as db:
@@ -219,15 +220,19 @@ def _replay_samples(root, session, source, timed, count, frames):
                         if list(frame.size) != image_size or getattr(frame, "is_animated", False):
                             raise ValueError("Clip frame does not match the discovery image size or is animated")
                         frame.verify()
-                    candidate = _lookup_png(db, scope, image_size, png)
+                    candidate, rgb_digest = _lookup_png(db, scope, image_size, png, include_rgb_digest=True)
                     # No captured-at claim is made. LocalPerception only uses pixels.
                     scene = detector.perceive(Observation(png, 0.0))
                 except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
                     raise ValueError(f"Invalid PNG at clip sample {ordinal}") from exc
+                difference = None
+                if previous is not None:
+                    rgb_changed = (None if previous_rgb is None or rgb_digest is None else
+                                   previous_rgb != rgb_digest)
+                    difference = dict(changes(previous, scene), decoded_rgb_changed=rgb_changed)
                 rows.append(dict(ordinal=ordinal, offset_ms=offset, sha256=scene.frame,
-                                 candidate=candidate,
-                                 change_from_previous=None if previous is None else changes(previous, scene)))
-                previous = scene
+                                 candidate=candidate, change_from_previous=difference))
+                previous, previous_rgb = scene, rgb_digest
         if len(rows) != count:
             raise ValueError("Clip frame count changed during replay")
     return dict(schema_version=1, source=source, scope_session=session,
