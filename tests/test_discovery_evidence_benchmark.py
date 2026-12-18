@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 import pytest
@@ -215,9 +216,13 @@ def test_refuses_legacy_or_forged_effects(tmp_path, change, match):
 
 def test_reads_actual_worker_recordings_and_ledger(tmp_path, monkeypatch):
     # Exercise the writer, scheduler and reader contract without sending any
-    # native input. Only the game adapter and watchdog are simulated.
-    from cvplay import native_hybrid, windows
+    # native input. The scratch fixture's own observations differ only after
+    # input, so separate histories remain distinct even at coarse log timestamps.
+    from cvplay import native_hybrid, storage, windows
     from test_native_hybrid import Monitor
+
+    monkeypatch.setattr(storage, "time", SimpleNamespace(time=time.time, monotonic=lambda: 0.0))
+    movement_per_press = 7
 
     class ScriptedGame:
         def __init__(self, _hwnd, keys, *, extended, buttons, expected_identity, **_):
@@ -231,7 +236,7 @@ def test_reads_actual_worker_recordings_and_ledger(tmp_path, monkeypatch):
 
         def act(self, action):
             if action == Action("w"):
-                self.offset += 7
+                self.offset += movement_per_press
             return Outcome()
 
         def close(self):
@@ -249,7 +254,9 @@ def test_reads_actual_worker_recordings_and_ledger(tmp_path, monkeypatch):
                     remember_controls=True, local_policy=VisualExplorer(CAPS, adaptive=True),
                     seconds=3, interval_ms=10, max_requests=0, max_actions=3)
 
-    runs = [run(profile) for profile in (warm, warm, cold)]
+    first, resumed = run(warm), run(warm)
+    movement_per_press = 9
+    runs = [first, resumed, run(cold)]
     assert all(r["control_observations"]["persistence"] == "committed" for r in runs)
     manifest = dict(schema_version=1, source="operator_capture", case="roguelike-184", id="worker-contract",
                     build=BUILD, backend="windows", goal_id="move", operator_restarted=True,
