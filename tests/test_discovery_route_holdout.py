@@ -20,8 +20,10 @@ START = f"{A}:{ORIGIN}"
 GOAL = f"{B}:" + _hash([[A, ACTION]])
 
 
-def row(db, session, elapsed, *, outcomes=(B,), game="test", extra=False, stale=False):
-    scope = dict(game=game, environment="windows", capture_size=[1920, 1080],
+def row(db, session, elapsed, *, outcomes=(B,), game="test", extra=False, stale=False,
+        capture_size=(1920, 1080)):
+    scope = dict(game=game, environment="windows", capture_size=capture_size,
+                 capture_region=None, image_size=[1280, 720],
                  action_capabilities=ActionCapabilities(("enter",)).describe())
     actions = [dict(action=ACTION, terminal=False, frames=[
         dict(sha256=A, elapsed=0.1),
@@ -43,6 +45,10 @@ def row(db, session, elapsed, *, outcomes=(B,), game="test", extra=False, stale=
 def database(monkeypatch):
     uri = "file:discovery-route-holdout-test?mode=memory&cache=shared"
     with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.executescript("""
+            CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO metadata VALUES ('environment', 'windows');
+        """)
         db.execute("CREATE TABLE discovery_recordings_v1 (session TEXT PRIMARY KEY, evidence TEXT NOT NULL)")
         db.execute("CREATE TABLE discovery_state_session_v1 (session TEXT PRIMARY KEY, evidence TEXT NOT NULL)")
         for module in (discovery_graph, discovery_route_holdout):
