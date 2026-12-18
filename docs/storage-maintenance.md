@@ -42,3 +42,33 @@ Managed continuous play and learning recheck the full remaining recording budget
 ### Recording write failures
 
 A failed filesystem write latches the recording as unusable. New PNGs are published only after a complete temporary-file write and close; failed staging files are removed where possible. Failed JSONL appends attempt to truncate back to the prior offset, without removing earlier records. The failed session cannot append a success or error terminal record through the damaged writer. Managed jobs return sanitized recording operation and disk-full diagnostics even if the terminal error cannot be recorded on disk. A request may have already caused an action before its result could be recorded; never replay or infer success from that incomplete trajectory. An unsuccessful learning evidence transaction stops the batch and preserves its complete raw log separately. No automatic retry, deletion of completed evidence, filesystem reservation, power-loss durability guarantee, or recovery of arbitrary filesystem corruption is provided. If rollback or temporary cleanup itself fails, inspect the incomplete files offline rather than treating them as qualified evidence.
+
+### Check the discovery state index
+
+```bash
+cv-play --profile .cv-play-app/profiles/PROFILE discovery-state-audit
+```
+
+This offline command reads one bounded SQLite snapshot of the existing profile.
+It compares saved index keys and their representative session/ordinal with
+the current pinned imports. A missing, extra or malformed index row isn't a
+newly discovered or unknown game state. Unindexed imports are reported
+separately and do not count as corruption. Multiple sources for a key do not
+prove independent support.
+
+`structurally_consistent` means the checked keys, ownership candidates and
+feature field shapes and lookup index definitions agree; it does not verify
+PNGs, recompute fingerprints,
+validate action delivery or prove which of multiple sources was indexed
+first. The first occurrence within any representative session must still
+match. `not_indexed` means there is no checked index coverage, not that any
+game states are missing. `inconsistent` identifies structural differences.
+Oversized profiles fail instead of returning partial coverage.
+
+The audit does not read raw recordings, change the index, reassign a
+representative, delete evidence or promote any policy. SQLite may initialize
+or update its usual WAL coordination sidecars even for a read-only
+connection; the audit does not commit any changes. In particular,
+rebuilding a shared key from sorted sessions could silently change its
+representative. Keep the profile and a verified independent backup; do not
+drop/recreate these tables to clear a diagnostic.

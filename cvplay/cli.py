@@ -631,6 +631,7 @@ def _main(argv=None):
     discovery_import.add_argument("--game", required=True, help="Local per-game discovery identifier")
     state_index = sub.add_parser("discovery-state-index", help="Index visual states from imported evidence")
     state_index.add_argument("session")
+    sub.add_parser("discovery-state-audit", help="Check discovery index structure without repairing it")
     state_query = sub.add_parser("discovery-state-query", help="Query scoped local visual-state candidates")
     state_query.add_argument("session")
     state_query.add_argument("png", type=Path)
@@ -1659,6 +1660,18 @@ def _main(argv=None):
                                            max_hops=args.max_hops), indent=2))
         except (OSError, ValueError, sqlite3.Error) as exc:
             parser.error(f"Cannot plan discovery route: {exc}")
+        return
+    if args.command == "discovery-state-audit":
+        import sqlite3
+        from .discovery_state_audit import audit_state_index
+        if default_profile:
+            parser.error("Specify the existing --profile for discovery state audit")
+        try:
+            print(json.dumps(audit_state_index(args.profile), indent=2))
+        except sqlite3.Error:
+            parser.error("Cannot audit discovery state index: unreadable or oversized SQLite data")
+        except (OSError, ValueError) as exc:
+            parser.error(f"Cannot audit discovery state index: {exc}")
         return
     if args.command in ("discovery-state-index", "discovery-state-query"):
         import sqlite3
