@@ -141,6 +141,8 @@ def _main(argv=None):
     explore_live.add_argument("--settle-ms",type=int,default=150)
     explore_live.add_argument("--capture-region",help="Optional client-relative x1,y1,x2,y2 (0..1)")
     explore_live.add_argument("--remember-controls",action="store_true",help="Explicitly reuse and persist native tap-change observations, not rewards or skills")
+    explore_live.add_argument("--paired-control-probe", metavar="GAME",
+        help="Experimental Windows diagnostic: match one authorized tap against a passive window (no ledger writes)")
     explore_live.add_argument("--authorize",action="store_true",required=True)
     explore_live.add_argument("--seconds",type=int,default=10)
     explore_live.add_argument("--max-actions",type=int,default=12)
@@ -1024,6 +1026,8 @@ def _main(argv=None):
         from .capture_region import parse_region
         from .native_backend import get_native_backend
         from .windows import window_identity
+        if args.paired_control_probe is not None and args.backend != "windows":
+            parser.error("--paired-control-probe is available only on native Windows")
         backend=get_native_backend(args.backend)
         identify=window_identity if args.backend=="windows" else backend.identity
         if default_profile or not (supported() if args.backend=="windows" else backend.supported()):
@@ -1037,18 +1041,33 @@ def _main(argv=None):
                 raise ValueError("Invalid adaptive exploration settings")
             if not caps.keys or "f12" in caps.keys:
                 raise ValueError("Explicit key allowlist required; F12 is reserved")
+            paired_options = {}
+            focus_prompt = ("Focus the authorized offline game window now. Exploratory key taps "
+                            "and explicitly authorized holds may be sent; F12 stops input.")
+            if args.paired_control_probe is not None:
+                if (len(caps.keys) != 1 or args.max_actions != 1 or args.settle_ms != 0
+                        or args.allow_holds or args.remember_controls):
+                    raise ValueError("--paired-control-probe requires one key, --max-actions 1, --settle-ms 0, "
+                                     "and neither --allow-holds nor --remember-controls")
+                from .paired_control_sampling import Schedule
+                from .windows_control_probe import WindowsControlProbe
+                paired_options["paired_control_probe"] = WindowsControlProbe(
+                    args.paired_control_probe, Schedule((90, 135)), sham_release_ms=34)
+                focus_prompt = ("Focus the authorized offline window now. Leave the scene untouched. "
+                                "At most one authorized tap may be sent; F12 stops input.")
             region=parse_region(args.capture_region)
             identity=identify(args.hwnd)
             profile=Profile(args.profile)
             profile.check_environment(args.backend)
-            print("Focus the authorized offline game window now. Exploratory key taps and explicitly authorized holds may be sent; F12 stops input.",flush=True)
+            print(focus_prompt, flush=True)
             time.sleep(5)
             if identify(args.hwnd)!=identity:
                 raise ValueError("Authorized window identity changed")
             report=run_native_hybrid(profile,args.hwnd,caps,(),goal="Explore visible changes",
                     authorize=args.authorize,seconds=args.seconds,max_actions=args.max_actions,
                     max_requests=0,expected_identity=identity,local_policy=VisualExplorer(caps,adaptive=True,
-                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms,capture_region=region,remember_controls=args.remember_controls,environment=args.backend)
+                        stagnation_limit=args.stagnation_limit),settle_ms=args.settle_ms,capture_region=region,
+                    remember_controls=args.remember_controls,environment=args.backend,**paired_options)
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
