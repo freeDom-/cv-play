@@ -204,10 +204,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     raise ValueError("Operator hints require the exact registered offline environment")
             local_policy.start()
         if reward_policy is not None:
-            from .live_learning import RegionLearner,MAX_EPISODE_ACTIONS
-            from .knowledge_library import environments
+            from .live_learning import RegionLearner,MAX_EPISODE_ACTIONS,_offline_learning_environments
             if (type(reward_policy) is not RegionLearner or reward_policy.caps!=caps or reward_policy.started or
-                    reward_policy.actions or type(env) not in tuple(environments().values()) or
+                    reward_policy.actions or type(env) not in _offline_learning_environments(reward_policy.variant).values() or
                     local_policy is not None or skills or max_requests or objective is not None or
                     recording is None or max_actions>MAX_EPISODE_ACTIONS or seconds>30):
                 raise ValueError("Invalid offline reward learning scope or budget")

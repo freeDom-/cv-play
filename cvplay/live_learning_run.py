@@ -6,9 +6,8 @@ import uuid
 from .actions import capabilities_for
 from .continuous_play import validate_limits,EPISODE_SECONDS,EPISODE_ACTIONS
 from .hybrid import run_hybrid
-from .knowledge_library import environments
 from .live_diagnostics import context,record_failure
-from .live_learning import LearningLedger
+from .live_learning import LearningLedger,_offline_learning_environments
 from .storage import Recording
 from .live_storage_admission import batch_boundary
 
@@ -18,7 +17,7 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
     if authorize is not True or authorize_learning is not True:
         raise ValueError("Explicit offline learning authorization required")
     validate_limits(seconds,episodes,actions)
-    factories=environments()
+    factories=_offline_learning_environments(variant,workflow=workflow)
     if type(game) is not str or game not in factories:
         raise ValueError("Live learning requires a registered offline pointer game")
     if any(fn is not None and not callable(fn) for fn in (cancelled,preview,progress,admission)):
@@ -29,7 +28,7 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
     if any(p.is_symlink() for p in (root,root/"sessions",root/"knowledge.sqlite3",
                                      root/"knowledge.sqlite3-wal",root/"knowledge.sqlite3-shm")):
         raise ValueError("Live learning requires local profile files")
-    ledger=LearningLedger(profile,game,caps,variant=variant)
+    ledger=LearningLedger(profile,game,caps,variant=variant,workflow=workflow)
     before=ledger.summary()
     start=time.monotonic()
     deadline=start+seconds

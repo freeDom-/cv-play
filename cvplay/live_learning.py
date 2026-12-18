@@ -28,6 +28,21 @@ def policy_name(variant):
     if variant not in VARIANTS:
         raise ValueError("Invalid live learning variant")
     return "relative-reward-v1" if variant=="relative-v1" else "mixed-reward-v2"
+
+
+def _offline_learning_environments(variant, *, workflow="cli"):
+    from .knowledge_library import environments
+
+    factories = environments()
+    if workflow == "cli" and variant == "mixed-v2":
+        from .mixed_menu_fixture import GAME, RelocatedMenuPuzzle
+
+        # This fixed fixture is deliberately absent from the shared user-game,
+        # dashboard, catalog, and knowledge-library registries.
+        return {**factories, GAME: RelocatedMenuPuzzle}
+    return factories
+
+
 SESSION=re.compile(r"[a-f0-9]{32}")
 DIGEST=re.compile(r"[a-f0-9]{64}")
 
@@ -242,16 +257,15 @@ class RegionLearner:
 
 class LearningLedger:
     """Append-only episode transactions, separate from reviewed skill versions."""
-    def __init__(self,profile,game,caps,*,read_only=False,variant="relative-v1"):
+    def __init__(self,profile,game,caps,*,read_only=False,variant="relative-v1",workflow="cli"):
         self.policy_name=policy_name(variant)
         self.variant=variant
-        from .knowledge_library import environments
         from .actions import capabilities_for
         root=profile.root
         if any(p.is_symlink() for p in (root,root/"sessions",root/"knowledge.sqlite3",
                                         root/"knowledge.sqlite3-wal",root/"knowledge.sqlite3-shm",root/"knowledge.sqlite3-journal")):
             raise ValueError("Live learning requires local profile files")
-        factory=environments().get(game)
+        factory=_offline_learning_environments(variant,workflow=workflow).get(game)
         if factory is None or capabilities_for(factory)!=caps or not set(caps.extended)&{"click","drag"}:
             raise ValueError("Live learning requires a registered offline pointer game")
         if type(read_only) is not bool:
