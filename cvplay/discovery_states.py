@@ -125,6 +125,14 @@ def _evidence(db, session):
     return row[0]
 
 
+def _has_current_receipt(db, session, digest):
+    """Match the exact index marker in SQLite without returning its stored value."""
+    return db.execute("""SELECT 1 FROM discovery_state_session_v1
+        WHERE session=? AND typeof(evidence)='text'
+          AND length(CAST(evidence AS BLOB))=64 AND evidence COLLATE BINARY=?""",
+        (session, digest)).fetchone() is not None
+
+
 def _contexts(body):
     """Attach the preceding action and observation to each frame reference."""
     initial = body["initial"]["sha256"]

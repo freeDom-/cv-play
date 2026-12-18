@@ -9,7 +9,7 @@ import sys
 from PIL import Image, ImageDraw, PngImagePlugin
 import pytest
 
-from cvplay import discovery_route_regression as regression
+from cvplay import discovery_route_holdout as holdout, discovery_route_regression as regression
 from cvplay.actions import ActionCapabilities
 from cvplay.core import Observation
 from cvplay.discovery_candidate_route import compile_candidate_route
@@ -303,3 +303,46 @@ def test_copy_postgoal_and_refused_action_cannot_poison_other_cohort_trial(tmp_p
         assert by_id[padded_source["session"]]["reason"] == "reused_png_byte_trace"
         assert by_id[off_policy["session"]]["reason"] == "unexpected_action"
         assert report["png_byte_counts"] == dict(matched=1, recorded_mismatch=0)
+
+
+@pytest.mark.parametrize("role", ["cohort", "original", "source"])
+def test_corrupt_large_marker_never_leaves_sqlite(tmp_path, frozen, monkeypatch, role):
+    source, original, candidate, scope = frozen
+    good = _append(tmp_path, 4, (D, B))
+    bad = _append(tmp_path, 5, (E, B))
+    target = {"cohort": bad, "original": original, "source": source}[role]
+    with closing(sqlite3.connect(tmp_path / "knowledge.sqlite3")) as db, db:
+        db.execute("UPDATE discovery_state_session_v1 SET evidence=zeroblob(8388608) WHERE session=?",
+                   (target["session"],))
+        assert db.execute("SELECT typeof(evidence),length(evidence) FROM discovery_state_session_v1 "
+                          "WHERE session=?", (target["session"],)).fetchone() == ("blob", 8388608)
+
+    # Guard the actual SQLite/Python boundary, not the size of the final report.
+    # Completed fixtures contain small text evidence; no stored marker should
+    # ever be returned, especially not the oversized corrupt value.
+    original_connect = holdout._connect
+    observed_selects = []
+
+    def recording_factory(cursor, row):
+        assert not any(isinstance(v, bytes) for v in row)
+        observed_selects.append(tuple(d[0] for d in cursor.description))
+        assert observed_selects[-1] != ("evidence",)
+        return row
+
+    def connector(root):
+        db = original_connect(root)
+        db.row_factory = recording_factory
+        return db
+
+    monkeypatch.setattr(holdout, "_connect", connector)
+    if role == "cohort":
+        result = _check(tmp_path, frozen, [bad, good])
+        assert result["trials"][0]["reason"] == "not_indexed"
+        assert result["trials"][1]["png_byte_comparison"] == "matched"
+        cli = _cohort_cli(tmp_path, candidate, scope, _manifest([bad, good]))
+        assert cli.returncode == 0 and not cli.stderr
+        assert json.loads(cli.stdout) == result
+    else:
+        with pytest.raises(ValueError, match="not indexed on its current evidence"):
+            _check(tmp_path, frozen, [good])
+    assert observed_selects

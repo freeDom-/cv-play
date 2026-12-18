@@ -12,7 +12,7 @@ from .discovery_evidence import ID
 from .discovery_planner import _replay_candidate
 from .discovery_route_holdout import _read_local_artifact, _snapshot
 from .discovery_state_audit import _expected
-from .discovery_states import DIGEST, ORIGIN, _evidence
+from .discovery_states import DIGEST, ORIGIN, _evidence, _has_current_receipt
 from .storage import canonical
 
 MAX_COHORT_BYTES = 4096
@@ -82,8 +82,7 @@ def _trial(db, entry, checked, excluded_ids, excluded_hashes):
         return None, "missing_or_invalid_evidence"
     if sha256(raw.encode()).hexdigest() != digest:
         return None, "evidence_pin_changed"
-    if db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?",
-                  (session,)).fetchone() != (digest,):
+    if not _has_current_receipt(db, session, digest):
         return None, "not_indexed"
     try:
         scope, _ = _expected(raw)

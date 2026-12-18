@@ -12,7 +12,7 @@ import stat
 from .discovery_graph import _route_evidence_in_snapshot
 from .discovery_planner import _replay_candidate
 from .discovery_route_receipts import _receipt_from_route
-from .discovery_states import DIGEST, _connect, _evidence
+from .discovery_states import DIGEST, _connect, _evidence, _has_current_receipt
 from .storage import canonical
 
 MAX_RECEIPT_BYTES = 128 * 1024
@@ -90,7 +90,7 @@ def _checked_route_in_snapshot(db, bound, trial, *, require_bound_profile=False)
         raise ValueError("Route receipt no longer matches the indexed evidence")
     raw = _evidence(db, trial)
     digest = sha256(raw.encode()).hexdigest()
-    if db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?", (trial,)).fetchone() != (digest,):
+    if not _has_current_receipt(db, trial, digest):
         raise ValueError("Held-out recording is not indexed on its current evidence")
     if digest in {source["evidence_sha256"] for source in sources}:
         raise ValueError("Held-out recording duplicates pinned route evidence")

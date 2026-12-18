@@ -6,7 +6,7 @@ from pathlib import Path
 import json
 import re
 
-from .discovery_states import VERSION, _connect, _contexts, _evidence, _hash
+from .discovery_states import VERSION, _connect, _contexts, _evidence, _has_current_receipt, _hash
 from .storage import canonical
 
 MAX_SESSIONS = 16
@@ -92,9 +92,8 @@ def _route_evidence_in_snapshot(db, sessions, start, goal, max_hops):
         raise ValueError("Index discovery states before planning")
     for session in sorted(sessions):
         raw = _evidence(db, session)
-        receipt = db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?", (session,)).fetchone()
         digest = sha256(raw.encode()).hexdigest()
-        if receipt != (digest,):
+        if not _has_current_receipt(db, session, digest):
             raise ValueError("Selected session is not indexed on its current evidence")
         body = json.loads(raw)
         current = _hash([VERSION, body["scope"]])
