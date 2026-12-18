@@ -57,24 +57,28 @@ class ControlTrial:
             raise ValueError("Invalid control observations")
 
 
+def _control_scope(caps, region, environment, game, capture_size, encoder):
+    if (type(caps) is not ActionCapabilities or
+            any(type(value) is not str or not _SCOPE_ID.fullmatch(value) for value in (game, encoder))):
+        raise ValueError("Invalid mixed-control scope")
+    if (type(capture_size) is not tuple or len(capture_size) != 2 or
+            any(type(n) is not int or not 1 <= n <= 2_000_000 for n in capture_size)):
+        raise ValueError("Expected verified native capture dimensions")
+    get_native_backend(environment)
+    return canonical(dict(version=1, environment=environment, game=game, encoder=encoder,
+                          capabilities=caps.describe(), capture_region=validate_region(region),
+                          capture_size=capture_size))
+
+
 class ContextualControlMemory:
     """Additive, scoped ledger. Existing tap-only observations never migrate into it."""
 
     def __init__(self, profile, caps, region, *, environment="windows", game, capture_size, encoder):
-        if (type(caps) is not ActionCapabilities or
-                any(type(value) is not str or not _SCOPE_ID.fullmatch(value) for value in (game, encoder))):
-            raise ValueError("Invalid mixed-control scope")
-        if (type(capture_size) is not tuple or len(capture_size) != 2 or
-                any(type(n) is not int or not 1 <= n <= 2_000_000 for n in capture_size)):
-            raise ValueError("Expected verified native capture dimensions")
-        get_native_backend(environment)
+        self.scope = _control_scope(caps, region, environment, game, capture_size, encoder)
         profile.check_environment(environment)
         self.profile = profile
         self.caps = caps
         self.environment = environment
-        self.scope = canonical(dict(version=1, environment=environment, game=game, encoder=encoder,
-                                    capabilities=caps.describe(), capture_region=validate_region(region),
-                                    capture_size=capture_size))
 
     def _action(self, action):
         if action is None:
@@ -127,56 +131,62 @@ class ContextualControlMemory:
         """Compare exact context and post-settle schedules; abstain on uncertainty."""
         if action is None:
             raise ValueError("Inspect an actual action against passive controls")
-        key, schedule = self._action(action), _schedule(offsets_ms)
-        report = dict(status="unknown_context", active_recordings=0, baseline_recordings=0,
-                      observed_after=None, causal=False, reward_inferred=False, promotion=False,
-                      dispatch_authority=False)
-        if context is not None and type(context) is not ControlContext:
-            raise ValueError("Invalid control context")
+        key = self._action(action)
         with closing(self.profile.connect()) as db:
             db.execute("BEGIN")
             self.profile.check_environment(self.environment, db=db)
-            if context is None:
-                return report
-            present = db.execute("SELECT 1 FROM sqlite_master WHERE name='contextual_control_trials_v1'").fetchone()
-            rows = db.execute("""SELECT recording,action,CASE WHEN length(samples)<=560 THEN samples END
-                FROM contextual_control_trials_v1 WHERE scope=? AND frame=? AND history=?
-                    AND schedule=? AND action IN (?, 'null') LIMIT ?""",
-                (self.scope, context.frame, context.history, schedule, key,
-                 MAX_QUERY_TRIALS+1)).fetchall() if present else []
-        if len(rows) > MAX_QUERY_TRIALS:
-            return dict(report, status="comparison_budget")
-        active, baseline = set(), set()
-        active_targets, baseline_targets = set(), set()
-        missing = active_unstable = baseline_unstable = False
-        for recording, kind, raw in rows:
-            samples = json.loads(raw) if raw is not None else None
-            if (not _digest(recording) or type(samples) is not list or len(samples) != len(offsets_ms) or
-                    any(s is not None and not _digest(s) for s in samples)):
-                raise ValueError("Invalid persisted contextual control evidence")
-            passive = kind == "null"
-            (baseline if passive else active).add(recording)
-            if None in samples:
-                missing = True
-            elif len(set(samples)) != 1:
-                if passive:
-                    baseline_unstable = True
-                else:
-                    active_unstable = True
+            return _inspect_scoped(db, self.scope, context, key, offsets_ms)
+
+
+def _inspect_scoped(db, scope, context, key, offsets_ms):
+    """Report one exact contextual comparison in the caller's read snapshot."""
+    schedule = _schedule(offsets_ms)
+    report = dict(status="unknown_context", active_recordings=0, baseline_recordings=0,
+                  observed_after=None, causal=False, reward_inferred=False, promotion=False,
+                  dispatch_authority=False)
+    if context is not None and type(context) is not ControlContext:
+        raise ValueError("Invalid control context")
+    if context is None:
+        return report
+    present = db.execute("SELECT 1 FROM sqlite_master WHERE name='contextual_control_trials_v1'").fetchone()
+    rows = db.execute("""SELECT recording,action,CASE WHEN length(samples)<=560 THEN samples END
+        FROM contextual_control_trials_v1 WHERE scope=? AND frame=? AND history=?
+            AND schedule=? AND action IN (?, 'null') LIMIT ?""",
+        (scope, context.frame, context.history, schedule, key,
+         MAX_QUERY_TRIALS+1)).fetchall() if present else []
+    if len(rows) > MAX_QUERY_TRIALS:
+        return dict(report, status="comparison_budget")
+    active, baseline = set(), set()
+    active_targets, baseline_targets = set(), set()
+    missing = active_unstable = baseline_unstable = False
+    for recording, kind, raw in rows:
+        samples = json.loads(raw) if raw is not None else None
+        if (not _digest(recording) or type(samples) is not list or len(samples) != len(offsets_ms) or
+                any(s is not None and not _digest(s) for s in samples)):
+            raise ValueError("Invalid persisted contextual control evidence")
+        passive = kind == "null"
+        (baseline if passive else active).add(recording)
+        if None in samples:
+            missing = True
+        elif len(set(samples)) != 1:
+            if passive:
+                baseline_unstable = True
             else:
-                (baseline_targets if passive else active_targets).add(samples[0])
-        report.update(active_recordings=len(active), baseline_recordings=len(baseline))
-        if missing:
-            status = "unknown_observation"
-        elif baseline_unstable or baseline_targets - {context.frame}:
-            status = "passive_change"
-        elif active_unstable or len(active_targets) > 1:
-            status = "conflicting_observations"
-        elif len(active) < MIN_RECORDINGS or len(baseline) < MIN_RECORDINGS:
-            status = "insufficient_repeats"
-        elif active_targets == {context.frame}:
-            status = "no_observed_change"
+                active_unstable = True
         else:
-            status = "observed_difference"
-            report["observed_after"] = next(iter(active_targets))
-        return dict(report, status=status)
+            (baseline_targets if passive else active_targets).add(samples[0])
+    report.update(active_recordings=len(active), baseline_recordings=len(baseline))
+    if missing:
+        status = "unknown_observation"
+    elif baseline_unstable or baseline_targets - {context.frame}:
+        status = "passive_change"
+    elif active_unstable or len(active_targets) > 1:
+        status = "conflicting_observations"
+    elif len(active) < MIN_RECORDINGS or len(baseline) < MIN_RECORDINGS:
+        status = "insufficient_repeats"
+    elif active_targets == {context.frame}:
+        status = "no_observed_change"
+    else:
+        status = "observed_difference"
+        report["observed_after"] = next(iter(active_targets))
+    return dict(report, status=status)
