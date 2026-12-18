@@ -33,3 +33,26 @@ or change policies.
 For a later descriptive check against other sessions, pin a separate
 [operator-selected offline cohort](discovery-route-regression.md). The existing
 candidate's `verify` command rechecks its original pins only, not recent data.
+
+### Optional raw recording check
+
+For a completed, local POSIX profile you own, add `--verify-raw-recordings`
+to the existing `verify` command. Run it on a quiescent profile, for example
+a restored copy, not a live recording directory. The default `verify`
+behavior is unchanged. The optional check re-derives the candidate in the
+existing read-only SQLite snapshot, then opens only the pinned source sessions
+and original replay's recording under that same profile's `sessions` directory.
+It requires directory-relative non-following opens; there is no fallback on
+unsupported platforms. It checks each referenced PNG's SHA-256, format and
+shape, and compares the parsed log's canonical v1 evidence with the pinned
+index. Missing, unsafe, mismatched and over-budget members fail verification;
+a successful report gives the checked recording count.
+
+This checks current files, not a point-in-time filesystem snapshot. The index
+does not pin whole `events.jsonl` bytes: whitespace and ignored fields can
+differ even when the canonical evidence matches. The command does not check
+unreferenced files, prove capture independence or visual/game outcomes, grant
+authority, or make database commits or file edits. Read-only SQLite may still
+use its normal WAL coordination sidecars. Aggregate bounds are 17 sessions, 64 MiB of
+parser bytes, 48 Mi decoded pixels, 8,192 events and 4,096 frame references
+(including repeats), in addition to the existing per-recording limits.

@@ -91,6 +91,22 @@ def verify_candidate_route(root, data, *, expected_digest, expected_scope_sha256
         return expected
 
 
+def verify_candidate_raw_recordings(root, data, *, expected_digest, expected_scope_sha256):
+    """Check current referenced PNG bytes and reparse canonical log evidence.
+
+    The caller must own the quiescent profile. Neither filesystem snapshots nor
+    original whole-log byte identity are verified.
+    """
+    from .discovery_candidate_raw import check_pinned_recordings, pinned_sessions
+
+    bound, trial = _candidate_inputs(data, expected_digest, expected_scope_sha256)
+    with pinned_sessions(root) as sessions_fd:
+        with _snapshot(root) as db:
+            expected, checked = _verify_candidate_in_snapshot(db, data, bound, trial, expected_scope_sha256)
+        count = check_pinned_recordings(sessions_fd, checked, trial)
+    return expected, count
+
+
 def _candidate_inputs(data, expected_digest, expected_scope_sha256):
     _pin(expected_digest, "candidate route")
     if type(data) is not bytes or not 1 <= len(data) <= MAX_BYTES:
@@ -129,6 +145,8 @@ def main(argv=None):
     verify_cmd = commands.add_parser("verify")
     verify_cmd.add_argument("--candidate", required=True, type=Path)
     verify_cmd.add_argument("--candidate-sha256", required=True)
+    verify_cmd.add_argument("--verify-raw-recordings", action="store_true",
+                            help="also check pinned raw recordings in a quiescent POSIX profile")
     for command in (compile_cmd, verify_cmd):
         command.add_argument("--profile", required=True, type=Path)
         command.add_argument("--scope-sha256", required=True)
@@ -140,14 +158,29 @@ def main(argv=None):
                 expected_scope_sha256=args.scope_sha256, trial=args.trial)
             print(candidate.data.decode("utf-8"), end="")
         else:
-            candidate = verify_candidate_route(
-                args.profile, _read_local_artifact(args.candidate, MAX_BYTES),
-                expected_digest=args.candidate_sha256, expected_scope_sha256=args.scope_sha256)
+            opts = dict(expected_digest=args.candidate_sha256, expected_scope_sha256=args.scope_sha256)
+            raw = {}
+            if args.verify_raw_recordings:
+                from .discovery_clip import _clip_directory, _read_member
+
+                with _clip_directory(args.candidate) as (parent_fd, name):
+                    data = _read_member(parent_fd, name, MAX_BYTES)
+                candidate, count = verify_candidate_raw_recordings(args.profile, data, **opts)
+                raw = dict(raw_recording_count=count, referenced_png_bytes_verified=True,
+                           canonical_log_evidence_matches=True, original_log_bytes_verified=False,
+                           capture_independence_verified=False, visual_outcome_verified=False)
+            else:
+                candidate = verify_candidate_route(
+                    args.profile, _read_local_artifact(args.candidate, MAX_BYTES), **opts)
             print(canonical(dict(candidate_sha256=candidate.digest, offline_evidence_matches=True,
-                                 executable=False, approved_for_play=False)))
+                                 executable=False, approved_for_play=False, **raw)))
     except (OSError, sqlite3.Error):
+        if args.command == "verify" and args.verify_raw_recordings:
+            parser.error("Could not read the pinned raw recordings or route inputs")
         parser.error("Could not read the pinned route inputs or discovery database")
     except (ValueError, TypeError, KeyError, StopIteration, RecursionError, OverflowError):
+        if args.command == "verify" and args.verify_raw_recordings:
+            parser.error("Pinned raw recordings or route inputs are invalid, unsupported or over budget")
         parser.error("Pinned route inputs or discovery evidence are invalid")
 
 
