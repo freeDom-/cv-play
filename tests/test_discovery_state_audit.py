@@ -206,3 +206,57 @@ def test_oversized_sqlite_value_does_not_return_partial_cli_result(tmp_path):
         report = json.loads(result.stdout)
         assert report["status"] == "inconsistent"
         assert report["issues"]["invalid_import_rows"] == 1 and report["pinned_sessions"] == 0
+
+
+@pytest.mark.parametrize("scope_key", ["scope COLLATE NOCASE", "scope DESC"])
+def test_band_index_checks_lookup_collation_and_sort_order(tmp_path, scope_key):
+    profile, rec, _ = sample(tmp_path)
+    _index(tmp_path, rec)
+    query = (f"EXPLAIN QUERY PLAN SELECT exact,context,session,ordinal,signature,rgb FROM {audit.STATES} "
+             "INDEXED BY discovery_state_band0_v1 WHERE scope=? AND b0=? LIMIT ?")
+    with closing(profile.connect()) as db, db:
+        params = ("f" * 64, 0, 65)
+        assert any("SEARCH" in row[3] for row in db.execute(query, params))
+        db.execute("DROP INDEX discovery_state_band0_v1")
+        db.execute(f"CREATE INDEX discovery_state_band0_v1 ON {audit.STATES}({scope_key},b0,context)")
+        if "NOCASE" in scope_key:
+            assert any("SCAN" in row[3] for row in db.execute(query, params))
+    report = audit.audit_state_index(tmp_path)
+    assert report["status"] == "inconsistent"
+    assert report["issues"]["malformed_band_indexes"] == 1
+    assert report["issues"]["missing_band_indexes"] == 0
+
+
+@pytest.mark.parametrize("as_text", [False, True])
+def test_bad_present_import_is_not_orphan_and_never_echoes_content(tmp_path, as_text):
+    profile, rec, _ = sample(tmp_path)
+    _index(tmp_path, rec)
+    private = b"private-audit-test-recording\xff"
+    with closing(profile.connect()) as db, db:
+        value = "CAST(? AS TEXT)" if as_text else "?"
+        db.execute(f"UPDATE {audit.IMPORTS} SET evidence={value}", (private,))
+    result = _cli(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "private-audit-test-recording" not in result.stderr + result.stdout
+    report = json.loads(result.stdout)
+    assert report["status"] == "inconsistent"
+    assert report["pinned_sessions"] == 0
+    assert report["issues"]["invalid_import_rows"] == 1
+    assert report["issues"]["orphan_receipts"] == 0
+
+
+def test_cli_sanitizes_unexpected_sqlite_exception(tmp_path, monkeypatch, capsys):
+    import sqlite3
+
+    from cvplay import cli
+
+    def fail(_):
+        raise sqlite3.OperationalError("private-audit-test-sqlite-content")
+
+    monkeypatch.setattr(audit, "audit_state_index", fail)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--profile", str(tmp_path), "discovery-state-audit"])
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out and "Cannot audit" in captured.err
+    assert "private-audit-test-sqlite-content" not in captured.err

@@ -1668,7 +1668,9 @@ def _main(argv=None):
             parser.error("Specify the existing --profile for discovery state audit")
         try:
             print(json.dumps(audit_state_index(args.profile), indent=2))
-        except (OSError, ValueError, sqlite3.Error) as exc:
+        except sqlite3.Error:
+            parser.error("Cannot audit discovery state index: unreadable or oversized SQLite data")
+        except (OSError, ValueError) as exc:
             parser.error(f"Cannot audit discovery state index: {exc}")
         return
     if args.command in ("discovery-state-index", "discovery-state-query"):

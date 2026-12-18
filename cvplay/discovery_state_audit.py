@@ -80,14 +80,21 @@ def _bounded_text(column, length):
 
 def _band_index_issues(db):
     names = tuple(f"discovery_state_band{band}_v1" for band in range(4))
-    indexes = dict(db.execute('SELECT name, partial FROM pragma_index_list(?) WHERE name IN (?,?,?,?)',
-                              (STATES, *names)))
+    indexes = {name: (unique, origin, partial) for name, unique, origin, partial in db.execute(
+        'SELECT name, "unique", origin, partial FROM pragma_index_list(?) WHERE name IN (?,?,?,?)',
+        (STATES, *names))}
     missing = malformed = 0
     for band, name in enumerate(names):
         if name not in indexes:
             missing += 1
-        elif indexes[name] or [row[2] for row in db.execute(f"PRAGMA index_info({name})")] != [
-                "scope", f"b{band}", "context"]:
+            continue
+        # Auxiliary table columns in a WITHOUT ROWID index aren't lookup keys.
+        # index_info hides ordering and collation; a NOCASE scope can force a
+        # full scan even with the canonical key names and explicit INDEXED BY.
+        keys = [(column, descending, collation) for _, _, column, descending, collation, key in
+                db.execute(f"PRAGMA index_xinfo({name})") if key]
+        expected = [(column, 0, "BINARY") for column in ("scope", f"b{band}", "context")]
+        if indexes[name] != (0, "c", 0) or keys != expected:
             malformed += 1
     return missing, malformed
 
@@ -121,24 +128,32 @@ def _audit(db):
     evidence_bytes = references = 0
     absent = object()
     if IMPORTS in known:
-        for session, size, raw in db.execute(
+        for session, size, encoded in db.execute(
                 f"SELECT {_bounded_text('session', 32)}, length(CAST(evidence AS BLOB)), "
                 "CASE WHEN typeof(evidence)='text' AND length(CAST(evidence AS BLOB))<=? "
-                f"THEN evidence END FROM {IMPORTS} LIMIT ?", (MAX_IMPORT_BYTES, MAX_IMPORTS + 1)):
+                f"THEN CAST(evidence AS BLOB) END FROM {IMPORTS} LIMIT ?", (MAX_IMPORT_BYTES, MAX_IMPORTS + 1)):
             report["imported_sessions"] += 1
             evidence_bytes += size or 0
             if report["imported_sessions"] > MAX_IMPORTS or evidence_bytes > MAX_INDEX_BYTES:
                 raise ValueError("Discovery audit import budget exceeded")
-            if not _token(ID, session) or type(raw) is not str:
+            if not _token(ID, session):
                 issues["invalid_import_rows"] += 1
                 continue
             pin = markers.pop(session, absent)
+            if type(encoded) is not bytes:
+                issues["invalid_import_rows"] += 1
+                continue
+            try:
+                raw = encoded.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                issues["invalid_import_rows"] += 1
+                continue
             if pin is absent:
                 report["unindexed_imports"] += 1
                 continue
             if pin is None:
                 continue
-            if sha256(raw.encode()).hexdigest() != pin:
+            if sha256(encoded).hexdigest() != pin:
                 issues["stale_receipts"] += 1
                 continue
             try:
@@ -193,6 +208,10 @@ def _audit(db):
 def audit_state_index(root):
     """Read one bounded snapshot. Never repairs data or reassigns provenance."""
     with closing(_connect(Path(root).resolve())) as db:
+        # Remaining textual fields are constrained identifiers or schema tokens.
+        # A non-UTF-8 token is replaced, then rejected by its allowlist check.
+        # Evidence itself is fetched as bounded bytes and decoded strictly.
+        db.text_factory = lambda value: value.decode("utf-8", errors="replace")
         # Bound SQLite value/row materialization as well as Python row intake.
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH,
                     min(db.getlimit(sqlite3.SQLITE_LIMIT_LENGTH), MAX_IMPORT_BYTES + 64 * 1024))
