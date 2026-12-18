@@ -20,7 +20,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False, environment="windows"):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False, environment="windows", paired_control_probe=None):
     """No automatic learning: native desktop rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -72,6 +72,13 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             raise ValueError("Native exploration requires an exact window identity and key-only scope (optional authorized holds in adaptive mode)")
     if type(remember_controls) is not bool or remember_controls and (local_policy is None or not local_policy.adaptive):
         raise ValueError("Persistent native control observations require explicit adaptive exploration")
+    if paired_control_probe is not None:
+        from .windows_control_probe import FirstWindowsControlProbe, WindowsControlProbe
+        if (type(paired_control_probe) is not WindowsControlProbe or environment != "windows"
+                or local_policy is None or preview_only or session_mode not in (None, "explore")
+                or max_actions != 1 or max_requests or model is not None or objective is not None
+                or caps.extended or remember_controls or settle_ms):
+            raise ValueError("Paired control probe requires one authorized Windows tap exploration without learning")
     if not preview_only and not frozen and local_policy is None and (model is None or max_requests == 0):
         raise ValueError("A local catalog or authorized model is required")
     if environment=="windows":
@@ -102,6 +109,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             metadata["capture_region"]=capture_region
         if remember_controls:
             metadata["remember_controls"]=True
+        if paired_control_probe is not None:
+            metadata["paired_control_probe"]=True
         recording.event("session_context",**metadata)
         if remember_controls:
             stage="native_control_load"
@@ -167,6 +176,9 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 if preview is not None:
                     preview(obs,actions)
             stage="native_scheduler"
+            probe = (None if paired_control_probe is None else
+                     FirstWindowsControlProbe(env,profile,paired_control_probe))
+            paired_options = {} if probe is None else {"paired_control_probe": probe}
             report = run_hybrid(env,frozen,decide,seconds=seconds,interval_ms=interval_ms,
                                 max_age_ms=max_age_ms,max_actions=max_actions,
                                 max_requests=max_requests if model is not None else 0,
@@ -177,7 +189,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 revalidation=revalidation,request_window_ms=request_window_ms,
                                 live_model=model if isinstance(model,OpenAIModel) else None,
                                 native_history=model_intent=="menu",session_mode=metadata["mode"],
-                                reasoning_capture_ms=(500 if model_intent=="menu" else 250) if isinstance(model,OpenAIModel) else 0)
+                                reasoning_capture_ms=(500 if model_intent=="menu" else 250) if isinstance(model,OpenAIModel) else 0,
+                                **paired_options)
             stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()
         capture=getattr(env,"capture_diagnostics",lambda:None)()
@@ -202,6 +215,11 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 skip_reason=reason,matching_prior_sessions=prior_status["matching_sessions"],
                 profile_prior_sessions=prior_status["profile_sessions"],prior_eligible_keys=prior_status["eligible_keys"],
                 causal=False,reward_inferred=False,promotion=False)
+        if probe is not None:
+            cancel_pending = watchdog_stopped or (stop_event is not None and stop_event.is_set())
+            reason = probe.check_recording_stop(recording,cancelled=cancel_pending)
+            if reason is not None:
+                report.update(stop=reason,paired_control_probe=probe.status)
         recording.event("session_end",steps=report["actions"],**{k:v for k,v in report.items() if k!="session"})
         if memory is not None:
             # Commit only after the terminal recording has been written successfully.
