@@ -902,10 +902,25 @@ At the first #206 tested head 72dc41d, both Ubuntu configurations passed four re
 
 #216 merged with 7/7 exact-head jobs (126/126 across #199–216); both integrated #215 runs passed. Both Ubuntu configurations qualified isolated SPA Header timestamps, sequence and freshness. Feature tip `1e1c798e3f9546d304f4de5f26224f760b7ccf2b`. v0.26.0 is a feasibility release, gated on the integrated feature push, exact release PR CI and release merge CI. See [release notes](releases/v0.26.0.md).
 
-### v0.27.0 — supervised compositor qualification and native gameplay retest
+### v0.27.0 onward — visual agent discovery and model-free strategy
 
-1. P0: perform the actual GNOME/Mutter or KDE single-window portal denial/selection/closure qualification using the interactive runner; record backend and portal versions and sanitized outcomes. Without operator evidence, keep production Wayland disabled.
-2. P0: independently retest #183 Marble Age model navigation and #184 Roguelike persistent observations on qualified native Windows/X11 paths; retain logs and fix reproducible defects.
-3. P0: after actual consent evidence, qualify compositor-originated pixels on a disposable window, explicit format/geometry negotiation and clock semantics; preserve session/node/link identity and fail closed on revocation, target loss and stale frames. No desktop-wide fallback.
-4. P1: measure bounded capture overhead and input-independent observation freshness on qualified desktop configurations; verify focus/stop and physical display/DPI safety separately. Native Wayland input is a later separate gate, not implied by capture.
-5. P1: independent real-game holdouts and learning evidence, without promotion or reward claims from fixture-only results. If interactive testing is blocked, prioritize native retest tooling and offline regression coverage rather than widening permissions.
+This replaces the previous compositor-first sequencing. Primary development
+is now the end-to-end visual learning pipeline, reusing Windows and qualified
+local X11 paths. Actual Wayland consent/capture remains a separate qualification
+track. Keep #183/#184 P0 as real-game acceptance cases, not closed by fixtures.
+
+See the [visual agent roadmap](visual-agent-roadmap.md) for architecture,
+persistent evidence and state/skill/strategy indexes, training agent roles,
+strict model-free runtime, per-PR acceptance and measured baseline targets.
+
+| Milestone | Main deliverable |
+| --- | --- |
+| v0.27.0 | Persistent visual discovery: shared observation import, indexed state retrieval, screen/menu graph, contextual control discovery, durable training UI, paired discovery benchmark |
+| v0.28.0 | Mechanics and goal discovery, guarded reusable skills, frozen compiled strategy bundles and zero-model end-to-end play |
+| v0.29.0 | Temporal/video representation, compact local policy and hierarchical reactive strategy with multi-genre holdouts |
+| v0.30.0+ | Continual learning, rollback, selective retraining, storage/runtime optimization and tested transfer |
+
+No new standalone algorithm study should displace the integration path.
+Actual-game unknown rewards are not trusted native outcomes; no promotion
+from visual changes or model claims alone. Freeze evaluation, count remote
+calls, measure actual learning and decision latency, and preserve authorization.
