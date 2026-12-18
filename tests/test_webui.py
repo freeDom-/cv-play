@@ -408,3 +408,169 @@ def test_linux_native_profile_dashboard_controls(tmp_path,monkeypatch):
             assert captured[0]["remember_controls"] is True
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("CVPLAY_BROWSER_TEST")!="1",reason="Explicit browser integration required")
+def test_download_native_retest_summary_without_private_values(tmp_path,monkeypatch):
+    import json
+    from playwright.sync_api import sync_playwright,expect
+    from cvplay import app_live
+
+    monkeypatch.setattr(app_live.LiveDashboard,"native_backends",
+                        lambda self:{"windows":False,"linux-x11":True})
+    monkeypatch.setattr(app_live.LiveDashboard,"targets",lambda self,environment:[
+        dict(xid="42",pid=17,process_start_ticks="9007199254740993",title="PRIVATE_window")
+    ] if environment=="linux-x11" else [])
+    replies=[
+        dict(state="failed",error="PRIVATE_exception",error_detail="PRIVATE_path",failure=dict(
+            error_code="model_request",stage="decision",model_error_kind="invalid_json",http_requests=2,
+            context={"target_window":{"title":"PRIVATE_window"},"reasoning_config":{"effort":"off"}},
+            model_telemetry=dict(
+                http_attempts=dict(started=2,completed=2,recent=[
+                    dict(kind="http",status=502,elapsed_ms=4,endpoint="PRIVATE_endpoint"),
+                    dict(kind="success",status=200,elapsed_ms=12),
+                ]),
+                recent_completions=[dict(kind="invalid_json",attempts=2,elapsed_ms=16,
+                                         raw="PRIVATE_model_reply")]),
+            native_dispatch=dict(actions=1,attempted_events=3,accepted_events=3,game_delivery_verified=True),
+            preview_jpeg="PRIVATE_pixels")),
+        dict(state="failed",failure=dict(
+            error_code="stale_or_cancelled",stage="dispatch",dispatch_refusal="capture_age",
+            recording_complete=False,model_telemetry=dict(http_attempts=dict(started=0,completed=0,recent=[])))),
+        dict(state="failed",failure=dict(
+            error_code="stale_or_cancelled",stage="dispatch",dispatch_refusal="proposal_age",
+            recording_complete=False,model_telemetry=dict(
+                http_attempts=dict(recent=["PRIVATE_corrupt_attempt"]),recent_completions=[]))),
+        dict(state="complete",result=dict(actions=3,stop="action budget",native_delivery_verified=True,
+            exploration=dict(prior_supported_taps=2),
+            control_observations=dict(persistence="committed",commit_eligible=True,matching_prior_sessions=1,
+                                      profile_prior_sessions=2,prior_eligible_keys=["PRIVATE_key"],
+                                      session_counts={"PRIVATE_key":[2,2]}))),
+        dict(state="cancelled",cancel_requested=True,result=dict(
+            actions=0,stop="PRIVATE_stop_reason",recording_complete=False)),
+        dict(state="complete",result=dict(actions=0,stop="deadline")),
+    ]
+    submissions=[]
+    job_ids=[f"{i+1:032x}" for i in range(len(replies))]
+    with running(tmp_path) as server,sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        try:
+            page=browser.new_page(accept_downloads=True)
+            errors=[];endpoint_requests=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.on("request",lambda req:endpoint_requests.append(req.url) if "8080" in req.url else None)
+            page.goto(server.origin+"/#token="+server.token)
+            expect(page.locator("#game option[value='linux-x11']")).to_have_count(1)
+            page.locator("#game").select_option("linux-x11")
+            page.locator("#label").fill("PRIVATE_profile")
+            page.locator("#keys").fill("w,a")
+            page.locator("#create-profile button").click()
+            expect(page.locator("#profile-title")).to_have_text("PRIVATE_profile")
+            page.locator("#endpoint").fill("http://127.0.0.1:8080/v1")
+            page.locator("#model").fill("PRIVATE_model")
+            page.locator("#model-form button[type=submit]").click()
+            expect(page.locator("#notice")).to_contain_text("Model settings saved")
+            page.locator('nav [data-page="live"]').click()
+            expect(page.locator("#native-status")).to_contain_text("Choose the exact")
+            page.locator("#list-windows").click()
+            expect(page.locator("#window option")).to_have_count(1)
+            export=page.locator("#live-download-retest")
+            expect(export).to_be_hidden()
+            show_running=True
+
+            def intercept_start(route):
+                nonlocal show_running
+                show_running=True
+                submissions.append(route.request.post_data_json)
+                route.fulfill(json={"id":job_ids[len(submissions)-1]})
+
+            def intercept_job(route):
+                nonlocal show_running
+                mode=submissions[-1]["mode"]
+                row=dict(id=job_ids[len(submissions)-1],kind="native-"+mode,progress={},cancellable=True)
+                if show_running:
+                    show_running=False
+                    row.update(state="running")
+                else:
+                    row.update(replies[len(submissions)-1])
+                route.fulfill(json=row)
+
+            page.route("**/api/v1/live/start",intercept_start)
+            page.route(re.compile(r"/api/v1/jobs/[0-9a-f]{32}$"),intercept_job)
+
+            def read_summary(state):
+                expect(page.locator("#live-state")).to_have_text(state+" · session ended")
+                with page.expect_download() as downloaded:
+                    export.click()
+                download=downloaded.value
+                assert download.suggested_filename=="cv-play-native-retest.json"
+                raw=download.path().read_text(encoding="utf-8")
+                assert not any(token in raw for token in ("PRIVATE_","127.0.0.1","9007199254740993",*job_ids))
+                data=json.loads(raw)
+                assert data["native_qualified"] is data["game_delivery_verified"] is data["physical_restart_verified"] is False
+                return data
+
+            page.locator("#live-mode").select_option("model")
+            page.locator("#live-model-intent").select_option("menu")
+            page.locator("#live-start").click()
+            model=read_summary("failed")
+            assert model["backend"]=="linux-x11" and model["mode"]=="model"
+            assert model["os_input"]["accepted_events"]==3
+            assert model["model"]["error_kind"]=="invalid_json"
+            assert model["model"]["attempts_started"]==2
+            assert [attempt["status"] for attempt in model["model"]["recent_attempts"]]==[502,200]
+            assert model["model"]["recent_completions"][0]["kind"]=="invalid_json"
+
+            page.locator("#live-start").click()
+            capture_stale=read_summary("failed")
+            assert capture_stale["dispatch_refusal"]=="capture_age"
+            assert capture_stale["model"]["recent_attempts"]==[]
+            assert capture_stale["model"]["recent_completions"] is None
+
+            page.locator("#live-start").click()
+            proposal_stale=read_summary("failed")
+            assert proposal_stale["dispatch_refusal"]=="proposal_age"
+            assert proposal_stale["model"]["recent_attempts"] is None
+            assert proposal_stale["model"]["recent_completions"]==[]
+
+            page.locator("#live-mode").select_option("explore")
+            page.locator("#live-remember-controls").check()
+            page.locator("#live-start").click()
+            explore=read_summary("complete")
+            assert "model" not in explore and submissions[3]["remember_controls"] is True
+            assert explore["control_memory"]["opt_in"] is True
+            assert explore["control_memory"]["matching_prior_sessions"]==1
+            assert explore["control_memory"]["observed_tap_keys"]==1
+            assert explore["control_memory"]["prior_supported_taps"]==2
+            assert explore["control_memory"]["persistence"]=="committed"
+
+            page.locator("#live-start").click()
+            cancelled=read_summary("cancelled")
+            assert "remember_controls" not in submissions[4]
+            assert cancelled["control_memory"]["opt_in"] is False
+            assert cancelled["control_memory"]["persistence"] is None
+            assert cancelled["recording_complete"] is False and cancelled["stop"] is None
+            page.locator("#live-mode").select_option("preview")
+            page.locator("#live-start").click()
+            expect(page.locator("#live-state")).to_have_text("complete · session ended")
+            expect(export).to_be_hidden()
+
+            other=browser.new_page()
+            other.on("pageerror",lambda error:errors.append(str(error)))
+            other_job="e"*32
+
+            def active_elsewhere(route):
+                status=route.fetch().json()
+                route.fulfill(json={**status,"active_job":other_job})
+
+            other.route("**/api/v1/status",active_elsewhere)
+            other.route("**/api/v1/jobs/"+other_job,lambda route:route.fulfill(json={
+                "id":other_job,"kind":"native-model","state":"complete","result":{"actions":0,"stop":"deadline"}}))
+            other.goto(server.origin+"/#token="+server.token)
+            other.locator('nav [data-page="live"]').click()
+            expect(other.locator("#live-state")).to_have_text("complete · session ended")
+            expect(other.locator("#live-download-retest")).to_be_hidden()
+            assert not endpoint_requests
+            assert not errors,errors
+        finally:
+            browser.close()

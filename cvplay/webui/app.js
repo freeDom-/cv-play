@@ -911,6 +911,91 @@ $("live-inspect-controls").addEventListener("click",guard(async()=>{
     const counts=Object.entries(result.observations).map(([key,v])=>key+": "+v[1]+"/"+v[0]+" changed").join(" · ");
     $("live-control-status").textContent=result.matching_sessions+" matching saved sessions / "+result.profile_sessions+" total · "+result.capacity_remaining+" slots remaining · eligible hints: "+keys+(counts?" · "+counts:"");
 }));
+// Project fixed fields only; new API fields and unrecognized strings never
+// become exportable by default. This is diagnostic, not validation of a run.
+function nativeRetestSummary(row,setup,version){
+    if(!setup||row.id!==setup.job||row.kind!=="native-"+setup.mode||!["complete","cancelled","failed"].includes(row.state))return null;
+    const value=row.failure||row.result||{}, telemetry=value.session_telemetry||{};
+    const enumeration=(x,values)=>values.includes(x)?x:null;
+    const integer=(x,min=0,max=1000000)=>Number.isInteger(x)&&x>=min&&x<=max?x:null;
+    const duration=(x,max)=>Number.isFinite(x)&&x>=0&&x<=max?x:null;
+    const boolean=x=>typeof x==="boolean"?x:null;
+    const counts=(x,keys)=>Object.fromEntries(keys.map(k=>[k,integer(x?.[k])]));
+    const modelKinds=["unknown","http","timeout","deadline","cancelled","connection","tls","incomplete_response",
+        "budget","response_size","completion_envelope","completion_refused","completion_truncated","invalid_json","action_validation"];
+    const dispatch=value.native_dispatch||value.last_native_dispatch;
+    const captures=counts(telemetry.captures,["capture","recapture","post_capture"]);
+    const effects=counts(telemetry.visual_effects,["paired","changed"]);
+    const stop=enumeration(value.stop,["deadline","cancelled","action budget","tick budget","terminal","error",
+        "interrupted","deadline before dispatch","cancelled before capture","model abstained","reasoning budget",
+        "repeated unchanged model action","insufficient time for model request","exploration abstained",
+        "exploration action budget","visual stagnation","repeated visual cycle","visual stagnation after scoped taps",
+        "visual stagnation after authorized holds",
+        "repeated visual cycle after scoped taps","no untested scoped action in visual state"]);
+    const errorCode=enumeration(value.error_code,["model_request","recording_disk_full","recording_write_failed",
+        "storage_full","capture_blank","capture_obstruction_unknown","capture_obstructed","focus_lost","identity_changed",
+        "geometry_changed","geometry_offscreen","geometry_unavailable","dpi_unavailable","input_rejected","stale_capture",
+        "physical_modifier","physical_key","physical_button","pointer_target","pointer_changed","input_busy","stopped",
+        "stale_or_cancelled","reasoning_timeout","recording_admission_quota","recording_admission_space",
+        "recording_admission_unknown","recording_admission_inventory","recording_admission_member","recording_quota",
+        "dpi_cleanup","unexpected_failure","x11_display","x11_configuration","x11_target","x11_xtest","x11_format","x11_keyboard"]);
+    const report={schema_version:1,source:"dashboard_native_retest_summary",
+        app_version:typeof version==="string"&&/^v\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)?version.slice(1):null,
+        backend:setup.backend,mode:setup.mode,state:row.state,stop,elapsed_seconds:duration(value.elapsed_seconds,120),
+        cancel_requested:boolean(row.cancel_requested),watchdog_stop:boolean(value.watchdog_stop),
+        recording_complete:boolean(value.recording_complete),
+        actions:integer(value.actions),error_code:errorCode,
+        stage:enumeration(value.stage,["live_setup","recording_admission","native_setup","native_control_load",
+            "watchdog_cleanup","native_scheduler","scheduler_setup","capture","decision","recapture","dispatch","post_capture"]),
+        dispatch_refusal:enumeration(value.dispatch_refusal,["cancelled","deadline","proposal_age","capture_age"]),
+        capture:{suspect:boolean(value.capture?.quality?.suspect),...captures},
+        visual_frame_pairs:effects,
+        os_input:dispatch?counts(dispatch,["actions","attempted_events","accepted_events","rejected_events","cursor_verified_moves"]):null,
+        game_delivery_verified:false,physical_restart_verified:false,native_qualified:false};
+    if(setup.mode==="model"){
+        const model=value.model_telemetry,http=model?.http_attempts;
+        const recent=(rows,project)=>{
+            if(!Array.isArray(rows))return null;
+            const tail=rows.slice(-8);
+            return tail.every(x=>x&&typeof x==="object"&&!Array.isArray(x))?tail.map(project):null;
+        };
+        report.model={intent:setup.intent,revalidation_requested:setup.revalidation,requests_budget_requested:setup.requestBudget,
+            http_requests:integer(value.http_requests),scheduler_requests:integer(value.reasoning_requests),
+            actions:integer(value.reasoning_actions),abstentions:integer(value.model_abstentions),
+            repeat_refusals:integer(value.repeat_refusals),insufficient_time:integer(value.insufficient_time),
+            reasoning_effort:enumeration(value.reasoning_effort||value.context?.reasoning_config?.effort,["auto","off","low","medium","high"]),
+            error_kind:enumeration(value.model_error_kind,modelKinds),error_http_status:integer(value.http_status,100,599),
+            attempts_started:integer(http?.started),attempts_completed:integer(http?.completed),
+            recent_attempts:recent(http?.recent,r=>({kind:enumeration(r.kind,["success",...modelKinds]),
+                status:integer(r.status,100,599),elapsed_ms:duration(r.elapsed_ms,300000)})),
+            recent_completions:recent(model?.recent_completions,r=>({
+                kind:enumeration(r.kind,["parsed_completion","unexpected",...modelKinds]),attempts:integer(r.attempts),
+                elapsed_ms:duration(r.elapsed_ms,300000)})),
+            stale_skips:integer(value.stale_skips),
+            stale_reasons:counts(value.stale_reasons,["generation","proposal_age","capture_age","geometry","visual_change"])};
+    }else{
+        const control=value.control_observations;
+        report.control_memory={opt_in:setup.controlOptIn,persistence:enumeration(control?.persistence,
+                ["committed","already_committed","capacity","empty","skipped","failed"]),
+            commit_eligible:boolean(control?.commit_eligible),
+            skip_reason:enumeration(control?.skip_reason,["interrupted","incomplete_action_pairs","no_tap_observations"]),
+            error:enumeration(control?.persistence_error,["database","storage","invalid_evidence"]),
+            matching_prior_sessions:integer(control?.matching_prior_sessions),
+            profile_prior_sessions:integer(control?.profile_prior_sessions),
+            prior_eligible_keys:Array.isArray(control?.prior_eligible_keys)?integer(control.prior_eligible_keys.length):null,
+            observed_tap_keys:control?.session_counts&&typeof control.session_counts==="object"&&!Array.isArray(control.session_counts)
+                ?integer(Object.keys(control.session_counts).length):null,
+            prior_supported_taps:integer(value.exploration?.prior_supported_taps)};
+    }
+    return report;
+}
+let liveRetestSetup=null,liveRetestReport=null;
+$("live-download-retest").addEventListener("click",()=>{
+    if(!liveRetestReport)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(liveRetestReport,null,2)+"\n"],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="cv-play-native-retest.json";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
 $("live-form").addEventListener("submit",guard(async()=>{
     if(liveStarting||liveJob)return;
     const profile=managedProfiles.find(p=>p.id===$("live-profile").value);if(!profile)return;
@@ -952,11 +1037,19 @@ $("live-form").addEventListener("submit",guard(async()=>{
     if(mode==="learn"||mode==="evaluate")body.learning_variant=$("live-learning-variant").value;
     if(mode==="learn")body.authorize_learning=true;
     if(mode==="evaluate"){body.authorize_evaluation=true;body.seconds=10;body.episodes=Number($("live-holdout-episodes").value);body.steps=Number($("live-holdout-steps").value);}
+    liveRetestSetup=null;liveRetestReport=null;$("live-retest-export").hidden=true;
     liveStarting=true;$("live-start").disabled=true;$("live-profile").disabled=true;$("live-mode").disabled=true;$("live-learning-variant").disabled=true;
     liveDiscoveryChanged();
     $("live-state").textContent="Starting session…";$("live-report").textContent="";$("live-reasoning").textContent="";$("live-execution").textContent="";$("live-capture").textContent="";$("live-input").textContent="";$("live-learning-progress").textContent="";$("live-telemetry").textContent="";
     try{
         const row=await api("live/start",body);
+        if(["windows","linux-x11"].includes(profile.game)&&["model","explore"].includes(mode)){
+            const budget=body.max_requests;
+            liveRetestSetup={job:row.id,backend:profile.game,mode,controlOptIn:body.remember_controls===true,
+                intent:["play","menu"].includes(body.model_intent)?body.model_intent:null,
+                revalidation:body.reasoning_options?.revalidation==="guarded_menu_edges"?"guarded_menu_edges":"exact",
+                requestBudget:Number.isInteger(budget)&&budget>0&&budget<=10000?budget:null};
+        }
         $("live-remember-controls").checked=false;liveJob=row.id;liveSequence=0;clearPreview();
         if(row.discovery_checkpoint?.profile===profile.id){
             liveDiscovery=row.discovery_checkpoint;
@@ -1044,6 +1137,8 @@ async function pollLive(){
         const dispatch=row.failure?.native_dispatch||row.result?.native_dispatch;
         if(dispatch)$("live-input").textContent="OS events accepted: "+dispatch.accepted_events+"/"+dispatch.attempted_events+" · game delivery unverified";
         $("live-report").textContent=JSON.stringify({state:row.state,result:row.result,error:row.error,error_detail:row.error_detail,failure:row.failure},null,2);
+        liveRetestReport=nativeRetestSummary(row,liveRetestSetup,$("version").textContent);
+        $("live-retest-export").hidden=!liveRetestReport;
         if(row.failure?.diagnostic)notice(row.failure.diagnostic);
         $("live-state").textContent=row.state+" · session ended";
         if(row.result?.stop)$("live-execution").textContent="Stop: "+row.result.stop+" · actions "+(row.result.actions??"unknown")+" · reward "+(row.result.reward??"unknown")+" · no automatic promotion";
