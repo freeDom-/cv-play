@@ -88,3 +88,32 @@ of first-arm probes, model requests and wall time. Identical costs are valid in
 this one-control scenario. These checks do not simulate an abrupt crash or a
 game restart, qualify an independent game, or show that resume generally saves
 probes. Do not submit the report to the operator-only Roguelike collector.
+
+### Offline control-memory comparison
+
+`cv-play qualification-control-memory` measures what the existing scoped
+control-memory ranking can save on a built-in tap fixture. It creates and
+removes its own temporary profiles, game, and recordings. It does not open a
+capture backend, use a user's profile, or make model requests.
+
+The same adaptive visual policy and action/wall budgets run four arms per case:
+first, same-profile memory opt-out, same-profile with the ledger reopened, and a
+separate scratch profile. The two productive bindings and two layouts are
+crossed; the reopened and scratch arm order alternates within each binding.
+Fresh game instances must yield the exact same start screenshot within a case.
+A separate oracle reads a goal swatch from the recorded post-action PNG and
+cross-checks every action against the fixture's delivered-input log. The
+scheduler itself receives no goal, reward, or terminal hint. It runs to ordinary
+visual abstention; the report keeps the real full-session costs separately from
+the prefix through the first visibly verified goal.
+
+A **repeated no-effect probe** here is an exact pre-frame PNG and key from the
+first arm's goal prefix that is attempted again before the same visible goal,
+with no pixel change on *both* attempts. This is a conservative visual
+observation, not a causal or game-rule claim. The report also includes all
+first-arm exact repeats (including useful actions) and within-arm duplicate
+pre-frame/key counts. A zero baseline yields no reduction ratio; incomplete
+goal pairs do not contribute to the prefix ratios. The comparator does not
+change the existing operator collector's within-arm repeat metric. It is not a
+release threshold: it measures few deterministic fixture cases, and it does
+not verify durable checkpoint restart, native input, Marble Age, or Roguelike.
