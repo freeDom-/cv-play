@@ -15,3 +15,21 @@ The allowlist consists of Farama Gymnasium's independently implemented FrozenLak
 The CI integration job installs the actual pinned dependency, checks rendering and authorized action dispatch for all three adapters, and trains from an empty FrozenLake profile before evaluating frozen values against the same generic policy with no learned values. Training and evaluation seeds are separate; the deterministic fixed map is shared, so this measures learned behavior on the same mechanics, not unseen-map generalization. Reports include per-seed native returns, positive cumulative terminal rate, terminal rate and model requests. Each evaluation persists an immutable audit report (up to 100 per profile), including the frozen revision and per-seed results; view it with `cv-play --profile PROFILE external-report REPORT_ID`. Scratch evaluation screenshots are not retained, while training recordings remain in the profile. No automatic champion replacement occurs. A successful CI benchmark is evidence of this specific integration only.
 
 For actual Windows games use the separately documented supervised `windows-check`, `live` or `reactive-live` workflow on an automation-permitted offline game with reversible state. Native desktop integration, actual local/remote vision-model quality, real-time desktop performance and independent validation on commercial turn-based/platformer/RTS games require operator testing; they are not established by this PR.
+
+### Supplemental real X11 bridge
+
+The Linux test matrix also runs `tests/test_native_frozenlake_x11.py` on a
+private Xvfb server. The same pinned provider draws its own FrozenLake
+render into a disposable Pygame window. The production X11 backend
+captures those pixels and delivers an explicit, scripted six-tap route.
+Only ordinary SDL key-press events advance the provider; the test checks
+the paired releases, verifies each newly rendered provider image against
+the native screenshot, and independently checks the provider terminal
+goal and reward. Capture-only admission is checked first and sends no
+input. The native backend's transport result alone remains unable to
+verify game delivery.
+
+This supplements the headless third-party learning tests and the built-in
+native GUI fixtures. It does not evaluate learning, establish native
+Windows support, or substitute for the operator's Marble Age or Roguelike
+retests. Do not select this test on a personal desktop.
