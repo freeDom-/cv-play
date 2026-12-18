@@ -1,7 +1,8 @@
-"""Read-only replay of externally supplied ordered PNGs against a discovery index."""
+"""Read-only replay of ordered PNGs or a short APNG against a discovery index."""
 import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
+from hashlib import sha256
 from io import BytesIO
 import json
 import os
@@ -13,6 +14,7 @@ import stat
 
 from PIL import Image
 
+from ._discovery_apng import MAX_APNG_BYTES, decode_frames, inspect_apng
 from .core import MAX_FRAME_BYTES, Observation
 from .discovery_states import _connect, _lookup_png, _query_scope
 from .perception import LocalPerception
@@ -112,10 +114,37 @@ def replay_clip(root, session, manifest):
     """Read candidate matches and adjacent scene differences, never learning them."""
     with _clip_directory(manifest) as (parent_fd, name):
         source, timed, samples = _manifest(_read_member(parent_fd, name, MAX_MANIFEST_BYTES))
-        return _replay_samples(root, session, parent_fd, source, timed, samples)
+
+        def frames(_image_size):
+            remaining = MAX_CLIP_BYTES
+            for filename, offset in samples:
+                limit = min(MAX_FRAME_BYTES, remaining)
+                png = _read_member(parent_fd, filename, limit)
+                remaining -= len(png)
+                yield png, offset
+
+        return _replay_samples(root, session, source, timed, len(samples), frames)
 
 
-def _replay_samples(root, session, parent_fd, source, timed, samples):
+def replay_apng(root, session, path):
+    """Decode one local APNG in presentation order for candidate lookup only."""
+    with _clip_directory(path) as (parent_fd, name):
+        raw = _read_member(parent_fd, name, MAX_APNG_BYTES)
+    if len(raw) > MAX_APNG_BYTES:
+        raise ValueError("APNG exceeds encoded byte budget")
+    canvas, count = inspect_apng(raw, max_frames=MAX_SAMPLES, max_pixels=MAX_CLIP_PIXELS)
+
+    def frames(image_size):
+        if list(canvas) != image_size:
+            raise ValueError("APNG canvas does not match the discovery image size")
+        yield from decode_frames(raw, canvas=canvas, count=count)
+
+    report = _replay_samples(root, session, "animated_png", False, count, frames)
+    return dict(report, container_sha256=sha256(raw).hexdigest(),
+                sample_digest="derived_static_rgb_png_sha256")
+
+
+def _replay_samples(root, session, source, timed, count, frames):
     root = Path(root).resolve()
     detector = LocalPerception()
     previous = None
@@ -126,29 +155,33 @@ def _replay_samples(root, session, parent_fd, source, timed, samples):
         db.execute("BEGIN")
         scope, image_size = _query_scope(db, session)
         w, h = image_size
-        if not (1 <= w <= 1280 and 1 <= h <= 960) or w * h * len(samples) > MAX_CLIP_PIXELS:
+        if not (1 <= w <= 1280 and 1 <= h <= 960) or w * h * count > MAX_CLIP_PIXELS:
             raise ValueError("Clip exceeds decoded pixel budget")
-        for ordinal, (filename, offset) in enumerate(samples):
-            limit = min(MAX_FRAME_BYTES, remaining)
-            png = _read_member(parent_fd, filename, limit)
-            if not 1 <= len(png) <= limit:
-                raise ValueError("Clip frame exceeds encoded byte budget or is empty")
-            remaining -= len(png)
-            try:
-                # Read only PNG headers before checking dimensions and frame count.
-                with Image.open(BytesIO(png), formats=["PNG"]) as frame:
-                    if list(frame.size) != image_size or getattr(frame, "is_animated", False):
-                        raise ValueError("Clip frame does not match the discovery image size or is animated")
-                    frame.verify()
-                candidate = _lookup_png(db, scope, image_size, png)
-                # No captured-at claim is made. LocalPerception only uses pixels.
-                scene = detector.perceive(Observation(png, 0.0))
-            except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-                raise ValueError(f"Invalid PNG at clip sample {ordinal}") from exc
-            rows.append(dict(ordinal=ordinal, offset_ms=offset, sha256=scene.frame,
-                             candidate=candidate,
-                             change_from_previous=None if previous is None else changes(previous, scene)))
-            previous = scene
+        with closing(frames(image_size)) as items:
+            for ordinal, (png, offset) in enumerate(items):
+                if ordinal >= count:
+                    raise ValueError("Clip frame count changed during replay")
+                limit = min(MAX_FRAME_BYTES, remaining)
+                if not 1 <= len(png) <= limit:
+                    raise ValueError("Clip frame exceeds encoded byte budget or is empty")
+                remaining -= len(png)
+                try:
+                    # Read only PNG headers before checking dimensions and frame count.
+                    with Image.open(BytesIO(png), formats=["PNG"]) as frame:
+                        if list(frame.size) != image_size or getattr(frame, "is_animated", False):
+                            raise ValueError("Clip frame does not match the discovery image size or is animated")
+                        frame.verify()
+                    candidate = _lookup_png(db, scope, image_size, png)
+                    # No captured-at claim is made. LocalPerception only uses pixels.
+                    scene = detector.perceive(Observation(png, 0.0))
+                except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+                    raise ValueError(f"Invalid PNG at clip sample {ordinal}") from exc
+                rows.append(dict(ordinal=ordinal, offset_ms=offset, sha256=scene.frame,
+                                 candidate=candidate,
+                                 change_from_previous=None if previous is None else changes(previous, scene)))
+                previous = scene
+        if len(rows) != count:
+            raise ValueError("Clip frame count changed during replay")
     return dict(schema_version=1, source=source, scope_session=session,
                 clock="user_supplied_relative_ms" if timed else "order_only",
                 capture_verified=False, action_alignment=False, dispatch_authority=False,
@@ -160,10 +193,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True, type=Path)
     parser.add_argument("--session", required=True)
-    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--apng", action="store_true", help="decode one short local APNG, with order but no clock")
+    parser.add_argument("input", type=Path, help="PNG manifest, or animated PNG with --apng")
     args = parser.parse_args(argv)
     try:
-        report = replay_clip(args.profile, args.session, args.manifest)
+        replay = replay_apng if args.apng else replay_clip
+        report = replay(args.profile, args.session, args.input)
     except (OSError, ValueError, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(json.dumps(report, sort_keys=True))
