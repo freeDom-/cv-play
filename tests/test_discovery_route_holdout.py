@@ -13,7 +13,7 @@ from cvplay.discovery_states import ORIGIN, _hash
 from cvplay.storage import canonical
 
 
-A, B, C = ("a" * 64, "b" * 64, "c" * 64)
+A, B, C, D = ("a" * 64, "b" * 64, "c" * 64, "d" * 64)
 ACTION = dict(kind="tap", key="enter")
 S1, S2, TRIAL = ("1" * 32, "2" * 32, "3" * 32)
 START = f"{A}:{ORIGIN}"
@@ -65,10 +65,23 @@ def test_replays_distinct_transition_content_without_claiming_independence(datab
                                        "capture_independence_verified"))
 
 
-@pytest.mark.parametrize("outcomes,extra", [((B,), False), ((B, B), False), ((B,), True)])
+@pytest.mark.parametrize("outcomes,extra", [
+    ((B,), False), ((B, B), False), ((B, A, B), False), ((B,), True),
+])
 def test_clock_changed_padded_and_post_goal_copies_do_not_qualify(database, outcomes, extra):
     db, receipt = database
     row(db, TRIAL, 0.8, outcomes=outcomes, extra=extra)
+    with pytest.raises(ValueError, match="no distinct observed transition content"):
+        check_held_out_route("unused", receipt.data, receipt.digest, TRIAL)
+
+
+def test_reordering_or_moving_known_frames_does_not_qualify(database):
+    db, _ = database
+    # C was observed after the goal, not within the route transition. D was
+    # observed on the route before the final B endpoint.
+    row(db, S1, 0.2, outcomes=(D, B), extra=True)
+    receipt = make_route_receipt("unused", [S1, S2], START, GOAL)
+    row(db, TRIAL, 0.8, outcomes=(D, C, B, D, B))
     with pytest.raises(ValueError, match="no distinct observed transition content"):
         check_held_out_route("unused", receipt.data, receipt.digest, TRIAL)
 

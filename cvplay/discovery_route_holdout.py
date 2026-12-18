@@ -17,14 +17,27 @@ from .storage import canonical
 MAX_RECEIPT_BYTES = 128 * 1024
 
 
-def _transition_content(action):
-    """Ignore timestamps and duplicate frame padding."""
-    hashes = []
-    for frame in action["frames"]:
-        digest = frame["sha256"]
-        if not hashes or hashes[-1] != digest:
-            hashes.append(digest)
-    return canonical([action["action"], hashes])
+def _transition_key(action):
+    """Bind the exact action and both endpoint images, not frame ordering."""
+    frames = action["frames"]
+    return canonical(action["action"]), frames[0]["sha256"], frames[-1]["sha256"]
+
+
+def _check_distinct_replay(replayed, traces):
+    source_keys = set()
+    known_frames = set()
+    for _, pinned in traces:
+        known_frames.add(pinned["initial"]["sha256"])
+        for action in pinned["actions"]:
+            source_keys.add(_transition_key(action))
+            known_frames.update(frame["sha256"] for frame in action["frames"])
+    if not replayed or any(_transition_key(action) not in source_keys for action in replayed):
+        raise ValueError("Held-out replay lacks exact action and endpoint lineage")
+    # Moving, repeating, or omitting already observed frames is not new
+    # evidence, even if the same image was seen on another transition.
+    if not any(frame["sha256"] not in known_frames
+               for action in replayed for frame in action["frames"][1:-1]):
+        raise ValueError("Held-out replay has no distinct observed transition content")
 
 
 def check_held_out_route(root, data, expected_digest, trial):
@@ -58,16 +71,11 @@ def check_held_out_route(root, data, expected_digest, trial):
         report = _replay_candidate(candidate, body, trial, start)
         if report["status"] != "complete":
             raise ValueError(f"Held-out offline replay did not complete: {report['reason'] or report['status']}")
-        observed_training = {
-            _transition_content(action) for _, pinned in traces for action in pinned["actions"]
-        }
-        replayed = body["actions"][:report["verified"]]
-        if all(_transition_content(action) in observed_training for action in replayed):
-            raise ValueError("Held-out replay has no distinct observed transition content")
+        _check_distinct_replay(body["actions"][:report["verified"]], traces)
     return dict(schema_version=1, format="discovery-route-offline-replay-v1",
                 route_receipt_sha256=expected_digest, trial=trial,
                 trial_evidence_sha256=digest, replayed_transitions=report["verified"],
-                source_check="distinct_indexed_evidence_and_transition_content",
+                source_check="distinct_indexed_evidence_and_unseen_frame_digest",
                 authority="descriptive_only", capture_independence_verified=False,
                 verified_delivery=False, approved_for_play=False)
 

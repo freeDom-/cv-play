@@ -12,10 +12,11 @@ This re-derives the exact canonical receipt from current indexed source rows
 and checks the trial's own index receipt in the same read-only SQLite snapshot.
 The trial must share the exact discovery scope and start, match the pinned
 action and contextual outcome at each step, and not reuse a selected source
-session or hash. At least one replayed transition must contain visual/action
-content absent from all selected source traces. Changing only event clocks,
-padding identical frames, or appending material after the route does not
-make an otherwise identical replay qualify.
+session or hash. Every replayed transition needs an exact action and endpoint
+match in the source traces, and at least one must contain an intermediate image
+digest absent from all selected source traces. Changing event clocks, moving,
+omitting or repeating already-known frames, or appending material after the
+route does not make an otherwise identical replay qualify.
 
 This verifies an offline replay against different indexed evidence **only**.
 The profile has no trusted acquisition or training-split ledger. It cannot
