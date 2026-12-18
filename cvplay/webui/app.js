@@ -947,14 +947,18 @@ function nativeRetestSummary(row,setup,version){
         actions:integer(value.actions),error_code:errorCode,
         stage:enumeration(value.stage,["live_setup","recording_admission","native_setup","native_control_load",
             "watchdog_cleanup","native_scheduler","scheduler_setup","capture","decision","recapture","dispatch","post_capture"]),
-        dispatch_refusal:enumeration(value.dispatch_refusal,["cancelled","deadline","stale"]),
+        dispatch_refusal:enumeration(value.dispatch_refusal,["cancelled","deadline","proposal_age","capture_age"]),
         capture:{suspect:boolean(value.capture?.quality?.suspect),...captures},
         visual_frame_pairs:effects,
         os_input:dispatch?counts(dispatch,["actions","attempted_events","accepted_events","rejected_events","cursor_verified_moves"]):null,
         game_delivery_verified:false,physical_restart_verified:false,native_qualified:false};
     if(setup.mode==="model"){
         const model=value.model_telemetry,http=model?.http_attempts;
-        const recent=(rows,project)=>Array.isArray(rows)?rows.slice(-8).filter(x=>x&&typeof x==="object").map(project):[];
+        const recent=(rows,project)=>{
+            if(!Array.isArray(rows))return null;
+            const tail=rows.slice(-8);
+            return tail.every(x=>x&&typeof x==="object"&&!Array.isArray(x))?tail.map(project):null;
+        };
         report.model={intent:setup.intent,revalidation_requested:setup.revalidation,requests_budget_requested:setup.requestBudget,
             http_requests:integer(value.http_requests),scheduler_requests:integer(value.reasoning_requests),
             actions:integer(value.reasoning_actions),abstentions:integer(value.model_abstentions),

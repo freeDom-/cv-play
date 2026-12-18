@@ -45,7 +45,8 @@ that started it. The local JSON contains counters and known status codes
 only. It omits screenshots, endpoint and model identifiers, window and
 profile identifiers, key names, paths, and raw errors. The next started
 session replaces this summary, so save each arm you want to compare. A
-`null` field means unavailable or unrecognized, not zero. Keep the two
+`null` field means unavailable or unrecognized, not zero. An empty attempt
+or completion history means the app supplied a history with no entries. Keep the two
 game reports separate and write down what actually happened on the screen;
 this export cannot prove delivery, restart, or native qualification.
 
