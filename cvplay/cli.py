@@ -453,6 +453,8 @@ def _main(argv=None):
     for command in ("checkpoint-save", "checkpoint-list", "checkpoint-select"):
         cp = sub.add_parser(command, help="Manage immutable offline credit-policy snapshots")
         cp.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
+        if command == "checkpoint-list":
+            cp.add_argument("--audit", action="store_true", help="Check all selections and checkpoint payloads read-only")
         if command == "checkpoint-select":
             cp.add_argument("id")
             cp.add_argument("--expected-generation", type=int, required=True)
@@ -1969,6 +1971,14 @@ def _main(argv=None):
         except ValueError as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
+        return
+    if args.command == "checkpoint-list" and args.audit:
+        import sqlite3
+        from .checkpoints import audit_checkpoint_history
+        try:
+            print(json.dumps(audit_checkpoint_history(args.profile, game), indent=2))
+        except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError, OverflowError):
+            parser.error("Cannot audit checkpoint history: profile or registry is invalid or unreadable")
         return
     profile = Profile(args.profile)
     if game:

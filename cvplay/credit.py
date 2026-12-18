@@ -156,8 +156,11 @@ class CreditStore:
                 exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='credit_scope'").fetchone()
                 if not exists:
                     raise ValueError("No trained credit policy; run credit-train first")
-                row = db.execute("SELECT scope FROM credit_scope WHERE id=1").fetchone()
-                if row is None or row[0] != self.scope:
+                row = db.execute("""
+                    SELECT 1 FROM credit_scope WHERE id=1 AND typeof(scope)='text'
+                    AND length(scope)=? AND scope COLLATE BINARY=?
+                """, (len(self.scope), self.scope)).fetchone()
+                if row is None:
                     raise ValueError("Credit policy scope changed")
             return
         with closing(profile.connect()) as db, db:
