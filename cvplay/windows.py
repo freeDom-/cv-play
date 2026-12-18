@@ -7,16 +7,23 @@ import sys
 import threading
 import time
 from dataclasses import replace
-from PIL import ImageGrab
+from hashlib import sha256
+from PIL import ImageGrab, __version__ as pillow_version
 from .core import Action, Observation, Outcome
 from .actions import ActionCapabilities
 from .integration import stop_requested
 from .capture_quality import capture_quality
 from .capture_region import validate_region, region_geometry, region_point
 from . import win_input
+from .storage import canonical
 
 SPECIAL = {"up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20,
            "enter": 0x0D, "escape": 0x1B, "tab": 0x09, **{f"f{i}": 0x6F+i for i in range(1, 13)}}
+_BUTTON_EVENTS = {"left": (2, 4), "right": (8, 16), "middle": (32, 64)}
+
+
+def _key_codes(keys):
+    return [(SPECIAL[k] if k in SPECIAL else ord(k.upper()), int(k in ("up", "down", "left", "right"))) for k in keys]
 
 
 class WindowsGame:
@@ -231,20 +238,86 @@ class WindowsGame:
                 return
             self._stopped.wait(min(.02, remaining))
 
+    def _guard_control_receipt_binding(self):
+        if getattr(self, "_control_receipt_binding", None) is not None:
+            self._require_owner()
+            # Keep rejecting until the outer binding has unwound; a callback
+            # that catches this exception must not make the old attempt valid.
+            self._control_receipt_binding = False
+            raise RuntimeError("Cannot re-enter Windows control receipt binding")
+
+    def bind_control_receipts(self, *, game, profile, revision, current_profile_scope,
+                              before_new_input=None, opt_in=False):
+        """Opt in to receipts on this already-authorized owner-thread broker."""
+        self._require_owner()
+        self._guard_control_receipt_binding()
+        if (opt_in is not True or not callable(current_profile_scope)
+                or (before_new_input is not None and not callable(before_new_input))
+                or getattr(self, "_control_receipts", None) is not None
+                or self._capture_only or not self._lease or self._observed_at is None):
+            raise ValueError("An existing supervised input and capture scope is required")
+        binding = object()
+        self._control_receipt_binding = binding
+        try:
+            from .paired_control_sampling import SamplingScope
+            from .windows_control_receipts import WindowsControlReceipts
+            scope = SamplingScope("windows", game, self._control_target(), profile, revision,
+                                  "pil-rgb-thumbnail-v1-" + pillow_version.replace(".", "_").lower(),
+                                  self.action_capabilities, self._geometry, self._capture_region)
+            source = WindowsControlReceipts(scope, self._require_owner,
+                                            lambda: self._control_guard(scope, current_profile_scope),
+                                            before_new_input)
+            if not source.gate().idle or self._control_receipt_binding is not binding:
+                raise RuntimeError("Cannot verify the current Windows sampling scope")
+            self._control_receipts = source
+            return source
+        finally:
+            self._control_receipt_binding = None
+
+    def _control_target(self):
+        return sha256(canonical((self.hwnd, self._window_identity)).encode("ascii")).hexdigest()
+
+    def _control_guard(self, scope, current_profile_scope):
+        self._check()
+        profile_scope = current_profile_scope()
+        if (type(profile_scope) is not tuple or len(profile_scope) != 2 or type(profile_scope[1]) is not int
+                or profile_scope != (scope.profile, scope.revision) or not self._lease
+                or self._capture_only or self._control_target() != scope.target
+                or self.action_capabilities != scope.capabilities or self._geometry != scope.geometry
+                or self._capture_region != scope.region
+                or self._observed_region != region_geometry(scope.geometry, scope.region)):
+            raise RuntimeError("Windows sampling scope changed")
+        self._guard_geometry()
+        self._check_capture_area(scope.geometry)
+        relevant_keys = tuple(SPECIAL[k] if k in SPECIAL else ord(k.upper())
+                              for k in scope.capabilities.keys)
+        if any(self.user.GetAsyncKeyState(vk) & 0x8000 for vk in (1, 2, 4, 5, 6, *relevant_keys)):
+            raise RuntimeError("Relevant Windows input is physically held")
+        self._check()
+
     def dispatch_diagnostics(self):
         row=getattr(self,"_dispatch_diagnostics",None)
         return dict(row) if row is not None else None
 
     def _send(self,event):
+        self._guard_control_receipt_binding()
         row=self._dispatch_diagnostics
+        source = getattr(self, "_control_receipts", None)
+        ticket = source._before_send(event) if source is not None else None
+        if ticket is False:  # Cleanup for a press refused before transport.
+            return
         row["attempted_events"]+=1
         try:
             win_input.dispatch(self.user,event)
         except BaseException:
             row["rejected_events"]+=1
             self._stopped.set()
+            if source is not None:
+                source._failed_send()
             raise
         row["accepted_events"]+=1
+        if source is not None:
+            source._after_send(ticket)
 
     def _key_event(self,vk,scan,flags,extra):
         self._send(win_input.keyboard(vk,flags))
@@ -257,7 +330,7 @@ class WindowsGame:
             raise RuntimeError("Client geometry changed since observation")
 
     def _keyboard(self, keys, duration):
-        codes = [(SPECIAL[k] if k in SPECIAL else ord(k.upper()), int(k in ("up", "down", "left", "right"))) for k in keys]
+        codes = _key_codes(keys)
         pressed = []
         self._check()
         if any(self.user.GetAsyncKeyState(vk) & 0x8000 for vk, _ in codes):
@@ -334,7 +407,7 @@ class WindowsGame:
         if action.kind == "scroll":
             self._mouse_event(0x0800, 0, 0, action.ticks * 120 & 0xffffffff, 0)
             return
-        down, up = {"left": (2, 4), "right": (8, 16), "middle": (32, 64)}[action.button]
+        down, up = _BUTTON_EVENTS[action.button]
         current = action.point
 
         def guard():
@@ -360,7 +433,28 @@ class WindowsGame:
                 self._stopped.set()
                 raise
 
+    def _control_events(self, action):
+        self.action_capabilities.authorize(action)
+        if isinstance(action, Action) or action.kind in ("hold", "chord"):
+            codes = _key_codes((action.key,) if isinstance(action, Action) else action.keys)
+            return tuple(win_input.keyboard(vk, flags) for vk, flags in codes) + tuple(
+                win_input.keyboard(vk, flags | 2) for vk, flags in reversed(codes))
+        if action.kind in ("click", "drag"):
+            return tuple(win_input.mouse(flags) for flags in _BUTTON_EVENTS[action.button])
+        if action.kind == "scroll":
+            return (win_input.mouse(0x0800, action.ticks * 120 & 0xffffffff),)
+        return ()  # Pointer-only move uses no SendInput events.
+
     def act(self, action):
+        self._guard_control_receipt_binding()
+        source = getattr(self, "_control_receipts", None)
+        if source is None:
+            return self._act(action)
+        with source.track(action, lambda: self._control_events(action)):
+            return self._act(action)
+
+    def _act(self, action):
+        self._guard_control_receipt_binding()
         self._dispatch_diagnostics=dict(backend="sendinput",attempted_events=0,accepted_events=0,
                                         rejected_events=0,cursor_verified_moves=0,completed=False,
                                         game_delivery_verified=False)

@@ -13,10 +13,11 @@ import time
 import uuid
 
 from . import __version__
+from .discovery_checkpoints import CheckpointConflict
 from .storage import canonical
 
 # Expose only fixed, reviewed validation messages; never echo arbitrary input or provider bodies.
-PUBLIC_VALIDATION_ERRORS=frozenset(["Live Play recording quota would be exceeded; reduce episode count or review storage","Insufficient free space for Live Play recording budget and reserve","Cannot verify Live Play storage","No committed live learning evidence","Invalid live learning fields","Explicit offline learning authorization required","Explicit frozen holdout authorization required","Learning and holdout do not accept playable catalogs","Live learning requires a registered offline pointer game","Invalid live holdout budget","Menu navigation requires authorized keys or left click","Guarded menu revalidation requires authorized left click","Invalid live reasoning options","Session duration is too short for the selected model wait budget","Invalid live model intent","Menu navigation uses model proposals, not a catalog","Invalid adaptive exploration settings","Invalid native control observation scope","Invalid native control memory scope","Native control memory exceeds budget","Native control summary exceeds budget","Explicit synthetic model probe authorization required","Profile has a claimed job; recover or stop it before removal","Confirm the exact profile name before removal","Profile changed; refresh and try again","Cannot verify profile job state","Managed profile contains a symlink","No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.","Play requires an explicitly supplied catalog or existing champion","Save model settings in Game library before starting model-assisted play","Explicit screenshot/model authorization and a request budget of 1–16 required","Invalid model-assisted session fields","Explicit model discovery authorization required","Invalid API endpoint","Invalid reasoning configuration","Thinking toggle supports off or high (enabled), not graded effort","Refusing to send credentials over non-local HTTP","Credentials must not be embedded in the endpoint","Credentials must not be embedded in the endpoint or model","Invalid model listing response","Model listing request failed","Model listing authorization failed; check the configured API key","Model listing endpoint not found; check the API base URL","Model settings changed; refresh the profile and authorize again","Invalid action scope","Action scope must not be empty","Invalid action capabilities","Invalid authorized window","Authorized window identity changed","Native Windows supervision is not enabled","Selected native backend is unavailable","Invalid skill fields","Invalid reactive skill count","Action outside environment allowlist","Action capability not authorized","At least one input capability is required"])
+PUBLIC_VALIDATION_ERRORS=frozenset(["Discovery checkpoints require native exploration","Invalid discovery checkpoint request","Discovery checkpoint budget exhausted","Discovery checkpoint is terminal","Discovery checkpoint mode or scope changed","Live Play recording quota would be exceeded; reduce episode count or review storage","Insufficient free space for Live Play recording budget and reserve","Cannot verify Live Play storage","No committed live learning evidence","Invalid live learning fields","Explicit offline learning authorization required","Explicit frozen holdout authorization required","Learning and holdout do not accept playable catalogs","Live learning requires a registered offline pointer game","Invalid live holdout budget","Menu navigation requires authorized keys or left click","Guarded menu revalidation requires authorized left click","Invalid live reasoning options","Session duration is too short for the selected model wait budget","Invalid live model intent","Menu navigation uses model proposals, not a catalog","Invalid adaptive exploration settings","Invalid native control observation scope","Invalid native control memory scope","Native control memory exceeds budget","Native control summary exceeds budget","Explicit synthetic model probe authorization required","Profile has a claimed job; recover or stop it before removal","Confirm the exact profile name before removal","Profile changed; refresh and try again","Cannot verify profile job state","Managed profile contains a symlink","No reviewed catalog or champion for this profile. Validate a catalog in Knowledge & replay, or select a different mode.","Play requires an explicitly supplied catalog or existing champion","Save model settings in Game library before starting model-assisted play","Explicit screenshot/model authorization and a request budget of 1–16 required","Invalid model-assisted session fields","Explicit model discovery authorization required","Invalid API endpoint","Invalid reasoning configuration","Thinking toggle supports off or high (enabled), not graded effort","Refusing to send credentials over non-local HTTP","Credentials must not be embedded in the endpoint","Credentials must not be embedded in the endpoint or model","Invalid model listing response","Model listing request failed","Model listing authorization failed; check the configured API key","Model listing endpoint not found; check the API base URL","Model settings changed; refresh the profile and authorize again","Invalid action scope","Action scope must not be empty","Invalid action capabilities","Invalid authorized window","Authorized window identity changed","Native Windows supervision is not enabled","Selected native backend is unavailable","Invalid skill fields","Invalid reactive skill count","Action outside environment allowlist","Action capability not authorized","At least one input capability is required"])
 
 MAX_BODY=32768
 MAX_RESPONSE=2*1024*1024
@@ -49,12 +50,16 @@ class JobQueue:
         self.active=None
         self.closed=False
 
-    def start(self,kind,fn,*,cancellable=True):
+    def _check_admission(self):
+        # The caller holds self.lock across validation and admission.
+        if self.closed or self.active is not None:
+            raise Busy("Another application job is active")
+        if len(self.jobs)>=MAX_JOBS:
+            raise Busy("Job history is full; restart service after saving results")
+
+    def start(self,kind,fn,*,cancellable=True,finalize=None):
         with self.lock:
-            if self.closed or self.active is not None:
-                raise Busy("Another application job is active")
-            if len(self.jobs)>=MAX_JOBS:
-                raise Busy("Job history is full; restart service after saving results")
+            self._check_admission()
             ident=uuid.uuid4().hex
             stop=threading.Event()
             row=dict(id=ident,kind=kind,state="running",created=time.time(),
@@ -68,6 +73,15 @@ class JobQueue:
             def execute():
                 try:
                     value=fn(stop,progress)
+                    if finalize is not None:
+                        # Under the cancel/close lock, latch accepted stops
+                        # and seal cancellation once the worker has finished
+                        # its active work. Persistence runs outside the lock.
+                        with self.lock:
+                            stopped=stop.is_set()
+                            row["cancellable"]=False
+                            row["progress"]=dict(row["progress"],stage="finishing")
+                        value=finalize(value,stopped,progress)
                     data=canonical(value)
                     if len(data.encode())>MAX_RESPONSE//2:
                         raise ValueError("Job result exceeds limit")
@@ -128,9 +142,12 @@ class JobQueue:
             return self.get(ident)
 
     @contextmanager
-    def idle(self):
+    def idle(self,*,admit_job=False):
+        """Hold the idle lock, optionally verifying room for a new job."""
         with self.lock:
-            if self.closed or self.active is not None:
+            if admit_job:
+                self._check_admission()
+            elif self.closed or self.active is not None:
                 raise Busy("Application is busy")
             yield
 
@@ -254,6 +271,10 @@ class Application:
             if method=="POST" and path[2:]==["model"] and set(body)=={"model"}:
                 with self.jobs.idle():
                     return self.profiles.configure(path[1],body["model"])
+        if (method=="GET" and len(path) in (3,4) and path[0]=="profiles" and ID.fullmatch(path[1])
+                and path[2]=="discovery-checkpoints" and (len(path)==3 or ID.fullmatch(path[3]))):
+            with self.jobs.lock:
+                return self.knowledge.discovery_checkpoint(path[1],path[3] if len(path)==4 else None)
         if len(path)>=3 and path[0]=="profiles" and ID.fullmatch(path[1]) and path[2]=="training":
             profile=path[1]
             if len(path)==3:
@@ -561,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400,{"error":message if message in PUBLIC_VALIDATION_ERRORS else "Invalid request"})
         except KeyError:
             self.reply(404,{"error":"Not found"})
+        except CheckpointConflict:
+            self.reply(409,{"error":"Discovery checkpoint changed; inspect it again before resuming"})
         except Busy:
             self.reply(409,{"error":"Application busy or job not active"})
         except (BrokenPipeError,ConnectionResetError,TimeoutError):
