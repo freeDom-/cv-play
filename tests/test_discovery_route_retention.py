@@ -105,7 +105,7 @@ def test_restored_workspace_retains_route_pins_and_raw_recordings(tmp_path):
         "executable": False, "approved_for_play": False,
     }
     if _SECURE_OPEN:
-        raw = verify("--verify-raw-recordings")
+        raw = verify("--raw-recordings-root", copy / "sessions")
         assert raw["raw_recording_count"] == 3 and raw["referenced_png_bytes_verified"]
     assert _fixture_run(tmp_path, copy, frozen, candidate.digest, "after.json") == before
 
@@ -118,7 +118,7 @@ def test_restored_workspace_retains_route_pins_and_raw_recordings(tmp_path):
     assert verify()["offline_evidence_matches"]
     if _SECURE_OPEN:
         with pytest.raises(subprocess.CalledProcessError) as failure:
-            verify("--verify-raw-recordings")
+            verify("--raw-recordings-root", copy / "sessions")
         assert failure.value.returncode == 2 and not failure.value.stdout
     with pytest.raises(ValueError, match="Missing or unsafe recording member"):
         import_recording(copy, source_ids[0], fixture._GAME)

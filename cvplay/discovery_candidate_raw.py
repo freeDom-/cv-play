@@ -66,12 +66,11 @@ def _opened_child(parent_fd, name):
 
 
 @contextmanager
-def pinned_sessions(root):
-    # No resolve-and-reopen: use the anchored profile and sessions objects
-    # even if a pathname is replaced. No filesystem snapshot is claimed.
-    with _pinned_directory(_absolute_clip_path(root)) as profile_fd:
-        with _opened_child(profile_fd, "sessions") as sessions_fd:
-            yield sessions_fd
+def pinned_recordings_root(root):
+    # Independently anchor the explicitly selected raw tree. It is not the
+    # SQLite profile selector, nor is this a filesystem snapshot.
+    with _pinned_directory(_absolute_clip_path(root)) as fd:
+        yield fd
 
 
 def check_pinned_recordings(sessions_fd, checked, trial):

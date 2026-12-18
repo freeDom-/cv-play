@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -28,19 +29,23 @@ def frozen(tmp_path):
     return root, candidate, artifact, sources, trial
 
 
-def verify(frozen):
+def verify(frozen, *, profile=None, raw_root=None):
     root, candidate, *_ = frozen
-    return verify_candidate_raw_recordings(root, candidate.data, expected_digest=candidate.digest,
-                                           expected_scope_sha256=fixture._SCOPE)
+    return verify_candidate_raw_recordings(
+        profile if profile is not None else root, candidate.data,
+        raw_recordings_root=raw_root if raw_root is not None else root / "sessions",
+        expected_digest=candidate.digest, expected_scope_sha256=fixture._SCOPE,
+    )
 
 
-def cli(frozen, *, verify_raw=True):
+def cli(frozen, *, verify_raw=True, profile=None, raw_root=None):
     root, candidate, artifact, *_ = frozen
+    profile = profile if profile is not None else root
     args = [sys.executable, "-B", "-m", "cvplay.discovery_candidate_route", "verify",
-            "--profile", str(root), "--candidate", str(artifact), "--candidate-sha256",
+            "--profile", str(profile), "--candidate", str(artifact), "--candidate-sha256",
             candidate.digest, "--scope-sha256", fixture._SCOPE]
     if verify_raw:
-        args.append("--verify-raw-recordings")
+        args += ["--raw-recordings-root", str(raw_root if raw_root is not None else root / "sessions")]
     return subprocess.run(args, cwd=Path(__file__).resolve().parents[1], text=True,
                           capture_output=True, timeout=15)
 
@@ -64,7 +69,8 @@ def test_verify_raw_positive_and_no_writes(frozen):
     assert json.loads(report.stdout) == usual | {
         "raw_recording_count": 3, "referenced_png_bytes_verified": True,
         "canonical_log_evidence_matches": True, "original_log_bytes_verified": False,
-        "capture_independence_verified": False, "visual_outcome_verified": False,
+        "profile_co_location_verified": False, "capture_independence_verified": False,
+        "visual_outcome_verified": False,
     }
     assert {p: p.read_bytes() for p in paths} == before
     assert all(not p.exists() or p in before for p in root.rglob("*") if p.is_file()
@@ -111,34 +117,66 @@ def test_verify_raw_rederives_projection_not_whole_log(frozen):
 
 
 @posix_only
-def test_verify_uses_pinned_original_sessions_directory(frozen, monkeypatch):
+def test_verify_closes_index_snapshot_then_uses_pinned_original_raw_root(frozen, monkeypatch):
+    from cvplay import discovery_candidate_route as route
+
     root, _, _, _, _ = frozen
-    original = raw._opened_child
+    pinned = raw.pinned_recordings_root
+    snapshot = route._snapshot
+    snapshot_closed = False
 
     @contextmanager
-    def replace_after_open(parent, name):
-        with original(parent, name) as opened:
-            if name == "sessions":
-                (root / "sessions").rename(root / "retained")
-                (root / "sessions").mkdir()
+    def track_snapshot(profile):
+        nonlocal snapshot_closed
+        with snapshot(profile) as db:
+            yield db
+        snapshot_closed = True
+        with pytest.raises(sqlite3.ProgrammingError):
+            db.execute("SELECT 1")
+
+    @contextmanager
+    def replace_after_open(path):
+        assert snapshot_closed
+        with pinned(path) as opened:
+            (root / "sessions").rename(root / "retained")
+            (root / "sessions").mkdir()
             yield opened
 
-    monkeypatch.setattr(raw, "_opened_child", replace_after_open)
+    monkeypatch.setattr(route, "_snapshot", track_snapshot)
+    monkeypatch.setattr(raw, "pinned_recordings_root", replace_after_open)
     assert verify(frozen)[1] == 3
     assert not list((root / "sessions").iterdir())
 
 
 @posix_only
-def test_verify_rejects_symlinked_profile_and_sessions(frozen, tmp_path):
-    root, candidate, *_ = frozen
-    alias = tmp_path / "alias"
-    alias.symlink_to(root, target_is_directory=True)
-    with pytest.raises(OSError):
-        verify((alias, candidate))
-    (root / "sessions").rename(root / "retained")
-    (root / "sessions").symlink_to(root / "retained", target_is_directory=True)
-    with pytest.raises(OSError):
-        verify(frozen)
+def test_verify_uses_explicit_separate_roots_and_refuses_raw_alias(frozen, tmp_path):
+    root, _, _, sources, _ = frozen
+    index = tmp_path / "trusted-index-only"
+    index.mkdir()
+    for db_file in root.glob("knowledge.sqlite3*"):
+        db_file.rename(index / db_file.name)
+    # A has strictly raw recordings; B has strictly indexed SQLite state.
+    # Neither can be passed as both selectors; there is no inferred raw path.
+    for profile in (root, index):
+        failed = cli(frozen, profile=profile, raw_root=profile / "sessions")
+        assert failed.returncode == 2 and not failed.stdout
+    report = cli(frozen, profile=index, raw_root=root / "sessions")
+    assert report.returncode == 0, report.stderr
+    body = json.loads(report.stdout)
+    assert body["raw_recording_count"] == 3 and not body["profile_co_location_verified"]
+    assert cli(frozen, profile=index, verify_raw=False).returncode == 0
+    assert "raw_recording_count" not in json.loads(cli(frozen, profile=index, verify_raw=False).stdout)
+
+    for target, tail in ((root, "sessions"), (root / "sessions", "")):
+        alias = tmp_path / ("root-alias" if tail else "sessions-alias")
+        alias.symlink_to(target, target_is_directory=True)
+        failed = cli(frozen, profile=index, raw_root=alias / tail)
+        assert failed.returncode == 2 and not failed.stdout and str(target) not in failed.stderr
+
+    victim = initial(root, sources[0])
+    victim.write_bytes(victim.read_bytes() + b"\x00")
+    failed = cli(frozen, profile=index, raw_root=root / "sessions")
+    assert failed.returncode == 2 and not failed.stdout
 
 
 @pytest.mark.parametrize(("field", "limit"), (
