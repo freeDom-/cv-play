@@ -75,8 +75,8 @@ def _route(traces, start, goal, limit):
     return dict(status="no_supported_route", steps=[])
 
 
-def suggest_route(root, sessions, start, goal, *, max_hops=6):
-    """Rebuild the descriptive graph from the selected, indexed recordings."""
+def _route_evidence(root, sessions, start, goal, max_hops):
+    """Build the route and read its source receipts in one database snapshot."""
     if (type(sessions) not in (tuple, list) or not 1 <= len(sessions) <= MAX_SESSIONS or
             any(type(s) is not str for s in sessions) or len(set(sessions)) != len(sessions)):
         raise ValueError("Select 1–16 distinct indexed sessions")
@@ -85,6 +85,7 @@ def suggest_route(root, sessions, start, goal, *, max_hops=6):
     if any(type(state) is not str or not STATE.fullmatch(state) for state in (start, goal)):
         raise ValueError("Expected SHA256:context for both discovery states")
     traces = []
+    receipts = []
     scope = None
     with closing(_connect(Path(root).resolve())) as db:
         db.execute("BEGIN")
@@ -94,7 +95,8 @@ def suggest_route(root, sessions, start, goal, *, max_hops=6):
         for session in sorted(sessions):
             raw = _evidence(db, session)
             receipt = db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?", (session,)).fetchone()
-            if receipt != (sha256(raw.encode()).hexdigest(),):
+            digest = sha256(raw.encode()).hexdigest()
+            if receipt != (digest,):
                 raise ValueError("Selected session is not indexed on its current evidence")
             body = json.loads(raw)
             current = _hash([VERSION, body["scope"]])
@@ -102,5 +104,13 @@ def suggest_route(root, sessions, start, goal, *, max_hops=6):
                 raise ValueError("Cannot combine sessions from different discovery scopes")
             scope = current
             traces.append((session, body))
-    return dict(_route(traces, start, goal, max_hops), scope=scope,
-                authority="descriptive_only", requires_observation_after_each_action=True)
+            receipts.append(dict(session=session, evidence_sha256=digest))
+    result = dict(_route(traces, start, goal, max_hops), scope=scope,
+                  authority="descriptive_only", requires_observation_after_each_action=True)
+    return result, receipts
+
+
+def suggest_route(root, sessions, start, goal, *, max_hops=6):
+    """Rebuild the descriptive graph from the selected, indexed recordings."""
+    result, _ = _route_evidence(root, sessions, start, goal, max_hops)
+    return result
