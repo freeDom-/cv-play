@@ -60,3 +60,25 @@ List saved checkpoints for the profile via
 `GET /api/v1/profiles/<profile-id>/discovery-checkpoints` and inspect a snapshot
 via the same path with `/<id>` appended. A stale revision
 returns 409. This is not a job lease, a dispatcher, or native qualification.
+
+### Isolated X11 acceptance fixture
+
+With `xvfb`, `xauth` and `python -m pip install -e '.[dev,x11]'`, run the
+existing disposable movement window through the production Live Play API:
+
+```sh
+xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \
+  env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 CVPLAY_X11_TEST=1 \
+  python -m pytest -q -s tests/test_native_control_x11.py::test_discovery_checkpoint_paired_movement_fixture
+```
+
+The test checks initial save, reopening the application without a live worker,
+fresh authorization and revision, resumed completion, and a separate scratch
+profile. The three arms reuse the same window and reset fixture state, stop at
+four actions, and import and index their own recordings. Fixture-side event
+and position checks are separate from trace lineage. The printed fixture
+report measures actions, exact frame/key repeats, repeats of first-arm probes,
+model requests and wall time; identical costs are valid in this one-control
+scenario. This is native X11 capture/input on a built-in fixture, not an
+OS-process restart, independent game, or evidence that resume generally saves
+probes. Do not submit the report to the operator-only Roguelike collector.
