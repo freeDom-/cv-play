@@ -28,6 +28,7 @@ class Fixture:
         self.stage=0
         self.position=80
         self.received=[]
+        self.input_events=0
         self.ready=threading.Event()
         self.stop=threading.Event()
         self.commands=queue.Queue()
@@ -42,6 +43,10 @@ class Fixture:
     def snapshot(self):
         with self.lock:
             return dict(stage=self.stage,position=self.position,received=list(self.received))
+
+    def input_event_count(self):
+        with self.lock:
+            return self.input_events
 
     def command(self,name):
         done=threading.Event()
@@ -147,6 +152,9 @@ class Fixture:
                             self.received.clear()
                         elif name=="advance":
                             self.stage=min(3,self.stage+1)
+                        elif self.kind=="movement" and name in ("motion-away","motion-return"):
+                            # Synchronized fixture paint, not input. Do not reset the delivery log.
+                            self.position=160 if name=="motion-away" else 80
                         else:
                             raise ValueError("Invalid fixture command")
                         paint()
@@ -155,6 +163,8 @@ class Fixture:
                 for _ in range(pending):
                     event=conn.next_event()
                     with self.lock:
+                        if event.type in (X.KeyPress,X.KeyRelease,X.ButtonPress,X.ButtonRelease):
+                            self.input_events+=1
                         if event.type==X.Expose:
                             paint()
                         elif event.type==X.ButtonRelease:

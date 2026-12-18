@@ -1,12 +1,15 @@
 """Native movement, ledger and application restart regressions on Xvfb."""
 from contextlib import contextmanager
+from io import BytesIO
 import json
 import os
+from queue import Empty, Queue
 import re
 import selectors
 import signal
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -43,6 +46,111 @@ def exploration(server,game,ident,*,remember=True,seconds=3):
     if remember:
         body["remember_controls"]=True
     return call(server,"POST","live/start",body)
+
+
+def test_capture_only_preview_sees_transient_motion(tmp_path, monkeypatch):
+    """Same X11 window; endpoints miss a visible out-and-back excursion."""
+    from PIL import Image
+    from cvplay import app_live
+    from cvplay.perception import LocalPerception
+    from cvplay.temporal import ObservationHistory, changes
+
+    samples = Queue(maxsize=1)
+    barrier = threading.Lock()
+    pending = None
+
+    def expect(marker_x):
+        nonlocal pending
+        with barrier:
+            assert pending is None
+            # For a repaint, this is set only after the fixture's XSync.
+            pending = marker_x, time.monotonic()
+
+    def wait_sample(label):
+        try:
+            return samples.get(timeout=5)
+        except Empty:
+            pytest.fail(f"No authorized preview capture at {label} position")
+
+    class SampledPreview(app_live.Preview):
+        def __call__(self, obs, actions):
+            nonlocal pending
+            assert actions == 0
+            with barrier:
+                request = pending
+            if request is not None and obs.captured_at >= request[1]:
+                with Image.open(BytesIO(obs.png)) as frame:
+                    assert frame.mode == "RGB" and frame.size == (320, 240)
+                    other_x = 172 if request[0] == 92 else 92
+                    marker = frame.getpixel((request[0], 112))
+                    other = frame.getpixel((other_x, 112))
+                if marker == (171, 205, 239) and other == (32, 48, 64):
+                    with barrier:
+                        if pending is request:
+                            pending = None
+                            samples.put_nowait(obs)
+            # Exercise the real preview and its normal JPEG throttling too;
+            # only our disposable test observer sees the original captures.
+            super().__call__(obs, actions)
+
+    monkeypatch.setattr(app_live, "Preview", SampledPreview)
+    with fixture("movement") as game, native_server(tmp_path) as server:
+        profile = create_profile(server)
+        selected = next(row for row in call(server, "GET", "live/targets/linux-x11")
+                        if row["xid"] == str(game.window))
+        target = {key: selected[key] for key in ("xid", "pid", "process_start_ticks")}
+        body = dict(profile=profile["id"], mode="preview", seconds=3,
+                    window=target, authorize=True, catalog=[])
+        root = tmp_path / "profiles" / profile["id"]
+        assert request(server, "POST", "/api/v1/live/start", body | {"authorize": False})[0] == 400
+        wrong = target | {"process_start_ticks": str(int(target["process_start_ticks"]) + 1)}
+        assert request(server, "POST", "/api/v1/live/start", body | {"window": wrong})[0] == 400
+        assert not list((root / "sessions").glob("*"))
+        assert samples.empty() and game.snapshot()["received"] == []
+
+        expect(92)
+        ident = call(server, "POST", "live/start", body)["id"]
+        frames = [wait_sample("initial")]
+        game.command("motion-away")
+        expect(172)
+        frames.append(wait_sample("away"))
+        game.command("motion-return")
+        expect(92)
+        frames.append(wait_sample("returned"))
+        row = wait(server, ident)
+        assert row["state"] == "complete", row
+        report = row["result"]
+        assert report["actions"] == report["http_requests"] == 0
+        assert not report["native_delivery_verified"] and not report["promotion"]
+        assert row["progress"]["preview_jpeg"]
+        assert game.snapshot() == dict(stage=0, position=80, received=[])
+        assert game.input_event_count() == 0  # presses AND releases
+
+        start = frames[0].captured_at
+        offsets = [obs.captured_at - start for obs in frames]
+        assert offsets[0] == 0 and offsets[0] < offsets[1] < offsets[2]
+        assert frames[0].geometry == frames[1].geometry == frames[2].geometry == tuple(report["capture"]["geometry"])
+        assert frames[0].digest == frames[2].digest != frames[1].digest
+        detector = LocalPerception()
+        history = ObservationHistory(limit=3)
+        motion = [history.append(offset, detector.perceive(obs))
+                  for offset, obs in zip(offsets, frames)]
+        assert motion[0] is None
+        assert [d["moved"][0]["delta"] for d in motion[1:]] == [[.25, 0.], [-.25, 0.]]
+        assert all(d["frame_changed"] and len(d["moved"]) == 1 for d in motion[1:])
+        endpoints = changes(history.samples[0].scene, history.samples[-1].scene)
+        assert not endpoints["frame_changed"] and endpoints["moved"] == []
+
+        # Existing preview retention is unchanged: no extra PNGs, temporal
+        # records, dispatch records, or evidence writes from the test observer.
+        trace = root / "sessions" / report["session"]
+        assert {file.name for file in trace.iterdir()} == {frames[0].digest + ".png", "events.jsonl"}
+        events = [json.loads(line) for line in (trace / "events.jsonl").read_text().splitlines()]
+        initial, = [event for event in events if event["event"] == "initial_observation"]
+        assert initial["frame"] == frames[0].digest + ".png"
+        assert not any(event["event"] in {"temporal_sample", "action_request", "native_dispatch",
+                                          "action_result"} for event in events)
+        assert events[-1]["event"] == "session_end" and events[-1]["steps"] == 0
 
 
 def test_native_control_memory_restart_and_scope(tmp_path):

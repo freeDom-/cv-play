@@ -111,3 +111,23 @@ scanning; Windows cannot run this or the existing clip mode. The report uses
 frame numbers, codec keyframes, frame durations or verified timestamps. Use the existing
 manifest path if you need to supply relative offsets or explicitly select
 frames from different times.
+
+
+### Live sampling fixture and clock limits
+
+The isolated Xvfb integration test drives the ordinary authorized, capture-only
+Live Preview against one disposable window. The fixture moves the same visible
+marker away and back through synchronized draws, not inputs. It waits for the
+actual capture at each position. The local three-sample comparison sees both
+directions of motion; looking only at the identical first and last screenshots
+misses the excursion. The fixture records no delivered key or click. Only the
+test samples the unthrottled observations in memory; the normal preview JPEG,
+initial recording PNG and session log are unchanged. This is not a new preview
+option, live video recorder, or a real-game result.
+
+In this X11 backend, the sample clock is the local monotonic host clock immediately
+before the XGetImage request. It orders observations but does not timestamp video
+presentation or prove when the movement started. Session-log elapsed values
+mark event creation, not the moment pixels were sampled or an input reached a
+game. Neither this fixture nor the file-based replay establishes action timing
+or causation.
