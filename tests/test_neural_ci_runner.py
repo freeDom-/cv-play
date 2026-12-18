@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -102,3 +103,32 @@ def test_missing_or_duplicate_manifest_fails_before_launch(monkeypatch, capsys):
         neural_ci.main([])
     assert exc.value.code == 2
     assert "START" not in capsys.readouterr().out
+
+
+@linux
+@pytest.mark.parametrize("signal_at", ["start_log", "input_preparation"])
+def test_latched_cancellation_prevents_fresh_launch(monkeypatch, signal_at):
+    opened = []
+    real_temporary_file = neural_ci.tempfile.TemporaryFile
+
+    def track_file():
+        f = real_temporary_file()
+        opened.append(f)
+        if signal_at == "input_preparation" and len(opened) == 2:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return f
+
+    def intercept_log(message, **kwargs):
+        print(message, **kwargs)
+        if signal_at == "start_log" and message.startswith("START "):
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    def unexpected_spawn(*args, **kwargs):
+        pytest.fail("fresh process launched after cancellation was latched")
+
+    monkeypatch.setattr(neural_ci.tempfile, "TemporaryFile", track_file)
+    monkeypatch.setattr(neural_ci, "print", intercept_log, raising=False)
+    monkeypatch.setattr(neural_ci.subprocess, "Popen", unexpected_spawn)
+    assert neural_ci.run([("refused", "print('not started')")], 1) == 143
+    assert len(opened) == (0 if signal_at == "start_log" else 2)
+    assert all(f.closed for f in opened)

@@ -83,19 +83,25 @@ def run(experiments, workers):
                 payload = source.encode("utf-8")
                 digest = hashlib.sha256(payload).hexdigest()
                 print(f"START {next_trial + 1}/{len(experiments)} {name} sha256={digest}", flush=True)
+                if cancelled:
+                    break
                 output = tempfile.TemporaryFile()
+                registered = False
                 try:
                     with tempfile.TemporaryFile() as child_input:
                         child_input.write(payload)
                         child_input.seek(0)
+                        if cancelled:
+                            break
                         process = subprocess.Popen(
                             [sys.executable, "-"], stdin=child_input, stdout=output,
                             stderr=subprocess.STDOUT, start_new_session=True,
                         )
-                except BaseException:
-                    output.close()
-                    raise
-                running[process] = name, output, time.monotonic()
+                        running[process] = name, output, time.monotonic()
+                        registered = True
+                finally:
+                    if not registered:
+                        output.close()
                 next_trial += 1
                 peak_running = max(peak_running, len(running))
 
