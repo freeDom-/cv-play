@@ -145,8 +145,10 @@ def main(argv=None):
                 expected_digest=args.candidate_sha256, expected_scope_sha256=args.scope_sha256)
             print(canonical(dict(candidate_sha256=candidate.digest, offline_evidence_matches=True,
                                  executable=False, approved_for_play=False)))
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        parser.error(str(exc))
+    except (OSError, sqlite3.Error):
+        parser.error("Could not read the pinned route inputs or discovery database")
+    except (ValueError, TypeError, KeyError, StopIteration, RecursionError, OverflowError):
+        parser.error("Pinned route inputs or discovery evidence are invalid")
 
 
 if __name__ == "__main__":

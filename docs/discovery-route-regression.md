@@ -38,21 +38,29 @@ it to the graph or changing the route, all in one read-only SQLite snapshot.
 The replay does not read raw recordings or send input, call models, write cases,
 or update a champion.
 
-- **Matched:** expected before/action/after sequence observed in a recording,
-  with at least one route-intermediate image unique to that scoped trial.
-- **Recorded mismatch:** a matching recorded action had a different after
-  image, with unique visual content in that transition. The report lists how
-  many earlier transitions matched.
-- **Unknown:** e.g. a different action, wrong starting scene or trace ended
-  early. A different recorded action does not test the planned action.
-- **Unavailable:** missing/stale/unindexed evidence, scope mismatch, candidate
-  sources or original trial used again, or insufficient distinct visual
-  content. The route-prefix clock-insensitive comparison suppresses repeated
-  frames and excludes material appended after the route; cohort duplicates
-  do not count regardless of their listed order. Even legitimate pixel-
-  identical repeats may be unavailable.
+All per-trial comparison status is **unknown** or **unavailable** at the
+decoded-pixel level. For some unknown cases, `png_byte_comparison` adds a
+separate diagnostic about **encoded PNG byte hashes**:
 
-This report is descriptive, not a pass/fail qualification. Reports with zero
-matching or comparable trials are valid. Frozen pins and distinct visual
-content do not establish chronological order, capture independence, physical
+- **Matched bytes:** the expected recorded before/action/after sequence
+  matched, with an intermediate PNG hash absent from the source/original
+  traces and the comparable action prefixes of other scoped cohort trials.
+- **Recorded byte mismatch:** the expected action was recorded but its
+  after PNG hash differed; its recorded transition includes a PNG hash
+  distinct from the known traces. `matched_byte_transitions` counts prior
+  exact transitions.
+- **No byte comparison:** e.g. a different action, wrong starting frame, or
+  trace ended early. A different recorded action does not test the planned
+  action.
+- **Unavailable:** missing/stale/unindexed or invalid evidence, scope
+  mismatch, reuse of sources or the original trial, or insufficient distinct
+  PNG hashes. Trace comparison ignores clocks, padding with repeated frames
+  and material recorded after the route matches or refuses; cohort duplicates do not count
+  regardless of their listed order.
+
+Even metadata-only changes or re-encoding identical pixels can create
+different PNG hashes. Conversely, legitimate byte-identical repeats can be
+unavailable. The report does not verify decoded-pixel equality or use any byte
+comparison to qualify improvement. Zero comparable trials is a valid result.
+Pins do not establish chronological order, capture independence, physical
 delivery, game success, runtime safety, or approval. No strategy is promoted.

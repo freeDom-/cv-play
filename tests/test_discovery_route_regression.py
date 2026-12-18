@@ -1,11 +1,12 @@
 from contextlib import closing
 from hashlib import sha256
+from io import BytesIO
 import json
 import sqlite3
 import subprocess
 import sys
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, PngImagePlugin
 import pytest
 
 from cvplay import discovery_route_regression as regression
@@ -95,7 +96,7 @@ def _check(tmp_path, frozen, trials):
                                              cohort_sha256=sha256(cohort).hexdigest())
 
 
-def test_actual_cli_reports_new_match_mismatch_unknown_and_unavailable(tmp_path, frozen):
+def test_actual_cli_reports_byte_comparisons_unknown_and_unavailable(tmp_path, frozen):
     source, original, candidate, scope = frozen
     fresh = _append(tmp_path, 4, (D, B))
     alias = _append(tmp_path, 5, (C, B, B), extra=True)
@@ -104,30 +105,27 @@ def test_actual_cli_reports_new_match_mismatch_unknown_and_unavailable(tmp_path,
     missing_index = _append(tmp_path, 8, (G, B), index=False)
     wrong_scope = _append(tmp_path, 9, (B,), game="other")
     cohort = _manifest([source, original, fresh, alias, missed, other_action, missing_index, wrong_scope])
-    (tmp_path / "cohort.json").write_bytes(cohort)
-    (tmp_path / "candidate.json").write_bytes(candidate.data)
-    database = tmp_path / "knowledge.sqlite3"
-    before = database.read_bytes()
-    result = subprocess.run([sys.executable, "-m", "cvplay.discovery_route_regression",
-        "--profile", str(tmp_path), "--candidate", str(tmp_path / "candidate.json"),
-        "--candidate-sha256", candidate.digest, "--scope-sha256", scope,
-        "--cohort", str(tmp_path / "cohort.json"), "--cohort-sha256", sha256(cohort).hexdigest()],
-        check=True, capture_output=True)
+    before = (tmp_path / "knowledge.sqlite3").read_bytes()
+    result = _cohort_cli(tmp_path, candidate, scope, cohort)
+    assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert report["counts"] == dict(matched=1, recorded_mismatch=1, unknown=1, unavailable=5)
+    assert report["counts"] == dict(unknown=3, unavailable=5)
+    assert report["png_byte_counts"] == dict(matched=1, recorded_mismatch=1)
+    assert [row["png_byte_comparison"] for row in report["trials"]] == [
+        None, None, "matched", None, "recorded_mismatch", None, None, None]
     assert [(row["status"], row["reason"]) for row in report["trials"]] == [
         ("unavailable", "pinned_source_or_original_trial"),
         ("unavailable", "pinned_source_or_original_trial"),
-        ("matched", None),
-        ("unavailable", "reused_route_trace"),
-        ("recorded_mismatch", "unexpected_after"),
+        ("unknown", "decoded_pixels_not_verified"),
+        ("unavailable", "reused_png_byte_trace"),
+        ("unknown", "decoded_pixels_not_verified"),
         ("unknown", "unexpected_action"),
         ("unavailable", "not_indexed"),
         ("unavailable", "scope_mismatch")]
     assert report["candidate_evidence_matches"] and report["selection"] == "operator_selected"
     assert not any(report[k] for k in ("promotion", "approved_for_play", "executable",
-        "capture_independence_verified", "chronology_verified", "verified_delivery"))
-    assert database.read_bytes() == before and not result.stderr
+        "decoded_pixels_verified", "capture_independence_verified", "chronology_verified", "verified_delivery"))
+    assert (tmp_path / "knowledge.sqlite3").read_bytes() == before and not result.stderr
 
 
 def test_rejects_both_clock_only_cohort_clones_in_either_order(tmp_path, frozen):
@@ -137,16 +135,17 @@ def test_rejects_both_clock_only_cohort_clones_in_either_order(tmp_path, frozen)
     for trials in ([first, clone, useful], [useful, clone, first]):
         report = _check(tmp_path, frozen, trials)
         by_id = {row["session"]: row["reason"] for row in report["trials"]}
-        assert by_id == {first["session"]: "reused_route_trace", clone["session"]: "reused_route_trace",
-                         useful["session"]: None}
-        assert report["counts"] == dict(matched=1, recorded_mismatch=0, unknown=0, unavailable=2)
+        assert by_id == {first["session"]: "reused_png_byte_trace", clone["session"]: "reused_png_byte_trace",
+                         useful["session"]: "decoded_pixels_not_verified"}
+        assert report["counts"] == dict(unknown=1, unavailable=2)
+        assert report["png_byte_counts"] == dict(matched=1, recorded_mismatch=0)
 
 
 def test_same_original_pixels_rearranged_or_only_postgoal_is_unavailable(tmp_path, frozen):
     moved = _append(tmp_path, 4, (B, C, B, A, B))
     after_goal_only = _append(tmp_path, 5, (B,), extra=True)
     report = _check(tmp_path, frozen, [moved, after_goal_only])
-    assert report["counts"]["unavailable"] == 2 and report["counts"]["matched"] == 0
+    assert report["counts"]["unavailable"] == 2 and report["png_byte_counts"]["matched"] == 0
 
 
 def test_unexpected_start_is_unknown_and_changed_or_missing_pins_unavailable(tmp_path, frozen):
@@ -200,9 +199,19 @@ def test_candidate_and_trial_use_same_wal_read_snapshot(tmp_path, frozen, monkey
         return verified
 
     monkeypatch.setattr(regression, "_verify_candidate_in_snapshot", competing)
-    assert _check(tmp_path, frozen, [fresh])["counts"]["matched"] == 1
+    assert _check(tmp_path, frozen, [fresh])["png_byte_counts"]["matched"] == 1
     assert any("discovery_recordings_v1" in line and fresh["session"] in line for line in trace)
     assert _check(tmp_path, frozen, [fresh])["trials"][0]["reason"] == "not_indexed"
+
+
+def _cohort_cli(tmp_path, candidate, scope, cohort):
+    (tmp_path / "cohort.json").write_bytes(cohort)
+    (tmp_path / "candidate.json").write_bytes(candidate.data)
+    return subprocess.run([sys.executable, "-m", "cvplay.discovery_route_regression",
+        "--profile", str(tmp_path), "--candidate", str(tmp_path / "candidate.json"),
+        "--candidate-sha256", candidate.digest, "--scope-sha256", scope,
+        "--cohort", str(tmp_path / "cohort.json"), "--cohort-sha256", sha256(cohort).hexdigest()],
+        capture_output=True)
 
 
 def test_corrupt_text_cli_never_echoes_sqlite_or_evidence(tmp_path, frozen):
@@ -211,13 +220,86 @@ def test_corrupt_text_cli_never_echoes_sqlite_or_evidence(tmp_path, frozen):
     with closing(sqlite3.connect(tmp_path / "knowledge.sqlite3")) as db, db:
         db.execute("UPDATE discovery_recordings_v1 SET evidence=CAST(? AS TEXT) WHERE session=?",
                    (b"secret-test-value\xff", fresh["session"]))
-    cohort = _manifest([fresh])
-    (tmp_path / "cohort.json").write_bytes(cohort)
+    result = _cohort_cli(tmp_path, candidate, scope, _manifest([fresh]))
+    assert result.returncode == 2 and not result.stdout
+    assert b"secret-test-value" not in result.stderr and b"Traceback" not in result.stderr
+
+
+def test_overflow_is_per_trial_without_runtime_traceback(tmp_path, frozen):
+    _, _, candidate, scope = frozen
+    malformed = _append(tmp_path, 4, (D, B))
+    good = _append(tmp_path, 5, (E, B))
+    with closing(sqlite3.connect(tmp_path / "knowledge.sqlite3")) as db, db:
+        raw, = db.execute("SELECT evidence FROM discovery_recordings_v1 WHERE session=?",
+                          (malformed["session"],)).fetchone()
+        body = json.loads(raw)
+        body["scope"]["capture_region"] = [10 ** 390, 0, 1, 1]
+        body["test_private_value"] = "private-overflow-value"
+        corrupt = canonical(body)
+        malformed["evidence_sha256"] = sha256(corrupt.encode()).hexdigest()
+        db.execute("UPDATE discovery_recordings_v1 SET evidence=?,evidence_bytes=? WHERE session=?",
+                   (corrupt, len(corrupt.encode()), malformed["session"]))
+        db.execute("UPDATE discovery_state_session_v1 SET evidence=? WHERE session=?",
+                   (malformed["evidence_sha256"], malformed["session"]))
+    before = (tmp_path / "knowledge.sqlite3").read_bytes()
+    result = _cohort_cli(tmp_path, candidate, scope, _manifest([malformed, good]))
+    assert result.returncode == 0 and not result.stderr
+    report = json.loads(result.stdout)
+    assert b"private-overflow-value" not in result.stdout
+    assert report["trials"][0]["reason"] == "invalid_evidence"
+    assert report["trials"][1]["png_byte_comparison"] == "matched"
+    assert report["counts"] == dict(unknown=1, unavailable=1)
+    assert (tmp_path / "knowledge.sqlite3").read_bytes() == before
+
+
+def test_metadata_only_clone_cannot_claim_a_new_visual_match(tmp_path, frozen):
+    _, _, candidate, scope = frozen
+    clone_bytes = BytesIO()
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_text("Comment", "same decoded pixels")
+    with Image.open(BytesIO(C.png)) as frame:
+        frame.save(clone_bytes, format="PNG", pnginfo=metadata)
+        with Image.open(BytesIO(clone_bytes.getvalue())) as clone:
+            assert clone.mode == frame.mode and clone.size == frame.size
+            assert clone.tobytes() == frame.tobytes()
+    clone = Observation(clone_bytes.getvalue(), 0)
+    assert clone.digest != C.digest
+    trial = _append(tmp_path, 4, (clone, B))
+    result = _cohort_cli(tmp_path, candidate, scope, _manifest([trial]))
+    assert result.returncode == 0 and not result.stderr
+    report = json.loads(result.stdout)
+    assert not report["decoded_pixels_verified"]
+    assert report["counts"] == dict(unknown=1, unavailable=0)
+    assert report["png_byte_counts"] == dict(matched=1, recorded_mismatch=0)
+    assert report["trials"][0]["status"] == "unknown"
+    assert report["trials"][0]["reason"] == "decoded_pixels_not_verified"
+
+
+def test_candidate_cli_sanitizes_corrupt_indexed_source(tmp_path, frozen):
+    source, _, candidate, scope = frozen
+    with closing(sqlite3.connect(tmp_path / "knowledge.sqlite3")) as db, db:
+        db.execute("UPDATE discovery_recordings_v1 SET evidence=CAST(? AS TEXT) WHERE session=?",
+                   (b"secret-test-value\xff", source["session"]))
     (tmp_path / "candidate.json").write_bytes(candidate.data)
-    result = subprocess.run([sys.executable, "-m", "cvplay.discovery_route_regression",
-        "--profile", str(tmp_path), "--candidate", str(tmp_path / "candidate.json"),
-        "--candidate-sha256", candidate.digest, "--scope-sha256", scope,
-        "--cohort", str(tmp_path / "cohort.json"), "--cohort-sha256", sha256(cohort).hexdigest()],
+    result = subprocess.run([sys.executable, "-m", "cvplay.discovery_candidate_route",
+        "verify", "--profile", str(tmp_path), "--candidate", str(tmp_path / "candidate.json"),
+        "--candidate-sha256", candidate.digest, "--scope-sha256", scope],
         capture_output=True)
     assert result.returncode == 2 and not result.stdout
-    assert b"secret-test-value" not in result.stderr
+    assert b"secret-test-value" not in result.stderr and b"Traceback" not in result.stderr
+
+
+def test_copy_postgoal_and_refused_action_cannot_poison_other_cohort_trial(tmp_path, frozen):
+    useful = _append(tmp_path, 4, (F, B))
+    # F occurs only after this copy has already reached the pinned goal.
+    padded_source = _append(tmp_path, 5, (B,), extra=True)
+    # This other trace shows F within its first action, but never attempts
+    # the candidate's planned key, so none of its footage is comparable.
+    off_policy = _append(tmp_path, 6, (F, B), key="b")
+    for trials in ([useful, padded_source, off_policy], [off_policy, padded_source, useful]):
+        report = _check(tmp_path, frozen, trials)
+        by_id = {row["session"]: row for row in report["trials"]}
+        assert by_id[useful["session"]]["png_byte_comparison"] == "matched"
+        assert by_id[padded_source["session"]]["reason"] == "reused_png_byte_trace"
+        assert by_id[off_policy["session"]]["reason"] == "unexpected_action"
+        assert report["png_byte_counts"] == dict(matched=1, recorded_mismatch=0)

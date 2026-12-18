@@ -17,7 +17,8 @@ from .storage import canonical
 
 MAX_COHORT_BYTES = 4096
 MAX_TRIALS = 8
-STATUSES = ("matched", "recorded_mismatch", "unknown", "unavailable")
+STATUSES = ("unknown", "unavailable")
+PNG_BYTE_STATUSES = ("matched", "recorded_mismatch")
 
 
 def _object(pairs):
@@ -55,8 +56,8 @@ def _cohort(data, expected_digest):
     return value["trials"]
 
 
-def _frames(body):
-    return {body["initial"]["sha256"]} | {frame["sha256"] for action in body["actions"]
+def _frames(body, actions):
+    return {body["initial"]["sha256"]} | {frame["sha256"] for action in actions
                                          for frame in action["frames"]}
 
 
@@ -87,33 +88,47 @@ def _trial(db, entry, checked, excluded_ids, excluded_hashes):
     try:
         scope, _ = _expected(raw)
         body = json.loads(raw)
-    except (ValueError, KeyError, TypeError, RecursionError):
+    except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
         return None, "invalid_evidence"
     if scope != checked.receipt["discovery_scope_sha256"]:
         return None, "scope_mismatch"
     return body, None
 
 
-def _evaluate(checked, row, body, unique_frames):
+def _attempt(checked, row, body):
     if f'{body["initial"]["sha256"]}:{ORIGIN}' != checked.receipt["start"]:
-        return dict(row, status="unknown", reason="unexpected_start")
+        return [], None
     result = _replay_candidate(checked.route, body, row["session"], checked.receipt["start"])
+    # Only route-aligned actions count toward cohort overlap. Include the
+    # exact planned action with a mismatched outcome, but not a refused
+    # before-state, off-policy action, or any continuation after stopping.
+    compared = result["verified"] + (result["reason"] == "unexpected_after")
+    return body["actions"][:compared], result
+
+
+def _evaluate(row, attempt, unique_frames):
+    actions, result = attempt
+    if result is None:
+        return dict(row, status="unknown", reason="unexpected_start")
     reached = result["verified"]
     if result["status"] == "complete":
         # Like the original offline replay, endpoints alone are insufficient.
-        selected = [frame for action in body["actions"][:reached] for frame in action["frames"][1:-1]]
-        status, reason = "matched", None
+        selected = [frame for action in actions for frame in action["frames"][1:-1]]
+        byte_comparison = "matched"
     elif result["reason"] == "unexpected_after":
-        # The same recorded action reached different pixels. Its new endpoint
-        # can distinguish it without requiring intermediate keyframes.
-        selected = body["actions"][reached]["frames"][1:]
-        status, reason = "recorded_mismatch", "unexpected_after"
+        # The same recorded action ended at a different PNG hash. Its new
+        # endpoint bytes can distinguish the trace even without keyframes.
+        selected = actions[-1]["frames"][1:]
+        byte_comparison = "recorded_mismatch"
     else:
         # A different recorded action is not evidence that the planned one fails.
         return dict(row, status="unknown", reason=result["reason"])
     if not any(frame["sha256"] in unique_frames for frame in selected):
-        return dict(row, status="unavailable", reason="no_distinct_route_frames")
-    return dict(row, status=status, reason=reason, verified_transitions=reached)
+        return dict(row, status="unavailable", reason="no_distinct_route_png_bytes")
+    # SHA-256 binds encoded frames, not decoded pixels. A metadata-only
+    # mutation can satisfy the encoded trace comparison below.
+    return dict(row, status="unknown", reason="decoded_pixels_not_verified",
+                png_byte_comparison=byte_comparison, matched_byte_transitions=reached)
 
 
 def check_route_regression(root, candidate, cohort, *, candidate_sha256, scope_sha256, cohort_sha256):
@@ -128,30 +143,38 @@ def check_route_regression(root, candidate, cohort, *, candidate_sha256, scope_s
         excluded_hashes = {pin["evidence_sha256"] for pin in pins}
         known_bodies = [body for _, body in checked.sources] + [checked.original_trial]
         steps = len(checked.route["steps"])
-        known_frames = set().union(*map(_frames, known_bodies))
+        known_frames = set().union(*(_frames(body, body["actions"]) for body in known_bodies))
         known_fingerprints = {_fingerprint(body, steps) for body in known_bodies}
         loaded = [_trial(db, entry, checked, excluded_ids, excluded_hashes) for entry in entries]
-        frames = [_frames(body) if body is not None else set() for body, _ in loaded]
-        fingerprints = [_fingerprint(body, steps) if body is not None else None for body, _ in loaded]
+        attempts = [_attempt(checked, entry, body) if body is not None else ([], None)
+                    for entry, (body, _) in zip(entries, loaded)]
+        frames = [_frames(body, actions) if actions else set()
+                  for (body, _), (actions, _) in zip(loaded, attempts)]
+        fingerprints = [_fingerprint(body, len(actions)) if actions else None
+                        for (body, _), (actions, _) in zip(loaded, attempts)]
         frequency = Counter(fingerprint for fingerprint in fingerprints if fingerprint is not None)
         occurrences = Counter(frame for seen in frames for frame in seen)
         reports = []
-        for entry, (body, reason), seen, fingerprint in zip(entries, loaded, frames, fingerprints):
+        for entry, (_, reason), attempt, seen, fingerprint in zip(entries, loaded, attempts, frames, fingerprints):
+            base = dict(entry, png_byte_comparison=None)
             if reason:
-                row = dict(entry, status="unavailable", reason=reason)
+                row = dict(base, status="unavailable", reason=reason)
             elif fingerprint in known_fingerprints or frequency[fingerprint] > 1:
-                row = dict(entry, status="unavailable", reason="reused_route_trace")
+                row = dict(base, status="unavailable", reason="reused_png_byte_trace")
             else:
                 unique = {frame for frame in seen - known_frames if occurrences[frame] == 1}
-                row = _evaluate(checked, entry, body, unique)
+                row = _evaluate(base, attempt, unique)
             reports.append(row)
     counts = Counter(row["status"] for row in reports)
+    byte_counts = Counter(row["png_byte_comparison"] for row in reports)
     return dict(schema_version=1, format="discovery-route-regression-v1",
                 candidate_sha256=candidate_sha256, scope_sha256=scope_sha256,
                 cohort_sha256=cohort_sha256, selection="operator_selected",
                 candidate_evidence_matches=True, trials=reports,
                 counts={status: counts[status] for status in STATUSES},
-                capture_independence_verified=False, chronology_verified=False,
+                png_byte_counts={status: byte_counts[status] for status in PNG_BYTE_STATUSES},
+                decoded_pixels_verified=False, capture_independence_verified=False,
+                chronology_verified=False,
                 verified_delivery=False, executable=False, approved_for_play=False,
                 promotion=False, authority="descriptive_only")
 
@@ -173,7 +196,7 @@ def main(argv=None):
             cohort_sha256=args.cohort_sha256)
     except (OSError, sqlite3.Error):
         parser.error("Could not read the pinned route inputs or discovery database")
-    except (ValueError, TypeError, KeyError, StopIteration, RecursionError):
+    except (ValueError, TypeError, KeyError, StopIteration, RecursionError, OverflowError):
         # Even a corrupted database's nested JSON/type errors can contain data.
         parser.error("Pinned route inputs or discovery evidence are invalid")
     print(canonical(report))
