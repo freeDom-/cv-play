@@ -17,7 +17,8 @@ from test_native_hybrid import mocked_native  # noqa: F401
 
 
 def sample(root, *, environment="linux-x11", mode="explore", stop="action budget",
-           passive=True, changed=False, end=True, initialize=True, key="a"):
+           passive=True, changed=False, end=True, initialize=True, key="a",
+           reward=None, reward_source="native"):
     profile = Profile(root)
     if initialize:
         profile.bind_environment(environment)
@@ -29,8 +30,9 @@ def sample(root, *, environment="linux-x11", mode="explore", stop="action budget
     recording.event("initial_observation", frame=red, geometry=[2, 3, 22, 23])
     recording.event("action_request", step=0, key=key, action={"kind": "tap", "key": key},
                     before=red, geometry=[2, 3, 22, 23])
-    recording.event("action_result", step=0, after=green, reward=None, reward_source="native",
-                    terminal=False, geometry=[2, 3, 23 if changed else 22, 23])
+    label = {} if reward_source is None else {"reward_source": reward_source}
+    recording.event("action_result", step=0, after=green, reward=reward,
+                    terminal=False, geometry=[2, 3, 23 if changed else 22, 23], **label)
     if passive:
         recording.event("temporal_sample", step=0, frame=red, geometry=[2, 3, 22, 23])
     if end:
