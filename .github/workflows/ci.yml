@@ -123,6 +123,12 @@ jobs:
           python -m playwright install --with-deps chromium
           node --check cvplay/webui/app.js
           python -m pytest -q tests/test_webui.py
+      - name: Real isolated X11 FrozenLake bridge
+        if: matrix.os == 'ubuntu-latest'
+        timeout-minutes: 3
+        run: |
+          python -m pip install -e ".[dev,x11,external]"
+          xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" env -u WAYLAND_DISPLAY -u SDL_WINDOWID XDG_SESSION_TYPE=x11 CVPLAY_GYM_X11_TEST=1 PYGAME_HIDE_SUPPORT_PROMPT=1 python -m pytest -q -s tests/test_native_frozenlake_x11.py
   docker-isolation:
     runs-on: ubuntu-latest
     timeout-minutes: 10
