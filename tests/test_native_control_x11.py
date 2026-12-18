@@ -6,10 +6,13 @@ import time
 
 import pytest
 
+from cvplay import app_discovery
 from cvplay.discovery_evidence import import_recording
+from cvplay.discovery_states import index_session
 from cvplay.storage import Profile
 from native_x11_game_fixture import fixture
 from test_app_native_x11 import native_server,create_profile
+from test_app_service import request
 from test_app_training import call,wait
 
 pytestmark=pytest.mark.skipif(sys.platform!="linux" or os.environ.get("CVPLAY_X11_TEST")!="1",
@@ -111,3 +114,115 @@ def exercise_control_memory(tmp_path,*,managed=False):
             assert inspect(server,ident)==second
         profile=Profile(profile_root)
         assert not profile.history() and profile.champion()==(None,[])
+
+
+def test_discovery_checkpoint_paired_movement_fixture(tmp_path, monkeypatch):
+    # All three arms stop at the action cap, not by running down the clock.
+    # This reduces the existing fixture allowance; no capture/input is mocked.
+    cap, seconds = 4, 5
+    monkeypatch.setattr(app_discovery, "MAX_ACTIONS", cap)
+
+    def start_body(server, game, profile_id):
+        row = next(r for r in call(server, "GET", "live/targets/linux-x11")
+                   if r["xid"] == str(game.window))
+        return dict(profile=profile_id, mode="explore", seconds=seconds,
+                    window={key: row[key] for key in ("xid", "pid", "process_start_ticks")},
+                    authorize=True, catalog=[], remember_controls=True,
+                    exploration_options={"stagnation_limit": 4, "settle_ms": 150})
+
+    def run_arm(server, game, body, checkpoint):
+        job = call(server, "POST", "live/start", body | {"discovery_checkpoint": checkpoint})
+        row = wait(server, job["id"])
+        assert row["state"] == "complete", row
+        report = row["result"]
+        assert report["stop"] == "action budget" and report["actions"] == cap, row
+        assert report["control_observations"]["persistence"] == "committed", row
+        assert report["http_requests"] == 0 and not report["promotion"] and report["reward"] is None
+        received = game.snapshot()
+        assert len(received["received"]) == cap and all(e[0] == "key" for e in received["received"])
+        assert received["position"] == 220  # Four fixture-observed w presses from position 80.
+
+        root = tmp_path / "profiles" / body["profile"]
+        session = report["session"]
+        trace = root / "sessions" / session
+        events = [json.loads(line) for line in (trace / "events.jsonl").read_text().splitlines()]
+        initial, = [e for e in events if e["event"] == "initial_observation"]
+        target, = [e["target_window"] for e in events if e["event"] == "native_target"]
+        asks = [e for e in events if e["event"] == "action_request"]
+        effects = [e for e in events if e["event"] == "action_result"]
+        end = events[-1]
+        assert end["event"] == "session_end" and end["steps"] == len(asks) == len(effects) == cap
+        assert [e["step"] for e in asks] == [e["step"] for e in effects] == list(range(cap))
+        assert asks[0]["before"] == initial["frame"]
+        assert all(e["action"] == {"kind": "tap", "key": "w"} for e in asks)
+        assert all(before["before"] != after["after"] for before, after in zip(asks, effects))
+        assert end["http_requests"] == 0 and end["elapsed_seconds"] > 0
+        imported = import_recording(root, session, "xvfb-checkpoint-movement")
+        assert imported["source_session"] == session and imported["control_ledger_link"]
+        assert imported["status"] == "imported" and imported["actions"] == cap
+        indexed = index_session(root, session)
+        assert indexed["status"] == "indexed"
+        assert index_session(root, session)["status"] == "already_indexed"
+        probes = [(e["before"], e["key"]) for e in asks]
+        costs = dict(session=session, actions=cap, repeated_probes=len(probes) - len(set(probes)),
+                     model_requests=end["http_requests"], elapsed_ms=round(end["elapsed_seconds"] * 1000),
+                     fixture_goal_reached=True)
+        return dict(report=report, anchor=(initial["frame"], target, indexed["scope"]),
+                    probes=probes, costs=costs)
+
+    with fixture("movement") as game:
+        with native_server(tmp_path) as server:
+            warm = create_profile(server, keys=("w",))["id"]
+            body = start_body(server, game, warm)
+            first = run_arm(server, game, body, {"slices": 2})
+            pause = first["report"]["discovery_checkpoint"]
+            path = f"profiles/{warm}/discovery-checkpoints/{pause['job']}"
+            assert pause["status"] == "paused" and pause["evidence"] == [first["costs"]["session"]]
+            assert pause["used"] == dict(actions=cap, wall_ms=seconds * 1000, model_calls=0, retries=0)
+            assert first["report"]["control_observations"]["matching_prior_sessions"] == 0
+
+        # A new Application and JobQueue in this test process; not an OS-process restart.
+        game.command("reset")
+        with native_server(tmp_path) as server:
+            assert not server.app.jobs.list() and not game.snapshot()["received"]
+            snapshots = call(server, "GET", f"profiles/{warm}/discovery-checkpoints")
+            assert [r["job"] for r in snapshots["checkpoints"]] == [pause["job"]]
+            assert call(server, "GET", path) | {"profile": warm} == pause
+            resumed_body = start_body(server, game, warm)
+            assert resumed_body == body
+            select = {"job": pause["job"], "revision": pause["revision"]}
+            start = "/api/v1/live/start"
+            resume = resumed_body | {"discovery_checkpoint": select}
+            assert request(server, "POST", start, resume | {"authorize": False})[0] == 400
+            wrong = select | {"revision": pause["revision"] - 1}
+            assert request(server, "POST", start, resume | {"discovery_checkpoint": wrong})[0] == 409
+            assert not server.app.jobs.list() and not game.snapshot()["received"]
+            assert call(server, "GET", path) | {"profile": warm} == pause
+
+            resumed = run_arm(server, game, resumed_body, select)
+            final = call(server, "GET", path)
+            assert final["status"] == "completed" and final["revision"] > pause["revision"]
+            assert final["evidence"] == [first["costs"]["session"], resumed["costs"]["session"]]
+            assert final["used"] == dict(actions=2 * cap, wall_ms=2 * seconds * 1000, model_calls=0, retries=0)
+            assert resumed["report"]["control_observations"]["matching_prior_sessions"] == 1
+            assert resumed["report"]["exploration"]["prior_supported_taps"] > 0
+
+            game.command("reset")
+            scratch = create_profile(server, keys=("w",))["id"]
+            scratch_body = start_body(server, game, scratch)
+            assert scratch != warm and scratch_body == body | {"profile": scratch}
+            cold = run_arm(server, game, scratch_body, {"slices": 1})
+            assert cold["report"]["control_observations"]["matching_prior_sessions"] == 0
+            assert cold["report"]["exploration"]["prior_supported_taps"] == 0
+            assert cold["report"]["discovery_checkpoint"]["evidence"] == [cold["costs"]["session"]]
+            assert call(server, "GET", path) == final
+
+    # Same exact starting frame, live target, and indexed capture/action scope.
+    assert first["anchor"] == resumed["anchor"] == cold["anchor"]
+    assert len({arm["costs"]["session"] for arm in (first, resumed, cold)}) == 3
+    first_probes = set(first["probes"])
+    arms = {label: arm["costs"] | {"retested_first_probes": sum(probe in first_probes for probe in arm["probes"])}
+            for label, arm in (("resumed", resumed), ("scratch", cold))}
+    print("NATIVE_DISCOVERY_FIXTURE " + json.dumps(
+        dict(source="built_in_isolated_xvfb_fixture", application_recreated=True, os_process_restart=False,
+             native_game_delivery_verified=False, first=first["costs"], **arms), sort_keys=True))
