@@ -1,6 +1,6 @@
 # Development status
 
-Current milestone: v0.26.0 release candidate. #199–216 reviewed and merged (126/126 successful exact-head feature CI jobs); both integrated #215 runs passed. Feature tip `1e1c798e3f9546d304f4de5f26224f760b7ccf2b`. Both Ubuntu configurations qualified the isolated timestamp/freshness experiment. Integrated #216, release PR and release-merge CI remain publication gates. Actual compositor portal consent, desktop pixels/clock, target identity, input isolation, stop, Marble Age/Roguelike, physical display/DPI, NTFS and CUDA remain unqualified.
+Current milestone: v0.26.0 release PR #217 merged at `a0a5b506dee12999c4c8f0f8ab2699b845a01331` after 133/133 feature and release PR CI jobs; integrated feature CI passed. Final release-merge CI and publication are separate gates. Next primary workstream: persistent visual discovery and model-free strategy ([visual agent roadmap](visual-agent-roadmap.md)); Wayland actual desktop qualification remains separate. Marble Age/Roguelike operator retests and physical display/DPI/focus/stop remain open.
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
