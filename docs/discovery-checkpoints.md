@@ -28,7 +28,35 @@ starts one.
 The SQLite table is created on first write and capped at 256 jobs with 128
 evidence references per job and no silent eviction. It stores metadata only,
 not recordings, native handles, consent tokens, API keys, or network endpoints.
-No dashboard, HTTP, or live worker is wired to it yet. The future job adapter
-owns start/stop handling and scope construction, reserves budgets before work,
-and saves progress only after recording evidence checks. This interface is not
-a job lease, a dispatcher, or native qualification.
+### Live Play: supervised exploration
+
+Select a native profile and **Supervised visual exploration**. In the
+**Discovery checkpoint** selector choose **Start a bounded checkpoint** and a
+limit of 1–8 sessions. Then press the existing **Start authorized exploration**
+button. Each press starts a single bounded session and reserves up to 32 actions
+and the selected exploration duration; a stopped or failed session still
+consumes its reservation. Stop is no longer accepted once native work has
+returned and the checkpoint is being finalized. The checkpoint ID appears in
+the status and job report. After a restart, find it under **Resume a checkpoint**, inspect it, and
+start again with the same profile, exact window identity, duration, crop,
+and exploration settings. There is no automatic capture, action, replay, game
+reset, or restore of permissions on load or service restart. The separate
+control-observation opt-in is not restored by a checkpoint.
+
+Only completed native exploration reports with paired actions add recording
+references. Final progress, evidence, and terminal status are saved atomically.
+The observed-state and control counts are the maximum from a single
+completed session, not a cross-session deduplication or proof of a discovered
+menu or control. Checkpoints do not restore policy or game state or infer that
+the current physical geometry is unchanged. The native runner independently
+enforces capture and input checks on every session.
+
+The existing authenticated local API accepts an optional
+`discovery_checkpoint` on `POST /api/v1/live/start` for native `explore` only:
+`{"slices": 3}` starts one session on a new checkpoint, and
+`{"job": "<id>", "revision": 2}` starts one session on an existing checkpoint.
+Both require the ordinary fresh `authorize: true` and window validation.
+List saved checkpoints for the profile via
+`GET /api/v1/profiles/<profile-id>/discovery-checkpoints` and inspect a snapshot
+via the same path with `/<id>` appended. A stale revision
+returns 409. This is not a job lease, a dispatcher, or native qualification.
