@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from cvplay.discovery_evidence import import_recording
 from cvplay.storage import Profile
 from native_x11_game_fixture import fixture
 from test_app_native_x11 import native_server,create_profile
@@ -70,6 +71,11 @@ def exercise_control_memory(tmp_path,*,managed=False):
             rows=[json.loads(line) for line in (profile_root/"sessions"/result["session"]/"events.jsonl").read_text().splitlines()]
             assert rows[-1]["event"]=="session_end"
             assert rows[-1]["control_observations"]["commit_eligible"]
+            imported=import_recording(profile_root,result["session"],"native-movement")
+            assert imported["scope"]["environment"]=="linux-x11"
+            assert imported["actions"]==result["actions"]
+            assert imported["control_ledger_link"] and not imported["promotion"]
+            assert import_recording(profile_root,result["session"],"native-movement")["status"]=="already_imported"
         game.command("reset")
         # New Application/JobQueue instance, same profile and real native target.
         with native_server(tmp_path) as server:

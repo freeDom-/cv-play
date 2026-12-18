@@ -7,6 +7,7 @@ import time
 from PIL import Image
 
 from .app_profiles import parse_caps,GOALS
+from . import app_discovery
 from .core import Skill
 from .hybrid import run_hybrid
 from .knowledge_library import environments
@@ -150,7 +151,7 @@ class LiveDashboard:
         if type(body) is not dict:
             raise ValueError("Invalid supervised session")
         options=body.get("exploration_options")
-        fields=set(body)-{"exploration_options","model_intent","reasoning_options","learning_variant","capture_region","remember_controls"}
+        fields=set(body)-{"exploration_options","model_intent","reasoning_options","learning_variant","capture_region","remember_controls","discovery_checkpoint"}
         if fields not in (required,required|{"episodes","actions"},required|model_fields,required|learn_fields,required|evaluation_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
@@ -206,7 +207,9 @@ class LiveDashboard:
         if continuous or learning:
             from .continuous_play import validate_limits
             validate_limits(seconds,body["episodes"],body["actions"])
-        with self.jobs.idle():
+        # Admission is checked under the same lock as reservation and
+        # start: an idle queue with full history cannot spend checkpoint budget.
+        with self.jobs.idle(admit_job=True):
             info,profile=self.profiles.open(body["profile"])
             caps=parse_caps({key:info["capabilities"][key] for key in ("keys","extended","buttons")})
             left_click="click" in caps.extended and "left" in caps.buttons
@@ -216,6 +219,11 @@ class LiveDashboard:
                 raise ValueError("Guarded menu revalidation requires authorized left click")
             environment=info["game"]
             native=environment in NATIVE_ENVIRONMENTS
+            discovery=None
+            if "discovery_checkpoint" in body:
+                if not native or mode!="explore":
+                    raise ValueError("Discovery checkpoints require native exploration")
+                discovery=app_discovery.request(body["discovery_checkpoint"])
             remember_controls=body.get("remember_controls",False)
             if "remember_controls" in body and (not native or mode!="explore" or type(remember_controls) is not bool):
                 raise ValueError("Persistent native control observations require adaptive exploration")
@@ -344,7 +352,7 @@ class LiveDashboard:
                         if environment!="windows":
                             extra["environment"]=environment
                         report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS[environment],
-                            authorize=True,seconds=seconds,max_requests=max_requests,max_actions=32,
+                            authorize=True,seconds=seconds,max_requests=max_requests,max_actions=app_discovery.MAX_ACTIONS,
                             model=model,authorize_model=assisted,
                             preview_only=mode=="preview",stop_event=stop,preview=preview,
                             expected_identity=identity,workflow="dashboard",session_mode=mode,model_intent=intent,**extra)
@@ -412,4 +420,17 @@ class LiveDashboard:
                             exc._cvplay_live_progress={"cleanup_errors":[{"stage":"environment_cleanup","error_type":type(cleanup).__name__}]}
                     record_failure(recording,exc,stage="offline_scheduler",context=metadata,model=model)
                     raise
-            return self.jobs.start("native-"+mode if native else "offline-"+mode,task)
+            checkpoint=None
+            if discovery is not None:
+                # Validate/charge under the same queue-idle lock before the
+                # worker can capture or dispatch any input.
+                settings=options or {"stagnation_limit":4,"settle_ms":150}
+                scope=app_discovery.scope(info["id"],environment,hwnd,identity,caps,region,settings,seconds)
+                checkpoint=app_discovery.ExplorationCheckpoint(info["id"],profile,discovery,scope,seconds)
+                task=checkpoint.wrap(task)
+                reservation=checkpoint.snapshot
+            finish={"finalize":checkpoint.finalize} if checkpoint is not None else {}
+            row=self.jobs.start("native-"+mode if native else "offline-"+mode,task,**finish)
+            if checkpoint is not None:
+                row["discovery_checkpoint"]=reservation
+            return row
