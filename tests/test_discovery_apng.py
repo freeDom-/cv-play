@@ -6,7 +6,7 @@ import os
 from struct import pack, unpack
 import subprocess
 import sys
-from zlib import crc32
+from zlib import compress, crc32
 
 from PIL import Image, PngImagePlugin
 import pytest
@@ -71,9 +71,9 @@ def _chunk(kind, body):
     return pack(">I", len(body)) + kind + body + pack(">I", crc32(kind + body))
 
 
-def _idat(color, size):
+def _idat(color, size, mode="RGBA"):
     with BytesIO() as raw:
-        Image.new("RGBA", size, color).save(raw, format="PNG")
+        Image.new(mode, size, color).save(raw, format="PNG")
         png = raw.getvalue()
     pos = 8
     while pos < len(png):
@@ -91,13 +91,13 @@ def test_decodes_cropped_frames_in_order_with_previous_disposal():
         _chunk(b"acTL", pack(">II", 3, 0)),
         _chunk(b"fcTL", pack(">IIIIIHHBB", 0, 3, 1, 0, 0, 1, 10, 0, 0)),
         _chunk(b"IDAT", _idat("white", (3, 1))),
-        _chunk(b"fcTL", pack(">IIIIIHHBB", 1, 1, 1, 0, 0, 1, 10, 2, 1)),
+        _chunk(b"fcTL", pack(">IIIIIHHBB", 1, 1, 1, 0, 0, 1, 10, 2, 0)),
         _chunk(b"fdAT", pack(">I", 2) + _idat("red", (1, 1))),
-        _chunk(b"fcTL", pack(">IIIIIHHBB", 3, 1, 1, 2, 0, 1, 10, 0, 1)),
+        _chunk(b"fcTL", pack(">IIIIIHHBB", 3, 1, 1, 2, 0, 1, 10, 0, 0)),
         _chunk(b"fdAT", pack(">I", 4) + _idat("blue", (1, 1))),
         _chunk(b"IEND", b""),
     ])
-    canvas, count = _discovery_apng.inspect_apng(data, max_frames=64)
+    canvas, count = _discovery_apng.inspect_apng(data, max_frames=64, max_pixels=48 * 1024 * 1024)
     decoded = []
     for png, offset in _discovery_apng.decode_frames(data, canvas=canvas, count=count):
         with Image.open(BytesIO(png)) as image:
@@ -182,3 +182,83 @@ def test_apng_input_retains_pinned_no_follow_and_regular_file_guards(tmp_path, m
     result = _cli(profile, session, clip)
     assert result.returncode == 2 and not result.stdout
     assert "regular files" in result.stderr
+
+
+def _change_first_fdat(raw, replace):
+    # Rebuild the outer checksum so the regression reaches zlib validation.
+    pos = 8
+    while pos < len(raw):
+        length, kind = unpack(">I4s", raw[pos:pos + 8])
+        end = pos + 8 + length
+        if kind == b"fdAT":
+            body = raw[pos + 8:end]
+            return raw[:pos] + _chunk(kind, body[:4] + replace(body[4:])) + raw[end + 4:]
+        pos = end + 4
+    raise AssertionError("Fixture APNG needs fdAT")
+
+
+@pytest.mark.parametrize("replace, message", [
+    (lambda data: data[:-5], "Incomplete compressed APNG"),
+    (lambda data: data + b"extra", "Trailing compressed APNG"),
+    (lambda data: data + compress(b"second stream"), "Trailing compressed APNG"),
+    (lambda data: compress(bytes(64 * 1024)), "beyond its scanline budget"),
+])
+def test_preflights_every_compressed_frame_stream(tmp_path, monkeypatch, replace, message):
+    profile, session, clip = _indexed_clip(tmp_path)
+    clip.write_bytes(_change_first_fdat(clip.read_bytes(), replace))
+
+    def decode(*args, **kwargs):
+        pytest.fail("Invalid compressed stream reached the image decoder")
+
+    monkeypatch.setattr(discovery_clip, "decode_frames", decode)
+    with pytest.raises(ValueError, match=message):
+        discovery_clip.replay_apng(profile.root, session, clip)
+
+
+def test_refuses_rgba_over_instead_of_miscompositing(tmp_path):
+    profile, session, clip = _indexed_clip(tmp_path)
+    white = Image.new("RGBA", (20, 20), "white")
+    over = Image.new("RGBA", (20, 20), (255, 0, 0, 128))
+    _write_apng(clip, [white, over], blend=[0, 1])
+    result = _cli(profile, session, clip)
+    assert result.returncode == 2 and not result.stdout
+    assert "RGBA APNG requires SOURCE blending" in result.stderr
+
+
+def test_preflight_supports_a_zlib_stream_split_across_chunks():
+    payload = _idat("red", (1, 1))
+    data = b"".join([
+        b"\x89PNG\r\n\x1a\n",
+        _chunk(b"IHDR", pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)),
+        _chunk(b"acTL", pack(">II", 2, 0)),
+        _chunk(b"fcTL", pack(">IIIIIHHBB", 0, 1, 1, 0, 0, 1, 10, 0, 0)),
+        _chunk(b"IDAT", payload[:1]),
+        _chunk(b"IDAT", payload[1:-2]),
+        _chunk(b"IDAT", payload[-2:]),
+        _chunk(b"fcTL", pack(">IIIIIHHBB", 1, 1, 1, 0, 0, 1, 10, 0, 0)),
+        _chunk(b"fdAT", pack(">I", 2) + payload[:5]),
+        _chunk(b"fdAT", pack(">I", 3) + payload[5:]),
+        _chunk(b"IEND", b""),
+    ])
+    assert _discovery_apng.inspect_apng(data, max_frames=64, max_pixels=2) == ((1, 1), 2)
+    assert len(list(_discovery_apng.decode_frames(data, canvas=(1, 1), count=2))) == 2
+
+
+@pytest.mark.parametrize("color_type, mode, first_disposal", [
+    (2, "RGB", 1),   # BACKGROUND cannot be represented in Pillow's RGB canvas.
+    (2, "RGB", 2),   # First PREVIOUS means BACKGROUND under the APNG spec.
+    (6, "RGBA", 2),  # Keep first-frame PREVIOUS outside the supported subset.
+])
+def test_refuses_disposal_that_could_invent_opaque_black(color_type, mode, first_disposal):
+    clip = b"".join([
+        b"\x89PNG\r\n\x1a\n",
+        _chunk(b"IHDR", pack(">IIBBBBB", 3, 1, 8, color_type, 0, 0, 0)),
+        _chunk(b"acTL", pack(">II", 2, 0)),
+        _chunk(b"fcTL", pack(">IIIIIHHBB", 0, 3, 1, 0, 0, 1, 10, first_disposal, 0)),
+        _chunk(b"IDAT", _idat("white", (3, 1), mode)),
+        _chunk(b"fcTL", pack(">IIIIIHHBB", 1, 1, 1, 2, 0, 1, 10, 0, 0)),
+        _chunk(b"fdAT", pack(">I", 2) + _idat("red", (1, 1), mode)),
+        _chunk(b"IEND", b""),
+    ])
+    with pytest.raises(ValueError, match="Unsupported APNG disposal"):
+        _discovery_apng.inspect_apng(clip, max_frames=64, max_pixels=6)

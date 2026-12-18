@@ -132,7 +132,7 @@ def replay_apng(root, session, path):
         raw = _read_member(parent_fd, name, MAX_APNG_BYTES)
     if len(raw) > MAX_APNG_BYTES:
         raise ValueError("APNG exceeds encoded byte budget")
-    canvas, count = inspect_apng(raw, max_frames=MAX_SAMPLES)
+    canvas, count = inspect_apng(raw, max_frames=MAX_SAMPLES, max_pixels=MAX_CLIP_PIXELS)
 
     def frames(image_size):
         if list(canvas) != image_size:

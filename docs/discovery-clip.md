@@ -59,9 +59,14 @@ python -m cvplay.discovery_clip --profile path/to/existing-profile --session IND
 This initial decoder accepts 2–64 frames with an 8-bit, noninterlaced RGB or
 RGBA canvas and no separate poster image, palette or compressed metadata.
 The composited canvas must stay opaque and match the discovery image size.
-It decodes one pass in presentation order, including cropped frame blend
-and disposal, with a 16 MiB container limit, a 4,096 chunk limit and the same
-decoded pixel and derived PNG limits as the manifest path. It reads a single
+RGBA input requires SOURCE blend mode: for alpha-blended animations using
+OVER, export the composed frames as static PNGs instead. RGB input cannot
+use BACKGROUND disposal, which would require transparent pixels, and neither
+color mode accepts PREVIOUS disposal on the first frame. The command decodes
+one pass in presentation order, including cropped frames and disposal. Every
+frame's zlib stream must contain exactly its scanlines and terminate cleanly.
+The 16 MiB container limit, 4,096 chunk limit, and the same
+decoded pixel and derived PNG limits as the manifest path apply. It reads a single
 pinned regular file using the same POSIX path rules. If the clip is unsupported
 or too long, export selected static PNGs and use the manifest instead.
 
