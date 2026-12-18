@@ -115,7 +115,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None, _route_qualification=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -160,7 +160,19 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                  not max_age_ms <= max_reasoning_age_ms <= 30000)) or
                 type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= 20):
             raise ValueError("Invalid hybrid limits")
+        if _route_qualification is not None:
+            from .discovery_route_qualification import _QualificationGame, _QualificationRoute, _reject_reasoning
+            if (type(_route_qualification) is not _QualificationRoute or type(env) is not _QualificationGame or
+                    decide is not _reject_reasoning or session_mode != "evaluate" or
+                    skills or max_requests or local_policy is not None or reward_policy is not None or
+                    paired_control_probe is not None or recording is not None or objective is not None or
+                    preview is not None or status is not None or live_model is not None or
+                    model_history or native_history or reasoning_capture_ms or settle_ms or
+                    max_reasoning_age_ms is not None or seconds > 2):
+                raise ValueError("Invalid fixture-only route qualification scope")
         caps = capabilities_for(env)
+        if _route_qualification is not None:
+            _route_qualification.start(env, caps, max_actions)
         if paired_control_probe is not None:
             from .paired_control_sampling import SamplingAborted
             from .windows_control_probe import FirstWindowsControlProbe
@@ -328,6 +340,14 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 if local is None:
                     stop = local_policy.reason or "exploration abstained"
                     break
+            if _route_qualification is not None:
+                if not fresh(frame):
+                    stop = "stale route before frame"
+                    break
+                local = _route_qualification.propose(frame)
+                if local is None:
+                    stop = _route_qualification.report()["reason"] or "route abstained"
+                    break
             if result is not None:
                 reason,_=mismatch(result,frame,reasoning=True,allow_guard=True)
                 if reason:
@@ -378,6 +398,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     if reason:
                         stale += 1
                         stale_reasons[reason]+=1
+                        if _route_qualification is not None:
+                            stop = f"route recapture {reason}"
+                            break
                     else:
                         if capabilities_for(env) != caps:
                             raise RuntimeError("Hybrid capability scope changed")
@@ -459,7 +482,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             if local is None and model_history:
                                 revalidated[validation]+=1
                             last_action=dict(action=action_dict(candidate.action),
-                                source="exploration" if local_policy is not None else "skill" if local is not None else "model")
+                                source="fixture_route" if _route_qualification is not None else "exploration" if local_policy is not None else "skill" if local is not None else "model")
                             telemetry.action("frozen_reward" if reward_policy is not None and reward_policy.frozen else
                                              "reward_learning" if reward_policy is not None else last_action["source"],outcome)
                             if local is not None:
@@ -470,6 +493,22 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                 known = True
                                 reward += outcome.reward
                             terminal = outcome.terminal
+                            if _route_qualification is not None:
+                                if stopping():
+                                    break
+                                stage="post_capture"
+                                after_frame = mailbox.publish(telemetry.timed("post_capture", env.observe))
+                                if stopping():
+                                    break
+                                if not fresh(after_frame):
+                                    stop = "stale route postcondition"
+                                    break
+                                if not _route_qualification.postcondition(check, candidate.action, after_frame):
+                                    stop = _route_qualification.report()["reason"]
+                                    break
+                                if _route_qualification.report()["status"] == "complete":
+                                    stop = "fixture route complete"
+                                    break
                             if recording is not None:
                                 stage="post_capture"
                                 if settle_ms:
@@ -523,6 +562,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                             if terminal:
                                 stop = "terminal"
                                 break
+                        elif _route_qualification is not None:
+                            stop = f"route admission {refusal}"
+                            break
                         elif recording is not None:
                             # Do not let an unpaired request masquerade as a
                             # complete action trajectory in later analysis.
@@ -546,11 +588,14 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             stop = paired_control_probe.check_recording_stop(recording,cancelled=latched) or stop
         if latched:
             stop = "cancelled"
+        if _route_qualification is not None:
+            _route_qualification.stop(stop)
         report = dict(actions=generation,local_actions=local_actions,
                     reasoning_actions=reasoning_actions,reasoning_requests=worker.requests,
                     ticks=ticks,stale_skips=stale,conflicts=conflicts,terminal=terminal,
                     reward=reward if known else None,stop=stop,
                     elapsed_seconds=time.monotonic()-start,promotion=False,session_telemetry=telemetry.describe(),
+                    **({"route_qualification":_route_qualification.report()} if _route_qualification is not None else {}),
                     **({"paired_control_probe":paired_control_probe.status} if paired_control_probe is not None else {}),
                     **({"reasoning_wait_skips":reasoning_wait_skips} if monitor_interval else {}),
                     **({"native_dispatch":native_dispatch} if native_dispatch is not None else {}),
