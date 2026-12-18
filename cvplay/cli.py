@@ -635,6 +635,11 @@ def _main(argv=None):
     state_query.add_argument("session")
     state_query.add_argument("png", type=Path)
     state_query.add_argument("--context")
+    route = sub.add_parser("discovery-route", help="Suggest a route from repeated indexed screen transitions")
+    route.add_argument("--sessions", nargs="+", required=True)
+    route.add_argument("--start", required=True)
+    route.add_argument("--goal", required=True)
+    route.add_argument("--max-hops", type=int, default=6)
     health = sub.add_parser("profile-health", help="Check an idle profile without creating it")
     health.add_argument("--quota-mib", type=int, default=1024)
     integration_parser = sub.add_parser("integration-validate", help="Run bounded local, synthetic vision and supervised Windows diagnostics")
@@ -1643,6 +1648,17 @@ def _main(argv=None):
             print(json.dumps(analyze_tracking(args.profile,args.session),indent=2))
         except (OSError,ValueError,KeyError) as exc:
             parser.error(f"Cannot track recording: {exc}")
+        return
+    if args.command == "discovery-route":
+        import sqlite3
+        from .discovery_graph import suggest_route
+        if default_profile:
+            parser.error("Specify the existing --profile for discovery routes")
+        try:
+            print(json.dumps(suggest_route(args.profile, args.sessions, args.start, args.goal,
+                                           max_hops=args.max_hops), indent=2))
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            parser.error(f"Cannot plan discovery route: {exc}")
         return
     if args.command in ("discovery-state-index", "discovery-state-query"):
         import sqlite3
