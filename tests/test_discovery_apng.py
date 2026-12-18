@@ -56,6 +56,8 @@ def test_replays_real_apng_in_order_through_cli_without_a_claimed_clock(tmp_path
     assert all(row["offset_ms"] is None for row in (first, second, third))
     assert second["change_from_previous"]["frame_changed"]
     assert third["change_from_previous"]["frame_changed"]
+    assert second["change_from_previous"]["decoded_rgb_changed"]
+    assert third["change_from_previous"]["decoded_rgb_changed"]
     assert first["candidate"]["status"] == third["candidate"]["status"] == "ambiguous"
     assert first["candidate"]["match"] is third["candidate"]["match"] is None
     assert second["candidate"]["status"] in ("perceptual", "exact")

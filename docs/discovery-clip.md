@@ -30,8 +30,20 @@ The existing indexed session selects the candidate search scope; it doesn't
 authenticate the clip's game, window, or capture provenance. All lookups see
 one read-only SQLite snapshot. Each frame gets the same context-free exact or
 perceptual candidate search as a single-frame query; the report also describes
-local color-region changes between adjacent frames. Repeated frames remain
-separate samples. The tool never resolves ambiguous candidates by fabricating
+local color-region changes between adjacent frames. `frame_changed` compares
+encoded PNG bytes, so metadata or compression alone can make it true.
+`decoded_rgb_changed` compares the full decoded RGB samples at the same
+dimensions, not an approximate fingerprint. It is `null` if either PNG uses
+more than 8 bits per sample, is translucent, declares PNG transparency, or
+has ambiguous framing (including more than 4096 chunks). These limits avoid
+losing higher-precision samples or guessing a backdrop and do not change
+candidate lookup. This comparison does not apply display color profiles or
+infer movement; `moved` remains a local-region heuristic. Repeated frames
+remain separate samples. A file sequence can omit frames or contain copies
+of the endpoints.
+The report describes only the supplied samples in supplied order; a frame
+count or increasing offsets cannot attest original order, capture cadence or
+what happened between them. The tool never resolves ambiguous candidates by fabricating
 action history, aligns no actions, and writes nothing to the discovery or
 control ledgers. A candidate is not a verified state, reward, cause, or
 permission to dispatch input.

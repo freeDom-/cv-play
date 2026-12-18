@@ -387,3 +387,197 @@ def test_numbered_refuses_sample_swapped_to_symlink_after_inventory(tmp_path, mo
     with pytest.raises(OSError) as exc:
         discovery_clip.replay_numbered_frames(profile.root, session, directory)
     assert exc.value.errno == errno.ELOOP
+
+
+@pytest.mark.parametrize("numbered", [False, True])
+def test_static_pixels_with_different_png_encoding_do_not_count_as_rgb_change(tmp_path, numbered):
+    from PIL import Image, PngImagePlugin
+
+    profile, session, _ = _prepared(tmp_path, timed=False)
+    if numbered and not discovery_clip._SECURE_SCAN:
+        pytest.skip("This platform lacks secure clip directory scanning")
+    directory = tmp_path.resolve() / "new-export"
+    directory.mkdir()
+    with Image.new("RGB", (20, 20), (255, 0, 0)) as red:
+        red.save(directory / "frame-001.png", compress_level=1)
+        info = PngImagePlugin.PngInfo()
+        info.add_text("Test", "Different PNG encoding, identical decoded RGB")
+        red.save(directory / "frame-002.png", compress_level=9, pnginfo=info)
+        red.putpixel((0, 0), (254, 0, 0))  # below the region quantization
+        red.save(directory / "frame-003.png", compress_level=1)
+    if numbered:
+        report = discovery_clip.replay_numbered_frames(profile.root, session, directory)
+    else:
+        manifest = directory / "samples.json"
+        manifest.write_text(json.dumps(dict(schema_version=1, source="screenshots",
+            samples=[{"file": f"frame-{n:03}.png"} for n in (1, 2, 3)])), encoding="utf-8")
+        report = replay_clip(profile.root, session, manifest)
+    first, reencoded, tiny = report["samples"]
+    assert first["sha256"] != reencoded["sha256"] != tiny["sha256"]
+    assert first["change_from_previous"] is None
+    assert reencoded["change_from_previous"]["frame_changed"]
+    assert not reencoded["change_from_previous"]["decoded_rgb_changed"]
+    assert tiny["change_from_previous"]["decoded_rgb_changed"]
+    assert not reencoded["change_from_previous"]["moved"] and not tiny["change_from_previous"]["moved"]
+    assert not report["capture_verified"] and not report["causal"]
+
+
+def test_rgb_change_unavailable_for_alpha_without_changing_candidate_lookup(tmp_path):
+    from PIL import Image
+
+    profile, session, _ = _prepared(tmp_path, timed=False)
+    directory = tmp_path.resolve() / "rgba-export"
+    directory.mkdir()
+    with Image.new("RGB", (20, 20), "red") as red:
+        red.save(directory / "rgb.png")
+        red.save(directory / "trns.png", transparency=(255, 0, 0))
+    with Image.new("RGBA", (20, 20), (255, 0, 0, 255)) as red:
+        red.save(directory / "opaque-rgba.png")
+        red.putpixel((0, 0), (255, 0, 0, 254))
+        red.save(directory / "partial.png")
+    manifest = directory / "samples.json"
+    manifest.write_text(json.dumps(dict(schema_version=1, source="screenshots",
+        samples=[{"file": name} for name in ("rgb.png", "opaque-rgba.png", "partial.png", "rgb.png",
+                                             "trns.png", "opaque-rgba.png")])), encoding="utf-8")
+    report = replay_clip(profile.root, session, manifest)
+    assert [sample["change_from_previous"]["decoded_rgb_changed"] for sample in report["samples"][1:]] == (
+        [False, None, None, None, None])
+    # Exact PNG-based lookup still runs for every frame, and its contract
+    # remains unchanged for the existing point-by-point query entry point.
+    from cvplay.discovery_states import query_image
+    names = ("rgb.png", "opaque-rgba.png", "partial.png", "rgb.png", "trns.png", "opaque-rgba.png")
+    assert [sample["candidate"] for sample in report["samples"]] == [
+        query_image(profile.root, session, (directory / name).read_bytes()) for name in names]
+
+
+def _chunk(kind, data):
+    from struct import pack
+    from zlib import crc32
+
+    return pack(">I", len(data)) + kind + data + pack(">I", crc32(kind + data))
+
+
+def _assert_encoded_only_transition(tmp_path, first_png, second_png):
+    from cvplay.discovery_states import query_image
+
+    profile, session, manifest = _prepared(tmp_path, timed=False)
+    images = [("first.png", first_png), ("second.png", second_png)]
+    for name, png in images:
+        (manifest.parent / name).write_bytes(png)
+    manifest.write_text(json.dumps(dict(schema_version=1, source="screenshots",
+        samples=[{"file": name} for name, _ in images])), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-m", "cvplay.discovery_clip", "--profile", str(profile.root), "--session", session,
+         str(manifest)], timeout=15, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    first, second = json.loads(result.stdout)["samples"]
+    assert first["change_from_previous"] is None
+    assert second["change_from_previous"]["frame_changed"]
+    assert second["change_from_previous"]["decoded_rgb_changed"] is None
+    assert [first["candidate"], second["candidate"]] == [
+        query_image(profile.root, session, png) for _, png in images]
+
+
+@pytest.mark.parametrize(("color_type", "pixels"), [
+    # Pillow's RGB conversion saturates both distinct I;16 grayscale samples.
+    (0, [(256,), (257,)]),
+    # Pillow's RGB decoder keeps only the high byte of each RGB sample.
+    (2, [(65534, 0, 0), (65535, 0, 0)]),
+    # Pillow's RGBA decoder sees both alpha values as fully opaque (255).
+    (6, [(65535, 0, 0, 65280), (65535, 0, 0, 65535)]),
+])
+def test_rgb_change_unavailable_for_16_bit_png_without_changing_candidate_lookup(tmp_path, color_type, pixels):
+    from io import BytesIO
+    from struct import pack
+    from zlib import compress
+
+    from PIL import Image
+
+    images = []
+    reduced_pixels = []
+    for pixel in pixels:
+        row = b"\0" + pack(">" + "H" * len(pixel), *pixel) * 20
+        png = b"".join([
+            b"\x89PNG\r\n\x1a\n",
+            _chunk(b"IHDR", pack(">IIBBBBB", 20, 20, 16, color_type, 0, 0, 0)),
+            _chunk(b"IDAT", compress(row * 20)),
+            _chunk(b"IEND", b""),
+        ])
+        with Image.open(BytesIO(png)) as image, image.convert("RGB") as rgb:
+            reduced_pixels.append(rgb.getpixel((0, 0)))
+        images.append(png)
+    assert reduced_pixels[0] == reduced_pixels[1]
+    _assert_encoded_only_transition(tmp_path, *images)
+
+
+@pytest.mark.parametrize("position", ["before-data", "after-data"])
+def test_rgb_change_unavailable_for_duplicate_ihdr_accepted_by_pillow(tmp_path, position):
+    from io import BytesIO
+    from struct import pack
+    from zlib import compress
+
+    from PIL import Image
+
+    header8 = _chunk(b"IHDR", pack(">IIBBBBB", 20, 20, 8, 6, 0, 0, 0))
+    header16 = _chunk(b"IHDR", pack(">IIBBBBB", 20, 20, 16, 6, 0, 0, 0))
+    data8 = _chunk(b"IDAT", compress((b"\0" + bytes((255, 0, 0, 255)) * 20) * 20))
+    # Pixel alpha 65280 is nonopaque in the authoritative second 16-bit header,
+    # but Pillow presents this as alpha 255 after dropping the low byte.
+    data16 = _chunk(b"IDAT", compress((b"\0" + pack(">4H", 65535, 0, 0, 65280) * 20) * 20))
+    end = _chunk(b"IEND", b"")
+    magic = b"\x89PNG\r\n\x1a\n"
+    normal = magic + header8 + data8 + end
+    ambiguous = (magic + header8 + header16 + data16 + end if position == "before-data" else
+                 magic + header8 + data8 + header16 + end)
+    with Image.open(BytesIO(ambiguous)) as image:
+        assert image.getpixel((0, 0)) == (255, 0, 0, 255)
+    _assert_encoded_only_transition(tmp_path, normal, ambiguous)
+
+
+@pytest.mark.parametrize("case", ["over-budget", "late-trns", "trailing-chunk", "bad-terminal-crc"])
+def test_rgb_change_unavailable_when_png_structure_is_not_proven(tmp_path, case):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from cvplay.discovery_states import _comparable_png
+
+    with Image.new("RGB", (20, 20), "red") as red, BytesIO() as raw:
+        red.save(raw, format="PNG")
+        normal = raw.getvalue()
+    if case == "over-budget":
+        metadata = _chunk(b"tEXt", b"Note\0repeat")
+        end = normal[-12:]
+        assert _comparable_png(normal[:-12] + metadata * 4093 + end)
+        ambiguous = normal[:-12] + metadata * 4094 + end
+    elif case == "late-trns":
+        ambiguous = normal[:-12] + _chunk(b"tRNS", b"\0\xff\0\0\0\0") + normal[-12:]
+    elif case == "trailing-chunk":
+        ambiguous = normal + _chunk(b"IHDR", normal[16:29])
+    else:
+        ambiguous = normal[:-1] + bytes((normal[-1] ^ 1,))
+    _assert_encoded_only_transition(tmp_path, normal, ambiguous)
+
+
+def test_rgb_change_ignores_icc_but_respects_palette_transparency(tmp_path):
+    from PIL import Image
+
+    image_cms = pytest.importorskip("PIL.ImageCms")
+    profile, session, manifest = _prepared(tmp_path, timed=False)
+    icc = image_cms.ImageCmsProfile(image_cms.createProfile("sRGB")).tobytes()
+    with Image.new("RGB", (20, 20), "red") as red:
+        red.save(manifest.parent / "rgb.png")
+        red.save(manifest.parent / "icc-tagged.png", icc_profile=icc)
+    with Image.new("P", (20, 20), 0) as red:
+        red.putpalette([255, 0, 0, 0, 255, 0])
+        red.save(manifest.parent / "palette.png", bits=1)
+        # No sample uses the declared transparent palette entry.
+        red.save(manifest.parent / "palette-trns.png", bits=1, transparency=1)
+    names = ("rgb.png", "icc-tagged.png", "palette.png", "palette-trns.png")
+    manifest.write_text(json.dumps(dict(schema_version=1, source="screenshots",
+        samples=[{"file": name} for name in names])), encoding="utf-8")
+    samples = replay_clip(profile.root, session, manifest)["samples"]
+    differences = [sample["change_from_previous"] for sample in samples[1:]]
+    assert all(difference["frame_changed"] and not difference["moved"] for difference in differences)
+    assert [difference["decoded_rgb_changed"] for difference in differences] == [False, False, None]
