@@ -29,3 +29,7 @@ approval is not supplied by the recording schema. Replayed distinct content
 does not establish capture independence, native delivery, game success or
 approval. Compile and verify do not capture, call a model, dispatch input,
 or change policies.
+
+For a later descriptive check against other sessions, pin a separate
+[operator-selected offline cohort](discovery-route-regression.md). The existing
+candidate's `verify` command rechecks its original pins only, not recent data.

@@ -1,6 +1,7 @@
 """Check a pinned discovery route against distinct indexed evidence offline."""
 from argparse import ArgumentParser
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import os
@@ -11,7 +12,7 @@ import stat
 from .discovery_graph import _route_evidence_in_snapshot
 from .discovery_planner import _replay_candidate
 from .discovery_route_receipts import _receipt_from_route
-from .discovery_states import DIGEST, _connect, _evidence
+from .discovery_states import DIGEST, _connect, _evidence, _has_current_receipt
 from .storage import canonical
 
 MAX_RECEIPT_BYTES = 128 * 1024
@@ -40,14 +41,31 @@ def _check_distinct_replay(replayed, traces):
         raise ValueError("Held-out replay has no distinct observed transition content")
 
 
+@dataclass(frozen=True)
+class _CheckedRoute:
+    receipt: dict
+    scope: dict
+    replay: dict
+    route: dict
+    sources: list
+    original_trial: dict
+
+
+@contextmanager
+def _snapshot(root):
+    with closing(_connect(Path(root).resolve())) as db:
+        db.execute("BEGIN")
+        yield db
+
+
 def check_held_out_route(root, data, expected_digest, trial):
     """Replay exact states offline; distinguish input content, not capture lineage."""
-    _, _, report = _checked_route(root, data, expected_digest, trial)
-    return report
+    bound = _pinned_receipt(data, expected_digest, trial)
+    with _snapshot(root) as db:
+        return _checked_route_in_snapshot(db, bound, trial).replay
 
 
-def _checked_route(root, data, expected_digest, trial, *, require_bound_profile=False):
-    """Return checked receipt, indexed scope and offline replay from one snapshot."""
+def _pinned_receipt(data, expected_digest, trial):
     if (type(data) is not bytes or not 1 <= len(data) <= MAX_RECEIPT_BYTES or
             type(expected_digest) is not str or not DIGEST.fullmatch(expected_digest)):
         raise ValueError("Expected bounded route receipt and its pinned SHA-256")
@@ -61,34 +79,37 @@ def _checked_route(root, data, expected_digest, trial, *, require_bound_profile=
         raise ValueError("Invalid route receipt") from exc
     if trial in sessions:
         raise ValueError("Held-out session is a pinned route source")
+    return data, expected_digest, payload, sessions, start, goal, limit
 
-    with closing(_connect(Path(root).resolve())) as db:
-        db.execute("BEGIN")
-        candidate, sources, traces = _route_evidence_in_snapshot(db, sessions, start, goal, limit)
-        if _receipt_from_route(candidate, sources, start, goal, limit).data != data:
-            raise ValueError("Route receipt no longer matches the indexed evidence")
-        raw = _evidence(db, trial)
-        digest = sha256(raw.encode()).hexdigest()
-        if db.execute("SELECT evidence FROM discovery_state_session_v1 WHERE session=?", (trial,)).fetchone() != (digest,):
-            raise ValueError("Held-out recording is not indexed on its current evidence")
-        if digest in {source["evidence_sha256"] for source in sources}:
-            raise ValueError("Held-out recording duplicates pinned route evidence")
-        body = json.loads(raw)
-        if require_bound_profile:
-            binding = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
-            if binding != (body["scope"]["environment"],):
-                raise ValueError("Profile binding does not match the candidate route scope")
-        report = _replay_candidate(candidate, body, trial, start)
-        if report["status"] != "complete":
-            raise ValueError(f"Held-out offline replay did not complete: {report['reason'] or report['status']}")
-        _check_distinct_replay(body["actions"][:report["verified"]], traces)
+
+def _checked_route_in_snapshot(db, bound, trial, *, require_bound_profile=False):
+    """Check receipt, source evidence and the original replay in the caller's snapshot."""
+    data, expected_digest, payload, sessions, start, goal, limit = bound
+    candidate, sources, traces = _route_evidence_in_snapshot(db, sessions, start, goal, limit)
+    if _receipt_from_route(candidate, sources, start, goal, limit).data != data:
+        raise ValueError("Route receipt no longer matches the indexed evidence")
+    raw = _evidence(db, trial)
+    digest = sha256(raw.encode()).hexdigest()
+    if not _has_current_receipt(db, trial, digest):
+        raise ValueError("Held-out recording is not indexed on its current evidence")
+    if digest in {source["evidence_sha256"] for source in sources}:
+        raise ValueError("Held-out recording duplicates pinned route evidence")
+    body = json.loads(raw)
+    if require_bound_profile:
+        binding = db.execute("SELECT value FROM metadata WHERE key='environment'").fetchone()
+        if binding != (body["scope"]["environment"],):
+            raise ValueError("Profile binding does not match the candidate route scope")
+    report = _replay_candidate(candidate, body, trial, start)
+    if report["status"] != "complete":
+        raise ValueError(f"Held-out offline replay did not complete: {report['reason'] or report['status']}")
+    _check_distinct_replay(body["actions"][:report["verified"]], traces)
     replay = dict(schema_version=1, format="discovery-route-offline-replay-v1",
-                route_receipt_sha256=expected_digest, trial=trial,
-                trial_evidence_sha256=digest, replayed_transitions=report["verified"],
-                source_check="distinct_indexed_evidence_and_unseen_frame_digest",
-                authority="descriptive_only", capture_independence_verified=False,
-                verified_delivery=False, approved_for_play=False)
-    return payload, body["scope"], replay
+                  route_receipt_sha256=expected_digest, trial=trial,
+                  trial_evidence_sha256=digest, replayed_transitions=report["verified"],
+                  source_check="distinct_indexed_evidence_and_unseen_frame_digest",
+                  authority="descriptive_only", capture_independence_verified=False,
+                  verified_delivery=False, approved_for_play=False)
+    return _CheckedRoute(payload, body["scope"], replay, candidate, traces, body)
 
 
 def _read_local_artifact(path, max_bytes):

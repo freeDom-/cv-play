@@ -8,7 +8,8 @@ import sqlite3
 
 from .capture_region import validate_region
 from .discovery_evidence import GAME, _capabilities
-from .discovery_route_holdout import _checked_route, _read_local_artifact, _read_receipt
+from .discovery_route_holdout import (_checked_route_in_snapshot, _pinned_receipt,
+                                       _read_local_artifact, _read_receipt, _snapshot)
 from .discovery_states import DIGEST, VERSION, _hash
 from .native_backend import NATIVE_ENVIRONMENTS
 from .storage import canonical
@@ -57,8 +58,14 @@ def _check_scope(scope, expected):
 def compile_candidate_route(root, receipt, *, receipt_sha256, expected_scope_sha256, trial):
     """Rebuild the pinned route and replay it, then freeze only checked evidence."""
     _pin(expected_scope_sha256, "discovery scope")
-    route, scope, replay = _checked_route(root, receipt, receipt_sha256, trial,
-                                           require_bound_profile=True)
+    bound = _pinned_receipt(receipt, receipt_sha256, trial)
+    with _snapshot(root) as db:
+        checked = _checked_route_in_snapshot(db, bound, trial, require_bound_profile=True)
+        return _compile_checked(checked, expected_scope_sha256)
+
+
+def _compile_checked(checked, expected_scope_sha256):
+    route, scope, replay = checked.receipt, checked.scope, checked.replay
     _check_scope(scope, expected_scope_sha256)
     # The receipt is re-derived byte-for-byte before replay. RouteGuard has
     # already checked allowed action shapes and exact contextual postconditions.
@@ -78,6 +85,13 @@ def compile_candidate_route(root, receipt, *, receipt_sha256, expected_scope_sha
 
 def verify_candidate_route(root, data, *, expected_digest, expected_scope_sha256):
     """Authenticate candidate bytes and independently rederive current evidence."""
+    bound, trial = _candidate_inputs(data, expected_digest, expected_scope_sha256)
+    with _snapshot(root) as db:
+        expected, _ = _verify_candidate_in_snapshot(db, data, bound, trial, expected_scope_sha256)
+        return expected
+
+
+def _candidate_inputs(data, expected_digest, expected_scope_sha256):
     _pin(expected_digest, "candidate route")
     if type(data) is not bytes or not 1 <= len(data) <= MAX_BYTES:
         raise ValueError("Invalid candidate route size")
@@ -93,11 +107,16 @@ def verify_candidate_route(root, data, *, expected_digest, expected_scope_sha256
         receipt_sha256, trial = replay["route_receipt_sha256"], replay["trial"]
     except (TypeError, KeyError, RecursionError) as exc:
         raise ValueError("Invalid candidate route") from exc
-    expected = compile_candidate_route(root, receipt, receipt_sha256=receipt_sha256,
-                                       expected_scope_sha256=expected_scope_sha256, trial=trial)
+    _pin(expected_scope_sha256, "discovery scope")
+    return _pinned_receipt(receipt, receipt_sha256, trial), trial
+
+
+def _verify_candidate_in_snapshot(db, data, bound, trial, expected_scope_sha256):
+    checked = _checked_route_in_snapshot(db, bound, trial, require_bound_profile=True)
+    expected = _compile_checked(checked, expected_scope_sha256)
     if expected.data != data:
         raise ValueError("Candidate route differs from checked evidence")
-    return expected
+    return expected, checked
 
 
 def main(argv=None):
@@ -126,8 +145,10 @@ def main(argv=None):
                 expected_digest=args.candidate_sha256, expected_scope_sha256=args.scope_sha256)
             print(canonical(dict(candidate_sha256=candidate.digest, offline_evidence_matches=True,
                                  executable=False, approved_for_play=False)))
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        parser.error(str(exc))
+    except (OSError, sqlite3.Error):
+        parser.error("Could not read the pinned route inputs or discovery database")
+    except (ValueError, TypeError, KeyError, StopIteration, RecursionError, OverflowError):
+        parser.error("Pinned route inputs or discovery evidence are invalid")
 
 
 if __name__ == "__main__":

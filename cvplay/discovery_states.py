@@ -125,6 +125,14 @@ def _evidence(db, session):
     return row[0]
 
 
+def _has_current_receipt(db, session, digest):
+    """Match the exact index marker in SQLite without returning its stored value."""
+    return db.execute("""SELECT 1 FROM discovery_state_session_v1
+        WHERE session=? AND typeof(evidence)='text'
+          AND length(CAST(evidence AS BLOB))=64 AND evidence COLLATE BINARY=?""",
+        (session, digest)).fetchone() is not None
+
+
 def _contexts(body):
     """Attach the preceding action and observation to each frame reference."""
     initial = body["initial"]["sha256"]
@@ -168,14 +176,14 @@ def index_session(root, session):
         if prior and prior[0] != digest:
             raise ValueError("Indexed evidence changed; rebuild the index")
         if prior:
-            return dict(status="already_indexed", scope=scope, inserted=0)
+            return dict(status="already_indexed", scope=scope, inserted=0, evidence_sha256=digest)
         before = db.total_changes
         _insert(db, rows)
         inserted = db.total_changes - before
         if db.execute("SELECT COUNT(*) FROM discovery_state_v1").fetchone()[0] > MAX_STATES:
             raise ValueError("Discovery state capacity reached; nothing was evicted")
         db.execute("INSERT INTO discovery_state_session_v1 VALUES (?,?)", (session, digest))
-    return dict(status="indexed", scope=scope, inserted=inserted)
+    return dict(status="indexed", scope=scope, inserted=inserted, evidence_sha256=digest)
 
 
 def _query_scope(db, session):
