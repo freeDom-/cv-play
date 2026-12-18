@@ -51,3 +51,6 @@ distinct references, not private recordings or visible goals. Native
 qualification always remains false; an operator must independently verify the
 recordings, observed outcomes, permissions, and stop behavior. Do not publish
 raw screenshots, game saves, personal data or secrets.
+
+For a strict read-only comparison from completed Roguelike native Explore
+recordings, use [the paired evidence collector](native-paired-evidence.md).
