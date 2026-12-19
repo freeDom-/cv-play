@@ -66,6 +66,16 @@ A failed filesystem write latches the recording as unusable. New PNGs are publis
 cv-play --profile .cv-play-app/profiles/PROFILE discovery-state-audit
 ```
 
+Add `--check-rebuild-order` to check whether *some* first-writer session order
+could produce the current representative owners from the indexed receipt
+contexts. A precedence cycle rules out such an order even when each owner is
+valid for its own key. The report does not output a rebuild order. If the
+structural audit has issues or no indexed receipts, feasibility is unavailable.
+A feasible result does not verify original chronology, record origin, raw
+files, or whether the index can be restored. Unindexed imports are not part
+of the check. It does not change index data, repair it or authorize deletion.
+
+
 This offline command reads one bounded SQLite snapshot of the existing profile.
 It compares saved index keys and their representative session/ordinal with
 the current pinned imports. A missing, extra or malformed index row isn't a

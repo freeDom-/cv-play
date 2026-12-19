@@ -647,7 +647,9 @@ def _main(argv=None):
     discovery_import.add_argument("--game", required=True, help="Local per-game discovery identifier")
     state_index = sub.add_parser("discovery-state-index", help="Index visual states from imported evidence")
     state_index.add_argument("session")
-    sub.add_parser("discovery-state-audit", help="Check discovery index structure without repairing it")
+    state_audit = sub.add_parser("discovery-state-audit", help="Check discovery index structure without repairing it")
+    state_audit.add_argument("--check-rebuild-order", action="store_true",
+                             help="Check if current indexed owners could coexist under a first-writer order")
     state_query = sub.add_parser("discovery-state-query", help="Query scoped local visual-state candidates")
     state_query.add_argument("session")
     state_query.add_argument("png", type=Path)
@@ -1722,7 +1724,11 @@ def _main(argv=None):
         if default_profile:
             parser.error("Specify the existing --profile for discovery state audit")
         try:
-            print(json.dumps(audit_state_index(args.profile), indent=2))
+            if args.check_rebuild_order:
+                report = audit_state_index(args.profile, check_rebuild_order=True)
+            else:
+                report = audit_state_index(args.profile)
+            print(json.dumps(report, indent=2))
         except sqlite3.Error:
             parser.error("Cannot audit discovery state index: unreadable or oversized SQLite data")
         except (OSError, ValueError) as exc:
