@@ -132,6 +132,8 @@ def _main(argv=None):
     learn_live.add_argument("--seconds",type=int,default=60)
     learn_live.add_argument("--episodes",type=int,default=4)
     learn_live.add_argument("--max-actions",type=int,default=64)
+    learn_live.add_argument("--moving-domain", choices=("moving-appearance-v1",))
+    learn_live.add_argument("--moving-appearance", choices=("stock", "sand"))
     evaluate_live=sub.add_parser("evaluate-live-offline",help="Paired frozen holdout evaluation of committed relative learning")
     evaluate_live.add_argument("--game",required=True)
     evaluate_live.add_argument("--variant",choices=("relative-v1","mixed-v2"),default="relative-v1")
@@ -143,11 +145,14 @@ def _main(argv=None):
         description="Stop all other processes using the profile before exporting; concurrent writers are unsupported.",
     )
     frozen_export.add_argument("--output", type=Path, required=True)
+    frozen_export.add_argument("--moving-domain", choices=("moving-appearance-v1",))
     frozen_play = sub.add_parser("play-moving-frozen-offline", help="Explicit pinned frozen Play of the owned MovingPuzzle simulator")
     frozen_play.add_argument("--snapshot", type=Path, required=True)
     frozen_play.add_argument("--expected-sha256", required=True)
     frozen_play.add_argument("--seed", type=int, default=720000000)
     frozen_play.add_argument("--authorize", action="store_true", required=True)
+    frozen_play.add_argument("--moving-domain", choices=("moving-appearance-v1",))
+    frozen_play.add_argument("--moving-appearance", choices=("stock", "sand"))
     explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on supported native desktops")
     explore_live.add_argument("--hwnd","--target",dest="hwnd",type=int,required=True)
     explore_live.add_argument("--backend",choices=("windows","linux-x11"),default="windows")
@@ -995,20 +1000,23 @@ def _main(argv=None):
         from hashlib import sha256
         from .frozen_mixed_play import export_snapshot, play, publish_snapshot
         is_default = args.profile == Path(".cv-play/demo")
+        scoped = args.moving_domain is not None or getattr(args, "moving_appearance", None) is not None
         try:
             if args.command == "freeze-moving-offline":
                 if is_default:
                     parser.error("Separate offline learning profile required")
-                data = export_snapshot(args.profile)
+                data = export_snapshot(args.profile, moving_domain=args.moving_domain) if scoped else export_snapshot(args.profile)
                 publish_snapshot(args.output, data)
-                print(json.dumps(dict(sha256=sha256(data).hexdigest(), bytes=len(data), approval=False)))
+                extra = dict(moving_domain=args.moving_domain, coverage=json.loads(data)["coverage"]) if scoped else {}
+                print(json.dumps(dict(sha256=sha256(data).hexdigest(), bytes=len(data), approval=False, **extra)))
             else:
                 if not is_default:
                     parser.error("Frozen Play takes a pinned snapshot, not a profile")
-                report = play(args.snapshot, args.expected_sha256, authorize=args.authorize, seed=args.seed)
+                extra = dict(moving_domain=args.moving_domain, moving_appearance=args.moving_appearance) if scoped else {}
+                report = play(args.snapshot, args.expected_sha256, authorize=args.authorize, seed=args.seed, **extra)
                 print(json.dumps(report, indent=2))
         except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
-            parser.error(str(exc))
+            parser.error("Invalid Moving appearance ledger database" if scoped and isinstance(exc, sqlite3.Error) else str(exc))
         return
     game = getattr(args, "game", None)
     default_profile = args.profile.resolve() == Path(".cv-play/demo").resolve()
@@ -1094,12 +1102,25 @@ def _main(argv=None):
         print(json.dumps(report,indent=2))
         return
     if args.command == "learn-live-offline":
+        import sqlite3
         from .live_learning_run import run
         if default_profile:
             parser.error("Separate offline learning profile required")
+        scoped = args.moving_domain is not None or args.moving_appearance is not None
         try:
+            extra = {}
+            if scoped:
+                from .moving_appearance_scope import selection
+                selection(args.moving_domain, args.moving_appearance)
+                if args.game != "moving" or args.variant != "mixed-v2":
+                    parser.error("Appearance learning is restricted to the owned Moving mixed CLI")
+                extra = dict(moving_domain=args.moving_domain, moving_appearance=args.moving_appearance)
             report=run(Profile(args.profile),args.game,authorize=args.authorize,authorize_learning=args.authorize_learning,
-                       seconds=args.seconds,episodes=args.episodes,actions=args.max_actions,variant=args.variant)
+                       seconds=args.seconds,episodes=args.episodes,actions=args.max_actions,variant=args.variant,**extra)
+        except sqlite3.Error:
+            if not scoped:
+                raise
+            parser.error("Invalid Moving appearance ledger database")
         except (ValueError,RuntimeError,OSError) as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))

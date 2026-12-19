@@ -13,7 +13,8 @@ from .live_storage_admission import batch_boundary
 
 
 def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episodes=4,actions=64,
-        cancelled=None,preview=None,progress=None,workflow="cli",admission=None,initial_seed=None,variant="relative-v1"):
+        cancelled=None,preview=None,progress=None,workflow="cli",admission=None,initial_seed=None,variant="relative-v1",
+        moving_domain=None,moving_appearance=None):
     if authorize is not True or authorize_learning is not True:
         raise ValueError("Explicit offline learning authorization required")
     validate_limits(seconds,episodes,actions)
@@ -23,17 +24,30 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
     if any(fn is not None and not callable(fn) for fn in (cancelled,preview,progress,admission)):
         raise ValueError("Invalid live learning callbacks")
     factory=factories[game]
+    scoped = moving_domain is not None or moving_appearance is not None
+    if scoped:
+        from .moving import MovingPuzzle
+        from .moving_appearance_scope import selection
+        selection(moving_domain,moving_appearance)
+        if game!="moving" or variant!="mixed-v2" or workflow!="cli" or factory is not MovingPuzzle:
+            raise ValueError("Appearance learning is restricted to the owned Moving mixed CLI")
     caps=capabilities_for(factory)
     root=Path(profile.root)
     if any(p.is_symlink() for p in (root,root/"sessions",root/"knowledge.sqlite3",
                                      root/"knowledge.sqlite3-wal",root/"knowledge.sqlite3-shm")):
         raise ValueError("Live learning requires local profile files")
-    ledger=LearningLedger(profile,game,caps,variant=variant,workflow=workflow)
+    ledger=LearningLedger(profile,game,caps,variant=variant,workflow=workflow,
+                          **(dict(moving_domain=moving_domain) if scoped else {}))
     before=ledger.summary()
     start=time.monotonic()
     deadline=start+seconds
-    first_seed=ledger.reserve(episodes,initial_seed=initial_seed)
-    batch=uuid.uuid4().hex
+    if scoped:
+        batch=uuid.uuid4().hex
+        first_seed=ledger.reserve(episodes,initial_seed=initial_seed,batch=batch,appearance=moving_appearance)
+    else:
+        first_seed=ledger.reserve(episodes,initial_seed=initial_seed)
+        batch=uuid.uuid4().hex
+    domain_report=dict(moving_domain=moving_domain,moving_appearance=moving_appearance) if scoped else {}
     reports=[]
     total=0
     latched=False
@@ -65,12 +79,13 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
         policy=ledger.learner()
         metadata=context(environment=game,workflow=workflow,mode="learn",network_authorized=False)
         metadata.update(batch_id=batch,episode=index+1,seed=seed,learning_authorized=True,learning_variant=variant)
+        metadata.update(domain_report)
         recording=Recording(root,terminal_reserve=8192)
         env=None
         handed_off=False
         try:
             recording.event("session_context",**metadata)
-            env=factory()
+            env=factory(appearance=moving_appearance) if scoped else factory()
             if type(env) is not factory or capabilities_for(env)!=caps:
                 raise ValueError("Live learning environment capability scope differs")
             env.reset(seed)
@@ -101,7 +116,7 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
                 return dict(game=game,batch_id=batch,episodes=reports,actions=None,
                             completed_actions=total,stop="interrupted recording",learning_variant=variant,
                             incomplete_session=recording.id,learning_before=before,learning_after=ledger.summary(),
-                            recording_complete=False,automatic_promotion=False)
+                            recording_complete=False,automatic_promotion=False,**domain_report)
             raise
         total+=report["actions"]
         # The in-memory learner only stages evidence. Never persist an uncertain
@@ -109,7 +124,11 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
         committed=False
         if report["actions"] and not policy.unknown and report["stop"]!="cancelled" and not cancellation_requested():
             try:
-                ledger.commit(recording.id,seed,policy,report,cancelled=cancellation_requested)
+                if scoped:
+                    ledger.commit(recording.id,seed,policy,report,cancelled=cancellation_requested,
+                                  appearance=moving_appearance,batch=batch,ordinal=index+1)
+                else:
+                    ledger.commit(recording.id,seed,policy,report,cancelled=cancellation_requested)
                 committed=True
             except InterruptedError:
                 latched=True
@@ -136,4 +155,4 @@ def run(profile,game,*,authorize=False,authorize_learning=False,seconds=60,episo
     return dict(game=game,batch_id=batch,episodes=reports,actions=total,stop=stop,learning_variant=variant,
                 learning_before=before,learning_after=ledger.summary(),recording_complete=True,
                 automatic_promotion=False,holdout_evaluated=False,network_authorized=False,
-                http_requests=0,native_desktop=False,elapsed_seconds=time.monotonic()-start)
+                http_requests=0,native_desktop=False,elapsed_seconds=time.monotonic()-start,**domain_report)

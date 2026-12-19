@@ -257,7 +257,7 @@ class RegionLearner:
 
 class LearningLedger:
     """Append-only episode transactions, separate from reviewed skill versions."""
-    def __init__(self,profile,game,caps,*,read_only=False,variant="relative-v1",workflow="cli"):
+    def __init__(self,profile,game,caps,*,read_only=False,variant="relative-v1",workflow="cli",moving_domain=None):
         self.policy_name=policy_name(variant)
         self.variant=variant
         from .actions import capabilities_for
@@ -270,12 +270,25 @@ class LearningLedger:
             raise ValueError("Live learning requires a registered offline pointer game")
         if type(read_only) is not bool:
             raise ValueError("Invalid live learning access mode")
-        profile.check_environment(game)
+        self.appearance = None
+        if moving_domain is not None:
+            from . import moving_appearance_scope
+            from .moving import APPEARANCE_DOMAIN, MovingPuzzle
+            if (moving_domain != APPEARANCE_DOMAIN or game != "moving" or variant != "mixed-v2"
+                    or workflow != "cli" or factory is not MovingPuzzle or caps != moving_appearance_scope.CAPS):
+                raise ValueError("Appearance learning is restricted to the owned Moving mixed CLI")
+            self.appearance = moving_appearance_scope
+        else:
+            profile.check_environment(game)
+            if not read_only:
+                profile.bind_environment(game)
         self.read_only=read_only
-        if not read_only:
-            profile.bind_environment(game)
         self.profile,self.game,self.caps=profile,game,caps
-        self.scope=canonical(dict(version=1 if variant=="relative-v1" else 2,game=game,capabilities=caps.describe()))
+        self.scope=(self.appearance.SCOPE if self.appearance else
+                    canonical(dict(version=1 if variant=="relative-v1" else 2,game=game,capabilities=caps.describe())))
+        if self.appearance:
+            with closing(profile.connect()) as db,db:
+                self.appearance.initialize(db, read_only=read_only)
         if read_only:
             return
         with closing(profile.connect()) as db,db:
@@ -292,7 +305,7 @@ class LearningLedger:
                     scope TEXT PRIMARY KEY, next_seed INTEGER NOT NULL);
             """)
 
-    def reserve(self,count,*,initial_seed=None):
+    def reserve(self,count,*,initial_seed=None,batch=None,appearance=None):
         if self.read_only:
             raise ValueError("Frozen learning ledger is read-only")
         if type(count) is not int or not 1<=count<=8:
@@ -303,6 +316,8 @@ class LearningLedger:
             raise ValueError("Invalid independent learning seed start")
         with closing(self.profile.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
+            if self.appearance:
+                return self.appearance.reserve(db,count,initial_seed,batch,appearance)
             row=db.execute("SELECT next_seed FROM live_learning_cursor WHERE scope=?",(self.scope,)).fetchone()
             if initial_seed is not None and (row is not None or db.execute(
                     "SELECT 1 FROM live_learning_episodes WHERE scope=? LIMIT 1",(self.scope,)).fetchone()):
@@ -317,6 +332,8 @@ class LearningLedger:
         with closing(self.profile.connect()) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
+            if self.appearance:
+                return self.appearance.snapshot(db)[:2]
             return _snapshot(db,self.scope,self.caps,self.variant)
 
     def rows(self):
@@ -325,6 +342,10 @@ class LearningLedger:
     def training_frames(self):
         with closing(self.profile.connect()) as db:
             db.execute("PRAGMA query_only=ON")
+            if self.appearance:
+                db.execute("BEGIN")
+                records=self.appearance.snapshot(db,frames=True)[3]
+                return frozenset(h for h,step in records if step==0),frozenset(h for h,step in records)
             rows=db.execute("""SELECT t.before_hash,t.step FROM live_learning_trials t
                 JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?
                 ORDER BY e.seed,t.step LIMIT ?""",(self.scope,MAX_TRIALS+1)).fetchall()
@@ -338,7 +359,7 @@ class LearningLedger:
     def summary(self):
         return self.snapshot()[1]
 
-    def commit(self,session,seed,policy,report,*,cancelled=None):
+    def commit(self,session,seed,policy,report,*,cancelled=None,appearance=None,batch=None,ordinal=None):
         """Only called by the registered offline runner after a complete log.
 
         Verify the recorded action/result sequence and frame hashes against the
@@ -358,6 +379,13 @@ class LearningLedger:
                 or not policy.pending or len(policy.pending)!=policy.actions
                 or report.get("actions")!=policy.actions or report.get("stop") in ("cancelled","error","interrupted")):
             raise ValueError("Incomplete or unqualified live learning episode")
+        if self.appearance:
+            from .moving import APPEARANCES, APPEARANCE_DOMAIN, frame_has_appearance
+            if (type(appearance) is not str or appearance not in APPEARANCES
+                    or type(batch) is not str or not SESSION.fullmatch(batch)
+                    or type(ordinal) is not int or not 1<=ordinal<=8
+                    or not self.appearance.LOW_SEED<=seed<self.appearance.END_SEED):
+                raise ValueError("Invalid Moving appearance commit scope")
         path=self.profile.root/"sessions"/session
         events=[json.loads(line) for line in _read(path/"events.jsonl",MAX_LOG_BYTES).splitlines()]
         contexts=[e for e in events if e.get("event")=="session_context"]
@@ -373,6 +401,11 @@ class LearningLedger:
                 or events[-1].get("steps")!=policy.actions or events[-1].get("reward")!=sum(r[6] for r in policy.pending)
                 or events[-1].get("terminal") is not bool(policy.pending[-1][-1]) or events[-1].get("stop")!=report.get("stop")):
             raise ValueError("Live learning recording is incomplete")
+        if self.appearance and (
+                contexts[0].get("moving_domain")!=APPEARANCE_DOMAIN or contexts[0].get("moving_appearance")!=appearance
+                or contexts[0].get("batch_id")!=batch or type(contexts[0].get("episode")) is not int
+                or contexts[0].get("episode")!=ordinal):
+            raise ValueError("Recorded Moving appearance reservation differs")
         initial=[e for e in events if e.get("event")=="initial_observation"]
         if len(initial)!=1 or initial[0].get("terminal") is not False:
             raise ValueError("Invalid live learning initial observation")
@@ -398,7 +431,11 @@ class LearningLedger:
             observed_context,pool,_=verifier.proposal_pool(obs)
             if observed_context!=context or dict(pool).get(rule)!=action or req.get("action")!=action_dict(action):
                 raise ValueError("Live learning rule differs from recorded visual action")
-            _frame(path,res.get("after"),after)
+            after_frame=_frame(path,res.get("after"),after)
+            if self.appearance:
+                self.appearance.check_context(observed_context,appearance)
+                if not all(frame_has_appearance(data,appearance) for data in (frame,after_frame)):
+                    raise ValueError("Recorded frame differs from the named Moving appearance")
             if verifier.causal is not None:
                 verifier.causal.advance(action,reward,self.caps)
             if i and before!=policy.pending[i-1][2]:
@@ -406,22 +443,29 @@ class LearningLedger:
         with closing(self.profile.connect()) as db,db:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
-            cursor=db.execute("SELECT next_seed FROM live_learning_cursor WHERE scope=?",(self.scope,)).fetchone()
-            if cursor is None or seed>=cursor[0]:
-                raise ValueError("Live learning seed was not reserved")
-            if db.execute("SELECT 1 FROM live_learning_episodes WHERE session=? OR (scope=? AND seed=?)",(session,self.scope,seed)).fetchone():
-                raise ValueError("Live learning episode already committed")
-            existing=db.execute("""SELECT COUNT(*),COUNT(DISTINCT t.context) FROM live_learning_trials t
-                JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?""",(self.scope,)).fetchone()
-            contexts={r[0] for r in db.execute("""SELECT DISTINCT t.context FROM live_learning_trials t
-                JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?""",(self.scope,))}
-            if existing[0]+len(policy.pending)>MAX_TRIALS or len(contexts|{r[3] for r in policy.pending})>MAX_CONTEXTS:
-                raise ValueError("Live learning capacity exceeded")
+            if self.appearance:
+                self.appearance.bind(db)
+            else:
+                cursor=db.execute("SELECT next_seed FROM live_learning_cursor WHERE scope=?",(self.scope,)).fetchone()
+                if cursor is None or seed>=cursor[0]:
+                    raise ValueError("Live learning seed was not reserved")
+                if db.execute("SELECT 1 FROM live_learning_episodes WHERE session=? OR (scope=? AND seed=?)",(session,self.scope,seed)).fetchone():
+                    raise ValueError("Live learning episode already committed")
+                existing=db.execute("""SELECT COUNT(*),COUNT(DISTINCT t.context) FROM live_learning_trials t
+                    JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?""",(self.scope,)).fetchone()
+                contexts={r[0] for r in db.execute("""SELECT DISTINCT t.context FROM live_learning_trials t
+                    JOIN live_learning_episodes e ON e.session=t.session WHERE e.scope=?""",(self.scope,))}
+                if existing[0]+len(policy.pending)>MAX_TRIALS or len(contexts|{r[3] for r in policy.pending})>MAX_CONTEXTS:
+                    raise ValueError("Live learning capacity exceeded")
             if cancelled is not None and cancelled():
                 raise InterruptedError("Offline learning cancelled before evidence commit")
             db.execute("INSERT INTO live_learning_episodes VALUES (?,?,?,?)",(self.scope,session,seed,policy.actions))
             db.executemany("INSERT INTO live_learning_trials VALUES (?,?,?,?,?,?,?,?,?)",[(session,*r) for r in policy.pending])
-            _,summary=_snapshot(db,self.scope,self.caps,self.variant)
+            if self.appearance:
+                self.appearance.consume(db,seed,batch,ordinal,appearance,session)
+                summary=self.appearance.snapshot(db)[1]
+            else:
+                _,summary=_snapshot(db,self.scope,self.caps,self.variant)
         return summary
 
 
