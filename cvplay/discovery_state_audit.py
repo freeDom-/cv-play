@@ -1,4 +1,5 @@
 """Audit discovery-index structure against pinned imports, without reading recordings."""
+from collections import deque
 from contextlib import closing
 from hashlib import sha256
 import json
@@ -99,7 +100,39 @@ def _band_index_issues(db):
     return missing, malformed
 
 
-def _audit(db):
+def _first_writer_feasibility(precedes, status, pinned):
+    """Check existence of a first-writer order over the audited contexts only."""
+    feasible = None
+    count = None
+    reason = "structural_issues" if status == "inconsistent" else "no_indexed_receipts"
+    if status == "structurally_consistent":
+        # At most MAX_IMPORTS sessions and MAX_IMPORTS*(MAX_IMPORTS-1) unique
+        # edges. Only sessions incident on a constraint enter this graph; isolated
+        # indexed receipts can occur anywhere without affecting feasibility.
+        indegree = {}
+        count = 0
+        for first, later in precedes.items():
+            indegree.setdefault(first, 0)
+            count += len(later)
+            for session in later:
+                indegree[session] = indegree.get(session, 0) + 1
+        pending = deque(session for session, degree in indegree.items() if not degree)
+        visited = 0
+        while pending:
+            first = pending.popleft()
+            visited += 1
+            for session in precedes.get(first, ()):
+                indegree[session] -= 1
+                if indegree[session] == 0:
+                    pending.append(session)
+        feasible = visited == len(indegree)
+        reason = "no_precedence_cycle" if feasible else "precedence_cycle"
+    return dict(feasible=feasible, reason=reason, indexed_receipts=pinned,
+                distinct_precedence_constraints=count, scope="current_indexed_receipt_contexts_only",
+                original_order_verified=False, record_origin_verified=False, raw_recordings_checked=False)
+
+
+def _audit(db, *, check_rebuild_order=False):
     known = {row[0] for row in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN (?,?,?)",
         (IMPORTS, RECEIPTS, STATES))}
@@ -176,6 +209,7 @@ def _audit(db):
     report["keys_with_multiple_sources"] = sum(len(owners) > 1 for owners in expected.values())
 
     seen = set()
+    precedes = {} if check_rebuild_order else None
     if STATES in known:
         issues["missing_band_indexes"], issues["malformed_band_indexes"] = _band_index_issues(db)
         identity = ",".join(_bounded_text(column, 64) for column in ("scope", "exact", "context"))
@@ -197,15 +231,23 @@ def _audit(db):
                 seen.add(key)
                 if session not in owners or ordinal != owners[session]:
                     issues["invalid_representatives"] += 1
+                elif precedes is not None and len(owners) > 1:
+                    # Each key is visited once, and owners already folds repeats
+                    # within a session to its checked first ordinal. A persisted
+                    # owner must have written the key before every other owner.
+                    # Total membership visits are bounded by MAX_REFERENCES.
+                    precedes.setdefault(session, set()).update(other for other in owners if other != session)
             if rgb_valid != 1 or not _token(SIGNATURE, sig) or bands != _bands(int(sig, 16)):
                 issues["malformed_features"] += 1
     issues["missing_keys"] = len(expected) - len(seen)
     status = ("inconsistent" if any(issues.values()) else
               "structurally_consistent" if report["pinned_sessions"] else "not_indexed")
+    if precedes is not None:
+        report["first_writer_order"] = _first_writer_feasibility(precedes, status, report["pinned_sessions"])
     return dict(report, status=status, issues=issues)
 
 
-def audit_state_index(root):
+def audit_state_index(root, *, check_rebuild_order=False):
     """Read one bounded snapshot. Never repairs data or reassigns provenance."""
     with closing(_connect(Path(root).resolve())) as db:
         # Remaining textual fields are constrained identifiers or schema tokens.
@@ -218,4 +260,4 @@ def audit_state_index(root):
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
-        return _audit(db)
+        return _audit(db, check_rebuild_order=check_rebuild_order)
