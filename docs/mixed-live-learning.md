@@ -64,3 +64,35 @@ tests relocation and short action context in a familiar synthetic game, not
 new visual vocabularies or unfamiliar games. The fixture is restricted to the
 explicit mixed-v2 offline CLI; it is not a dashboard game, a reviewed Play
 catalog, or a native input qualification. No evidence is promoted.
+
+## Pinned frozen Play pilot: the owned MovingPuzzle simulator
+
+Train the ordinary offline fixture with `learn-live-offline --game moving
+--variant mixed-v2` first. Once its ledger has qualified evidence, use a
+separate export and Play invocation:
+
+```bash
+cv-play --profile data/moving-mixed freeze-moving-offline --output moving-snapshot.json
+cv-play play-moving-frozen-offline --snapshot moving-snapshot.json --expected-sha256 REVIEWED_SHA256 --seed 720000000 --authorize
+```
+
+Save the reported SHA-256 separately and provide the pin you intend to run.
+Export does not approve or promote anything. Use a trusted local profile
+after closing all other cv-play processes that use it; do not export while
+another writer can access it. This pilot accepts a quiescent standard UTF-8
+ledger without SQLite WAL, SHM, or journal sidecars and does not create them.
+File metadata checks help detect changes but are not a concurrent snapshot.
+Export validates bounded committed rows, not their physical provenance or the
+original screenshots. Choose a new output name on a local filesystem that
+supports hard links: export publishes the complete snapshot without replacing
+an existing name and does not print a pin on failure.
+
+Play validates the pinned file, exact game, visual/context encoder, capture
+size, and allowed inputs before constructing the simulator. It does not open a
+profile, load a model, or use a network endpoint. It abstains on an unqualified
+context and refuses a file with multiple qualified actions for one context.
+The run uses disposable recording files and does not update training evidence.
+The bounded action context still uses numeric outcomes from the trusted game
+simulator. This is click+drag playback on one repo-owned fixture, including
+relocated layouts, not keyboard/modal qualification, screenshot-only native
+Play, a reviewed catalog, or a new dashboard mode.

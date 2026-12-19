@@ -138,6 +138,16 @@ def _main(argv=None):
     evaluate_live.add_argument("--authorize",action="store_true",required=True)
     evaluate_live.add_argument("--episodes",type=int,default=8)
     evaluate_live.add_argument("--steps",type=int,default=32)
+    frozen_export = sub.add_parser(
+        "freeze-moving-offline", help="Export a quiescent mixed-v2 MovingPuzzle ledger",
+        description="Stop all other processes using the profile before exporting; concurrent writers are unsupported.",
+    )
+    frozen_export.add_argument("--output", type=Path, required=True)
+    frozen_play = sub.add_parser("play-moving-frozen-offline", help="Explicit pinned frozen Play of the owned MovingPuzzle simulator")
+    frozen_play.add_argument("--snapshot", type=Path, required=True)
+    frozen_play.add_argument("--expected-sha256", required=True)
+    frozen_play.add_argument("--seed", type=int, default=720000000)
+    frozen_play.add_argument("--authorize", action="store_true", required=True)
     explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on supported native desktops")
     explore_live.add_argument("--hwnd","--target",dest="hwnd",type=int,required=True)
     explore_live.add_argument("--backend",choices=("windows","linux-x11"),default="windows")
@@ -976,6 +986,26 @@ def _main(argv=None):
         try:
             serve(args.workspace,args.port,enable_native=args.enable_native,live_recording_quota_mib=args.live_recording_quota_mib,live_min_free_mib=args.live_min_free_mib)
         except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        return
+    if args.command in ("freeze-moving-offline", "play-moving-frozen-offline"):
+        import sqlite3
+        from hashlib import sha256
+        from .frozen_mixed_play import export_snapshot, play, publish_snapshot
+        is_default = args.profile == Path(".cv-play/demo")
+        try:
+            if args.command == "freeze-moving-offline":
+                if is_default:
+                    parser.error("Separate offline learning profile required")
+                data = export_snapshot(args.profile)
+                publish_snapshot(args.output, data)
+                print(json.dumps(dict(sha256=sha256(data).hexdigest(), bytes=len(data), approval=False)))
+            else:
+                if not is_default:
+                    parser.error("Frozen Play takes a pinned snapshot, not a profile")
+                report = play(args.snapshot, args.expected_sha256, authorize=args.authorize, seed=args.seed)
+                print(json.dumps(report, indent=2))
+        except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
             parser.error(str(exc))
         return
     game = getattr(args, "game", None)
