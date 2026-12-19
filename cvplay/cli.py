@@ -453,6 +453,12 @@ def _main(argv=None):
     credit_eval.add_argument("--split", choices=("development", "holdout"), default="holdout")
     credit_eval.add_argument("--steps", type=int, default=40)
     credit_eval.add_argument("--checkpoint", help="Evaluate a frozen checkpoint ID or selected instead of current training state")
+    pair = sub.add_parser("checkpoint-compare", help="Compare two exact offline Tic-Tac-Toe checkpoint IDs")
+    pair.add_argument("--game", choices=("tictactoe",), required=True)
+    pair.add_argument("--incumbent", required=True, metavar="SHA256")
+    pair.add_argument("--challenger", required=True, metavar="SHA256")
+    pair.add_argument("--split", choices=("development", "holdout"), required=True)
+    pair.add_argument("--steps", type=int, required=True)
     for command in ("checkpoint-save", "checkpoint-list", "checkpoint-select"):
         cp = sub.add_parser(command, help="Manage immutable offline credit-policy snapshots")
         cp.add_argument("--game", choices=("tictactoe", "platformer", "workshop"), required=True)
@@ -1976,6 +1982,15 @@ def _main(argv=None):
         except ValueError as exc:
             parser.error(str(exc))
         print(json.dumps(report,indent=2))
+        return
+    if args.command == "checkpoint-compare":
+        import sqlite3
+        from .checkpoint_comparison import compare_checkpoints
+        try:
+            print(json.dumps(compare_checkpoints(args.profile, game, args.incumbent, args.challenger,
+                                                 split=args.split, steps=args.steps), indent=2))
+        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError, OverflowError):
+            parser.error("Cannot compare frozen checkpoints: invalid scope, budget, or offline evidence")
         return
     if args.command == "checkpoint-list" and args.audit:
         import sqlite3
