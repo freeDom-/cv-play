@@ -43,6 +43,11 @@ def _expected(raw):
     if (type(body) is not dict or type(body.get("schema_version")) is not int or
             body["schema_version"] != 1 or canonical(body) != raw):
         raise ValueError("Invalid discovery evidence format")
+    return _expected_body(body)
+
+
+def _expected_body(body):
+    """Validate the discovery identity fields of parsed evidence."""
     scope = body["scope"]
     if (type(scope) is not dict or set(scope) != {"game", "environment", "capture_region",
             "image_size", "capture_size", "action_capabilities"} or
