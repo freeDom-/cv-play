@@ -230,6 +230,113 @@ def exercise_control_memory(tmp_path,*,managed=False):
         assert not profile.history() and profile.champion()==(None,[])
 
 
+
+def test_native_explore_focus_loss_after_delivered_tap_never_commits(tmp_path, monkeypatch):
+    """A real, non-cancellation X11 failure cannot commit a partial control trace."""
+    from contextlib import closing
+    import sqlite3
+
+    from PIL import Image
+    from Xlib import X, display
+    from cvplay import app_live
+
+    keycode = _matched_xvfb_keycodes(("w",))["w"]
+    assert keycode
+    monkeypatch.setattr(app_discovery, "MAX_ACTIONS", 4)
+    armed, fault_applied = threading.Event(), threading.Event()
+    decoy_title = "Disposable focus fault decoy, not an authorized target"
+
+    def ledger_rows(profile_root):
+        uri = (profile_root / "knowledge.sqlite3").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            return db.execute("SELECT * FROM native_control_observations ORDER BY session").fetchall()
+
+    class FocusFaultPreview(app_live.Preview):
+        def __call__(self, obs, actions):
+            super().__call__(obs, actions)
+            if not armed.is_set() or actions != 1 or fault_applied.is_set():
+                return
+            # This owner-thread barrier is after the first real postcapture;
+            # verify a fixture-side receipt and its pixels before stealing focus.
+            assert game.snapshot() == dict(stage=0, position=115, received=[("key", keycode)])
+            with Image.open(BytesIO(obs.png)) as frame:
+                assert frame.size == (320, 240) and frame.mode == "RGB"
+                assert frame.getpixel((92, 112)) == (32, 48, 64)
+                assert frame.getpixel((127, 112)) == (171, 205, 239)
+            # Use a separate X connection; never share the test owner's display
+            # handle with the worker or send a key to the decoy.
+            with closing(display.Display()) as fault:
+                selected = fault.create_resource_object("window", decoy.id)
+                selected.set_input_focus(X.RevertToParent, X.CurrentTime)
+                fault.sync()
+                assert fault.get_input_focus().focus.id == decoy.id
+            fault_applied.set()
+
+    monkeypatch.setattr(app_live, "Preview", FocusFaultPreview)
+    with fixture("movement") as game, native_server(tmp_path) as server, closing(display.Display()) as conn:
+        ident = create_profile(server, keys=("a", "w"))["id"]
+        root = tmp_path / "profiles" / ident
+        warm = wait(server, exploration(server, game, ident, seconds=10)["id"])
+        assert warm["state"] == "complete", warm
+        assert warm["result"]["control_observations"]["persistence"] == "committed"
+        before = inspect(server, ident)
+        assert before["matching_sessions"] == before["profile_sessions"] == 1
+        assert before["eligible_keys"] == ["w"]
+        saved = ledger_rows(root)
+        assert len(saved) == 1
+
+        game.command("reset")
+        input_count = game.input_event_count()
+        screen = conn.screen()
+        input_events = (X.KeyPress, X.KeyRelease, X.ButtonPress, X.ButtonRelease)
+        mask = X.KeyPressMask | X.KeyReleaseMask | X.ButtonPressMask | X.ButtonReleaseMask
+        decoy = screen.root.create_window(420, 50, 80, 80, 0, screen.root_depth, X.InputOutput,
+                                         X.CopyFromParent, background_pixel=0x304050, event_mask=mask)
+        decoy.set_wm_name(decoy_title)
+        decoy.map()  # Disjoint from the target; only the later focus change is the fault.
+        conn.sync()
+        try:
+            assert conn.get_input_focus().focus.id == game.window
+            armed.set()
+            row = wait(server, exploration(server, game, ident, seconds=10)["id"])
+            assert fault_applied.is_set()
+            assert row["state"] == "failed", row
+            problem = row["failure"]
+            assert problem["error_type"] == "RuntimeError" and problem["error_code"] == "focus_lost"
+            assert problem["diagnostic"] == "The authorized game is no longer the visible foreground window."
+            assert problem["stage"] in ("capture", "recapture")
+            assert problem["stop"] == "error" and problem["actions"] == 1 and problem["http_requests"] == 0
+            assert problem["terminal_record_written"] and not problem["recording_complete"]
+            assert not problem["native_delivery_verified"] and not problem["game_learning_verified"]
+            assert problem["session"] != warm["result"]["session"]
+            trace = root / "sessions" / problem["session"]
+            log = (trace / "events.jsonl").read_text()
+            assert decoy_title not in log and decoy_title not in json.dumps(problem)
+            events = [json.loads(line) for line in log.splitlines()]
+            assert events[-1]["event"] == "session_error" and events[-1]["error_code"] == "focus_lost"
+            assert not events[-1]["recording_complete"]
+            assert not any(event["event"] == "session_end" for event in events)
+            loaded, = (event for event in events if event["event"] == "control_observations_loaded")
+            assert loaded["matching_sessions"] == 1 and loaded["eligible_keys"] == ["w"]
+            asked, = (event for event in events if event["event"] == "action_request")
+            dispatched, = (event for event in events if event["event"] == "native_dispatch")
+            effect, = (event for event in events if event["event"] == "action_result")
+            assert asked["key"] == "w" and asked["step"] == dispatched["step"] == effect["step"] == 0
+            assert dispatched["accepted_events"] == 2 and dispatched["completed"]
+            assert not dispatched["game_delivery_verified"]
+            assert _movement_png(trace, asked["before"])[0] == 80
+            assert _movement_png(trace, effect["after"])[0] == 115
+            assert game.snapshot() == dict(stage=0, position=115, received=[("key", keycode)])
+            assert game.input_event_count() - input_count == 2
+            conn.sync()
+            while conn.pending_events():
+                assert conn.next_event().type not in input_events
+            assert inspect(server, ident) == before and ledger_rows(root) == saved
+        finally:
+            decoy.destroy()
+            conn.sync()
+
+
 @contextmanager
 def _dashboard_process(root, cap):
     # Use the production CLI, workspace lease and loopback HTTP. The disposable
