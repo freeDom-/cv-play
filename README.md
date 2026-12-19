@@ -334,6 +334,25 @@ audit does not initialize or change profile data, though SQLite may create
 standard WAL coordination files. The audit cannot authenticate the selection
 log, prove gameplay, or approve any strategy for live use.
 
+To compare two explicitly pinned offline Tic-Tac-Toe checkpoints on the same
+public starts, use a stable trusted profile path with the standard UTF-8
+checkpoint registry:
+
+```bash
+cv-play --profile PATH checkpoint-compare --game tictactoe \
+  --incumbent SHA256 --challenger SHA256 --split development --steps 12
+```
+
+The two artifacts are loaded without touching the active selection. The
+comparison checks matched screenshots and native transition evidence in
+temporary runs. It distinguishes a win, draw or loss by the native terminal
+step, not by cumulative reward; budget cutoffs are censored. An observed
+goal gain without regression requires every pair to finish with known
+outcomes, no game-outcome regression (win > draw > loss), and at least one
+additional win on a matched start. This is a fixture comparison, not a
+qualification, promotion, novelty check, or verification of original
+training provenance. Evaluation recordings are not retained.
+
 ## Independent benchmark v2
 
 Run `cv-play --profile .cv-play/relay-v2 benchmark-v2-train` on a new path, then `cv-play --profile .cv-play/relay-v2 benchmark-v2-evaluate --split holdout`. If overriding `--steps`, use the same value in both commands. The held-out task relocates the target and requires a second hit. Evaluation uses the frozen training manifest, disposable profiles and no learning or promotion. Reports compare candidate, empty and seeded random policies. The holdout is public and deliberately small.
