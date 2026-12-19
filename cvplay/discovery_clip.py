@@ -129,7 +129,7 @@ def _manifest(raw):
     return manifest["source"], timed, samples
 
 
-def _replay_png_members(root, session, parent_fd, source, timed, samples):
+def _replay_png_members(root, session, parent_fd, source, timed, samples, history):
     def frames(_image_size):
         remaining = MAX_CLIP_BYTES
         for filename, offset in samples:
@@ -138,14 +138,14 @@ def _replay_png_members(root, session, parent_fd, source, timed, samples):
             remaining -= len(png)
             yield png, offset
 
-    return _replay_samples(root, session, source, timed, len(samples), frames)
+    return _replay_samples(root, session, source, timed, len(samples), frames, history)
 
 
-def replay_clip(root, session, manifest):
+def replay_clip(root, session, manifest, *, history=None):
     """Read candidate matches and adjacent scene differences, never learning them."""
     with _clip_directory(manifest) as (parent_fd, name):
         source, timed, samples = _manifest(_read_member(parent_fd, name, MAX_MANIFEST_BYTES))
-        return _replay_png_members(root, session, parent_fd, source, timed, samples)
+        return _replay_png_members(root, session, parent_fd, source, timed, samples, history)
 
 
 def _numbered_names(parent_fd):
@@ -165,16 +165,16 @@ def _numbered_names(parent_fd):
     return expected
 
 
-def replay_numbered_frames(root, session, directory):
+def replay_numbered_frames(root, session, directory, *, history=None):
     """Replay a dedicated numbered PNG directory in order, without a clock."""
     if not _SECURE_SCAN:
         raise ValueError("Numbered export replay requires safe directory-descriptor scanning on this platform")
     with _pinned_directory(_absolute_clip_path(directory)) as fd:
         samples = tuple((name, None) for name in _numbered_names(fd))
-        return _replay_png_members(root, session, fd, "numbered_png", False, samples)
+        return _replay_png_members(root, session, fd, "numbered_png", False, samples, history)
 
 
-def replay_apng(root, session, path):
+def replay_apng(root, session, path, *, history=None):
     """Decode one local APNG in presentation order for candidate lookup only."""
     with _clip_directory(path) as (parent_fd, name):
         raw = _read_member(parent_fd, name, MAX_APNG_BYTES)
@@ -187,22 +187,27 @@ def replay_apng(root, session, path):
             raise ValueError("APNG canvas does not match the discovery image size")
         yield from decode_frames(raw, canvas=canvas, count=count)
 
-    report = _replay_samples(root, session, "animated_png", False, count, frames)
+    report = _replay_samples(root, session, "animated_png", False, count, frames, history)
     return dict(report, container_sha256=sha256(raw).hexdigest(),
                 sample_digest="derived_static_rgb_png_sha256")
 
 
-def _replay_samples(root, session, source, timed, count, frames):
+def _replay_samples(root, session, source, timed, count, frames, history):
     root = Path(root).resolve()
     detector = LocalPerception()
     previous = None
     previous_rgb = None
     remaining = MAX_CLIP_BYTES
     rows = []
+    history_report, observed_rgb = None, []
+    if history is not None:
+        from .discovery_clip_history import ClipHistory, compare_history, history_scope
+        if type(history) is not ClipHistory or count != 2:
+            raise ValueError("Historical clip comparison requires exactly two ordered frames")
     with closing(_connect(root)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
-        scope, image_size = _query_scope(db, session)
+        scope, image_size = _query_scope(db, session) if history is None else history_scope(db, session)
         w, h = image_size
         if not (1 <= w <= 1280 and 1 <= h <= 960) or w * h * count > MAX_CLIP_PIXELS:
             raise ValueError("Clip exceeds decoded pixel budget")
@@ -220,7 +225,8 @@ def _replay_samples(root, session, source, timed, count, frames):
                         if list(frame.size) != image_size or getattr(frame, "is_animated", False):
                             raise ValueError("Clip frame does not match the discovery image size or is animated")
                         frame.verify()
-                    candidate, rgb_digest = _lookup_png(db, scope, image_size, png, include_rgb_digest=True)
+                    candidate, rgb_digest = _lookup_png(db, scope, image_size, png, include_rgb_digest=True,
+                                                          on_opaque_rgb=observed_rgb.append if history else None)
                     # No captured-at claim is made. LocalPerception only uses pixels.
                     scene = detector.perceive(Observation(png, 0.0))
                 except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
@@ -235,11 +241,14 @@ def _replay_samples(root, session, source, timed, count, frames):
                 previous, previous_rgb = scene, rgb_digest
         if len(rows) != count:
             raise ValueError("Clip frame count changed during replay")
+        if history is not None:
+            history_report = compare_history(db, scope, history, observed_rgb)
     return dict(schema_version=1, source=source, scope_session=session,
                 clock="user_supplied_relative_ms" if timed else "order_only",
                 capture_verified=False, action_alignment=False, dispatch_authority=False,
                 reward_inferred=False, causal=False, promotion=False,
-                candidate_counts=dict(Counter(row["candidate"]["status"] for row in rows)), samples=rows)
+                candidate_counts=dict(Counter(row["candidate"]["status"] for row in rows)), samples=rows,
+                **({"historical_candidates": history_report} if history_report is not None else {}))
 
 
 def main(argv=None):
@@ -250,6 +259,10 @@ def main(argv=None):
     modes.add_argument("--apng", action="store_true", help="decode one short local APNG, with order but no clock")
     modes.add_argument("--numbered-frames", action="store_true",
                        help="replay a dedicated directory of contiguous frame-NNN.png exports, with order only")
+    parser.add_argument("--history-reference", metavar="SESSION:EVIDENCE_SHA256", action="append",
+                        help="include a pinned indexed source for optional two-frame historical comparison (1–4)")
+    parser.add_argument("--raw-recordings-root", type=Path,
+                        help="separately trusted raw sessions tree for historical comparison only")
     parser.add_argument("input", type=Path, help="PNG manifest, animated PNG, or numbered PNG directory")
     args = parser.parse_args(argv)
     try:
@@ -259,7 +272,11 @@ def main(argv=None):
             replay = replay_numbered_frames
         else:
             replay = replay_clip
-        report = replay(args.profile, args.session, args.input)
+        options = {}
+        if args.history_reference is not None or args.raw_recordings_root is not None:
+            from .discovery_clip_history import ClipHistory
+            options["history"] = ClipHistory(args.raw_recordings_root, tuple(args.history_reference or ()))
+        report = replay(args.profile, args.session, args.input, **options)
     except (OSError, ValueError, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(json.dumps(report, sort_keys=True))

@@ -77,7 +77,7 @@ def _read_recording(root, session, game, *, on_frame=None):
         return _read_open_recording(stream, open_member, game, on_frame=on_frame)
 
 
-def _read_open_recording(log, open_member, game, *, on_frame=None, budget=None):
+def _read_open_recording(log, open_member, game, *, on_frame=None, on_frame_png=None, budget=None):
     """Parse the shared v1 log semantics with member access supplied by the caller."""
     frames = {}
     byte_budget = MAX_DATA_BYTES
@@ -121,6 +121,8 @@ def _read_open_recording(log, open_member, game, *, on_frame=None, budget=None):
                     image.load()
                     if on_frame is not None:
                         on_frame(name[:-4], image)
+                    if on_frame_png is not None:
+                        on_frame_png(name[:-4], png, image)
             except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
                 raise ValueError("Invalid recorded PNG") from exc
             frames[name] = size

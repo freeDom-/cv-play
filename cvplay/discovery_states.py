@@ -250,26 +250,35 @@ def _comparable_png(png):
     return False
 
 
-def _lookup_png(db, scope, image_size, png, context=None, *, include_rgb_digest=False):
+def _opaque_png(image):
+    if "transparency" in image.info:
+        return False
+    if "A" in image.getbands():
+        with image.getchannel("A") as alpha:
+            return alpha.getextrema() == (255, 255)
+    return True
+
+
+def _lookup_png(db, scope, image_size, png, context=None, *, include_rgb_digest=False, on_opaque_rgb=None):
     if type(png) is not bytes or not 1 <= len(png) <= MAX_FRAME_BYTES:
         raise ValueError("Unusable query PNG size")
     with Image.open(BytesIO(png), formats=["PNG"]) as image:
         if (list(image.size) != image_size or not 1 <= image.width <= 1280 or
                 not 1 <= image.height <= 960 or getattr(image, "is_animated", False)):
             raise ValueError("Query PNG does not match the capture scope")
-        rgb_digest = None
-        if include_rgb_digest and _comparable_png(png):
+        rgb_digest = rgb = None
+        if (include_rgb_digest or on_opaque_rgb is not None) and _comparable_png(png):
             # We can compare an opaque frame without guessing the backdrop.
             with image.convert("RGB") as color:
                 features = _rgb_fingerprint(color)
-                opaque = "transparency" not in image.info
-                if opaque and "A" in image.getbands():
-                    with image.getchannel("A") as alpha:
-                        opaque = alpha.getextrema() == (255, 255)
-                if opaque:
-                    rgb_digest = sha256(color.tobytes()).digest()
+                if _opaque_png(image):
+                    rgb = color.tobytes()
+                    if include_rgb_digest:
+                        rgb_digest = sha256(rgb).digest()
         else:
             features = fingerprint(image)
+    if on_opaque_rgb is not None:
+        on_opaque_rgb(rgb)
     candidate = _lookup(db, scope, sha256(png).hexdigest(), features, context)
     return (candidate, rgb_digest) if include_rgb_digest else candidate
 

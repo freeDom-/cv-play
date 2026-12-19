@@ -167,3 +167,42 @@ cleanup and external stop state at finalization must not indicate interruption.
 Incomplete or interrupted sessions do not expose brackets; older and
 non-opt-in recordings have no host-call timing. The normal indexed discovery evidence and
 its existing pins are unchanged.
+
+### Optional comparison against selected historical recordings
+
+For a two-frame clip, select one to four indexed recordings from the same
+profile/game/capture/capability scope, with the evidence SHA-256 printed
+when each recording was indexed. Choose the independently trusted raw
+sessions directory explicitly, as for pinned raw route verification.
+
+```sh
+python -m cvplay.discovery_clip --profile "$PROFILE" --session "$INDEXED_SESSION" \
+  --history-reference "$SOURCE_SESSION:$EVIDENCE_SHA256" \
+  --raw-recordings-root "$TRUSTED_SESSIONS_DIRECTORY" clip.json
+```
+
+The same options accept exactly two numbered PNGs or a two-frame APNG. The
+two supplied observations must have different, unambiguously decoded opaque
+RGB pixels. In the same read-only SQLite snapshot as ordinary replay, the
+optional comparison verifies each bounded canonical receipt and the profile
+binding before opening raw files, then reparses each bound raw recording
+through descriptor-pinned opens. It compares all adjacent
+frame references, not a subsequence and not a perceptual approximation.
+The full decoded RGB bytes must match each supplied frame in order; an APNG
+can therefore match despite different PNG compression. Color profiles are
+not applied. A conflicting indexed identity in the selected occurrences
+keeps the result ambiguous. Unsupported raw observations, changed pins,
+different scopes, missing indexed identities and exceeded budgets refuse the
+optional replay rather than dropping a reference or returning partial results.
+
+This yields only historical indexed candidates conditional on the selected
+recordings. Other recordings, unseen histories, and visually indistinguishable
+contexts may exist. It does not infer a key, align an action, establish original
+order or capture freshness, prove a recorder or raw-directory origin, verify
+unobserved frames, or authorize input. Identical supplied pairs are refused.
+An identical copy, omitted observations, or reordering that happens to match a
+different valid sequence cannot be detected from those pixels alone. Raw
+verification uses the same aggregate limits as pinned raw route verification:
+64 MiB bytes, 48 Mi pixels, 8,192 events and 4,096 frame references. The result
+limit is 64 distinct indexed identities. There are no writes or changes to
+ordinary per-frame candidate output.

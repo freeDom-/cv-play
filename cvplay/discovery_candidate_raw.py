@@ -73,26 +73,30 @@ def pinned_recordings_root(root):
         yield fd
 
 
+def read_pinned_recording(sessions_fd, session, game, budget, *, on_frame_png=None):
+    """Use one aggregate budget and never reopen the raw tree by pathname."""
+    if type(session) is not str or not ID.fullmatch(session):
+        raise ValueError("Invalid pinned raw recording identifier")
+    with _opened_child(sessions_fd, session) as session_fd:
+        @contextmanager
+        def open_member(name):
+            if name != "events.jsonl" and not FRAME.fullmatch(name):
+                raise ValueError("Invalid pinned raw recording member")
+            with _regular_member(session_fd, name) as stream:
+                yield _BoundedStream(stream, budget)
+
+        with open_member("events.jsonl") as log:
+            observed, _ = _read_open_recording(log, open_member, game, budget=budget, on_frame_png=on_frame_png)
+    return observed
+
+
 def check_pinned_recordings(sessions_fd, checked, trial):
     sources = [*checked.sources, (trial, checked.original_trial)]
     if not 1 <= len(sources) <= MAX_RAW_SESSIONS:
         raise ValueError("Invalid pinned raw recording count")
     budget = _Budget()
     for session, expected in sources:
-        if type(session) is not str or not ID.fullmatch(session):
-            raise ValueError("Invalid pinned raw recording identifier")
-        with _opened_child(sessions_fd, session) as session_fd:
-            @contextmanager
-            def open_member(name):
-                if name != "events.jsonl" and not FRAME.fullmatch(name):
-                    raise ValueError("Invalid pinned raw recording member")
-                with _regular_member(session_fd, name) as stream:
-                    yield _BoundedStream(stream, budget)
-
-            with open_member("events.jsonl") as log:
-                observed, _ = _read_open_recording(
-                    log, open_member, expected["scope"]["game"], budget=budget,
-                )
+        observed = read_pinned_recording(sessions_fd, session, expected["scope"]["game"], budget)
         if canonical(observed) != canonical(expected):
             raise ValueError("Raw route recording differs from pinned discovery evidence")
     return len(sources)
