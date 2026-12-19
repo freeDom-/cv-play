@@ -96,3 +96,62 @@ The bounded action context still uses numeric outcomes from the trusted game
 simulator. This is click+drag playback on one repo-owned fixture, including
 relocated layouts, not keyboard/modal qualification, screenshot-only native
 Play, a reviewed catalog, or a new dashboard mode.
+
+
+### Explicit named-appearance extension
+
+The owned MovingPuzzle can also be trained in the separate
+`moving-appearance-v1` domain. The only selectable appearances are the original
+`stock` and the lighter `sand`. They use the same seeded layouts, goal, reward,
+and click/drag mechanics. No default, legacy ledger, or old snapshot is
+reclassified. This selector is only supported by the explicit offline
+MovingPuzzle Train/Freeze/Play commands, not native or dashboard Play.
+
+Run each step separately in a new disposable profile and retain each reported
+pin separately. For example, first train and freeze the incumbent:
+
+```bash
+cv-play --profile data/moving-appearance learn-live-offline --game moving --variant mixed-v2 --moving-domain moving-appearance-v1 --moving-appearance stock --authorize --authorize-learning --seconds 12 --episodes 6 --max-actions 64
+cv-play --profile data/moving-appearance freeze-moving-offline --moving-domain moving-appearance-v1 --output moving-incumbent.json
+```
+
+The sample run qualifies stock. An attempt to use the incumbent pin on sand
+refuses the selected appearance before the simulator starts; this is coverage
+admission, not proof this policy recognizes arbitrary unknown pixels. To add
+sand without replacing the incumbent:
+
+```bash
+cv-play --profile data/moving-appearance learn-live-offline --game moving --variant mixed-v2 --moving-domain moving-appearance-v1 --moving-appearance sand --authorize --authorize-learning --seconds 12 --episodes 6 --max-actions 64
+cv-play --profile data/moving-appearance freeze-moving-offline --moving-domain moving-appearance-v1 --output moving-candidate.json
+cv-play play-moving-frozen-offline --moving-domain moving-appearance-v1 --moving-appearance sand --snapshot moving-candidate.json --expected-sha256 CANDIDATE_SHA256 --seed 731240110 --authorize
+```
+
+Test both appearances with the separately trusted candidate pin. To roll back,
+supply the incumbent file and its original pin with fresh `--authorize`; there
+is no active snapshot, automatic promotion, or fallback. With scoped snapshots
+use Play seeds outside the reserved training band [320000000, 340000000).
+Both layouts remain pixel-driven: the existing learner does not receive
+coordinates or renderer metadata, and still abstains if the actual context
+has no qualified rule.
+
+Each batch reserves separate seed tickets before recording. Commit consumes
+the exact case, batch, ordinal, and seed in the same transaction as the
+episode; recorded RGB frame identity and the actual visual context must match
+the selected fixed appearance. Canceled/unused tickets are not reused. The
+scoped ledger admits at most 1,024 retained tickets and 256 committed trials
+within its snapshot byte budget. Refusals for seed exhaustion, ticket capacity,
+or an already-full committed-trial count occur before reservation and do not
+advance the cursor. A failure detected after reservation, including one where
+new evidence would exceed a row or byte limit, can leave an unused ticket and
+a raw diagnostic recording, but does not commit that episode or its trials.
+Scoped snapshots use a different canonical schema with committed episode
+provenance. Coverage is recomputed from nonconflicting positive
+evidence from distinct seeds for both phases, not from a flag or an asserted
+label. It is not a guarantee of success. Keep the existing quiescent/local
+export rule. Trust the profile source independently; neither export nor the
+file digest establishes provenance of arbitrary external records.
+
+The public CLI tests compare both pins on disjoint held-out layout seeds,
+check each independently visible terminal image, and replay the old pin.
+This test measures retention when adding one known renderer appearance, not
+training efficiency, generic theme transfer, or real-game/native readiness.

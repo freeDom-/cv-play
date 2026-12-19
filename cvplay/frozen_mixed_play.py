@@ -16,7 +16,7 @@ from .live_learning import (
 )
 from .live_learning_evaluation import _trace
 from .mixed_live_context import MAX_CONTEXT_BYTES
-from .moving import MovingPuzzle
+from .moving import APPEARANCE_DOMAIN, MovingPuzzle
 from .storage import Recording, canonical
 from .strategy_bundle import _unique_pairs
 
@@ -73,6 +73,21 @@ def _source_identity(path):
 
 def _payload(rows):
     return canonical(dict(schema_version=1, scope=json.loads(SCOPE), rows=rows)).encode("utf-8")
+
+
+def _appearance_payload(rows, provenance, coverage):
+    return canonical(dict(schema_version=2, scope=dict(json.loads(SCOPE), appearance_domain=APPEARANCE_DOMAIN),
+                          rows=rows, episodes=provenance, coverage=coverage)).encode("utf-8")
+
+
+def _export_appearance(db):
+    from .moving_appearance_scope import snapshot, validate
+    rows, _, episodes, _ = snapshot(db)
+    rows, episodes, coverage = validate(rows, episodes, frozen=True)
+    data = _appearance_payload(rows, episodes, coverage)
+    if len(data) > MAX_BYTES:
+        raise ValueError("Frozen snapshot exceeds byte budget")
+    return data
 
 
 def _export_rows(db):
@@ -136,8 +151,12 @@ def _export_rows(db):
     return _validated_rows(rows)
 
 
-def export_snapshot(root):
+def export_snapshot(root, *, moving_domain=None):
     """Read an existing quiescent ledger without approval or profile initialization."""
+    scoped = moving_domain is not None
+    if scoped:
+        from .moving_appearance_scope import selection
+        selection(moving_domain, None, freeze=True)
     root = Path(root)
     path = root / "knowledge.sqlite3"
     if str(path.drive).startswith("\\\\") or root.is_symlink() or path.is_symlink():
@@ -151,7 +170,7 @@ def export_snapshot(root):
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN")
-        data = _payload(_export_rows(db))
+        data = _export_appearance(db) if scoped else _payload(_export_rows(db))
     if _source_identity(path) != before:
         raise ValueError("Offline learning database changed during export")
     return data
@@ -179,7 +198,7 @@ def publish_snapshot(path, data):
             temp.unlink(missing_ok=True)
 
 
-def _read_pinned(path, expected_digest):
+def _pinned_bytes(path, expected_digest):
     if type(expected_digest) is not str or not DIGEST.fullmatch(expected_digest):
         raise ValueError("Expected independent frozen snapshot SHA-256 pin")
     path = Path(path)
@@ -192,6 +211,11 @@ def _read_pinned(path, expected_digest):
         data = fp.read(MAX_BYTES + 1)
     if not 1 <= len(data) <= MAX_BYTES or sha256(data).hexdigest() != expected_digest:
         raise ValueError("Frozen snapshot size or SHA-256 mismatch")
+    return data
+
+
+def _read_pinned(path, expected_digest):
+    data = _pinned_bytes(path, expected_digest)
     try:
         raw = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_pairs)
         if (type(raw) is not dict or set(raw) != {"schema_version", "scope", "rows"}
@@ -203,20 +227,48 @@ def _read_pinned(path, expected_digest):
         raise ValueError("Invalid bounded frozen snapshot") from exc
 
 
+def _read_appearance(path, digest, appearance):
+    from .moving_appearance_scope import validate
+    data = _pinned_bytes(path, digest)
+    try:
+        raw = json.loads(data.decode("utf-8", errors="strict"), object_pairs_hook=_unique_pairs)
+        if (type(raw) is not dict or set(raw) != {"schema_version", "scope", "rows", "episodes", "coverage"}
+                or type(raw["schema_version"]) is not int or raw["schema_version"] != 2):
+            raise ValueError("Invalid appearance snapshot shape")
+        rows, episodes, coverage = validate(raw["rows"], raw["episodes"], frozen=True)
+        if _appearance_payload(rows, episodes, coverage) != data:
+            raise ValueError("Invalid appearance snapshot scope or coverage")
+    except (ValueError, RecursionError, OverflowError, TypeError):
+        raise ValueError("Invalid bounded Moving appearance snapshot, scope, or coverage") from None
+    if appearance not in coverage:
+        raise ValueError("Selected Moving appearance is not qualified in this pinned snapshot")
+    return rows
+
+
 def _no_reasoning(_obs):
     raise AssertionError("Offline frozen playback forbids reasoning")
 
 
-def play(path, expected_digest, *, authorize=False, seed=720000000):
+def play(path, expected_digest, *, authorize=False, seed=720000000, moving_domain=None, moving_appearance=None):
     if authorize is not True:
         raise ValueError("Explicit offline frozen Play authorization required")
     if type(seed) is not int or not 0 <= seed < 1000000000:
         raise ValueError("Invalid owned simulator reset seed")
-    rows = _read_pinned(path, expected_digest)
+    scoped = moving_domain is not None or moving_appearance is not None
+    domain_report = {}
+    if scoped:
+        from .moving_appearance_scope import END_SEED, LOW_SEED, selection
+        selection(moving_domain, moving_appearance)
+        if LOW_SEED <= seed < END_SEED:
+            raise ValueError("Moving appearance Play requires a reset seed outside the reserved training band")
+        rows = _read_appearance(path, expected_digest, moving_appearance)
+        domain_report = dict(moving_domain=moving_domain, moving_appearance=moving_appearance)
+    else:
+        rows = _read_pinned(path, expected_digest)
     policy = RegionLearner(CAPS, rows, frozen=True, variant=VARIANT)
     with TemporaryDirectory(prefix="cv-play-frozen-") as root:
         tape = Recording(Path(root), max_bytes=1_048_576, terminal_reserve=8192)
-        env = MovingPuzzle()
+        env = MovingPuzzle(appearance=moving_appearance) if scoped else MovingPuzzle()
         try:
             if type(env) is not MovingPuzzle or env.action_capabilities != CAPS:
                 raise ValueError("Frozen Play simulator scope changed")
@@ -232,4 +284,4 @@ def play(path, expected_digest, *, authorize=False, seed=720000000):
         return dict(report, game=GAME, seed=seed, snapshot_sha256=expected_digest, network_authorized=False,
                     initial_frame=trajectory["initial_frame"], trace=trajectory["trace"],
                     http_requests=0, native_desktop=False, reward_authority="trusted_offline_simulator",
-                    recording_retained=False)
+                    recording_retained=False, **domain_report)
