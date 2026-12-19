@@ -74,7 +74,8 @@ def _local(seed, recording, policy):
     env = RelocatedMenuPuzzle()
     env.reset(seed)
     report = run_hybrid(
-        env, (), _never_reason, max_actions=16, max_requests=0, seconds=3,
+        # Match the paired offline evaluator's real capture-age window.
+        env, (), _never_reason, max_actions=16, max_requests=0, seconds=3, max_age_ms=1000,
         expected_capabilities=CAPS, recording=recording, reward_policy=policy,
     )
     recording.event("session_end", steps=report["actions"], **report)
