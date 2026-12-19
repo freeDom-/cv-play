@@ -89,6 +89,9 @@ def _main(argv=None):
     storage.add_argument("--keep",type=int,default=3)
     storage.add_argument("--confirm-plan",help="Exact frame deduplication plan token")
     storage.add_argument("--older-than-days",type=int,default=30)
+    storage.add_argument("--route-pins", nargs=4,
+                         metavar=("PROFILE_ID", "CANDIDATE", "SHA256", "SCOPE_SHA256"),
+                         help="Show exact indexed pins of one explicit candidate in recording-retention-plan")
     app=sub.add_parser("serve",help="Start local-only application service")
     app.add_argument("--port",type=int,default=8765)
     app.add_argument("--workspace",type=Path,default=Path(".cv-play-app"))
@@ -929,6 +932,8 @@ def _main(argv=None):
         return
     if args.command=="workspace-storage":
         from .workspace_storage import usage,backup,verify,restore,retention,lease
+        if args.route_pins is not None and args.operation!="recording-retention-plan":
+            parser.error("--route-pins is only available for recording-retention-plan")
         try:
             if args.operation=="usage":
                 with lease(args.workspace):
@@ -944,7 +949,7 @@ def _main(argv=None):
             elif args.operation=="recording-retention-plan":
                 from .recording_retention import plan
                 with lease(args.workspace):
-                    report=plan(args.workspace,keep=args.keep,days=args.older_than_days)
+                    report=plan(args.workspace,keep=args.keep,days=args.older_than_days,route_pins=args.route_pins)
             elif args.backup is None:
                 parser.error("--backup is required for this operation")
             elif args.operation=="backup":
