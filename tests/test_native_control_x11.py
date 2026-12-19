@@ -393,3 +393,223 @@ def test_discovery_checkpoint_paired_movement_fixture(tmp_path, monkeypatch, sep
     print("NATIVE_DISCOVERY_FIXTURE " + json.dumps(
         dict(source="built_in_isolated_xvfb_fixture", application_recreated=True, os_process_restart=separate_process,
              native_game_delivery_verified=False, first=first["costs"], **arms), sort_keys=True))
+
+
+def _matched_xvfb_keycodes(keys):
+    """Use only the authenticated xvfb-run child for this input test."""
+    from pathlib import Path
+    from Xlib import XK, display
+
+    match = re.fullmatch(r":([0-9]{1,5})", os.environ.get("DISPLAY", ""))
+    auth = Path(os.environ.get("XAUTHORITY", ""))
+    if (match is None or not auth.is_absolute() or auth.name != "Xauthority"
+            or not auth.parent.name.startswith("xvfb-run.") or os.environ.get("WAYLAND_DISPLAY")):
+        pytest.skip("This comparison requires the owned, authenticated xvfb-run display")
+    try:
+        private = auth.parent.stat()
+        pid = int(Path(f"/tmp/.X{match[1]}-lock").read_text())
+        proc = Path("/proc") / str(pid)
+        exe = (proc / "exe").resolve(strict=True)
+        args = (proc / "cmdline").read_bytes().split(b"\0")
+        proc_fields = dict(line.split(":",1) for line in (proc/"status").read_text().splitlines() if ":" in line)
+        owns_xvfb = (private.st_uid == auth.stat().st_uid == os.getuid()
+                     and private.st_mode & 0o777 == 0o700 and int(proc_fields["PPid"]) == os.getppid()
+                     and exe.name == "Xvfb" and f":{match[1]}".encode() in args
+                     and b"-nolisten" in args and args[args.index(b"-nolisten")+1] == b"tcp"
+                     and b"-auth" in args and args[args.index(b"-auth")+1] == os.fsencode(auth))
+    except (OSError, ValueError, KeyError, IndexError):
+        owns_xvfb = False
+    if not owns_xvfb:
+        pytest.skip("No matching isolated Xvfb process owned by this test launcher")
+    conn = display.Display()
+    try:
+        screen = conn.screen()
+        assert (screen.width_in_pixels, screen.height_in_pixels) == (1024, 768)
+        assert not screen.root.query_tree().children
+        return {key: conn.keysym_to_keycode(XK.string_to_keysym(key)) for key in keys}
+    finally:
+        conn.close()
+
+
+def _movement_png(folder, name):
+    from hashlib import sha256
+    from PIL import Image
+
+    assert re.fullmatch(r"[a-f0-9]{64}\.png", name)
+    with (folder / name).open("rb") as stream:
+        png = stream.read(1024 * 1024 + 1)
+    assert 0 < len(png) <= 1024 * 1024 and sha256(png).hexdigest() == name[:-4]
+    positions, marker, background = (80, 115, 150, 185, 220), (171, 205, 239), (32, 48, 64)
+    with Image.open(BytesIO(png)) as image:
+        assert image.mode == "RGB" and image.size == (320, 240)
+        colors = [image.getpixel((x + 12, 112)) for x in positions]
+        assert colors.count(marker) == 1 and colors.count(background) == 4
+        x = positions[colors.index(marker)]
+        assert [image.getpixel(point) for point in ((x, 100), (x + 23, 123), (x - 1, 112), (x + 24, 112))] == [
+            marker, marker, background, background]
+        return x, image.tobytes()
+
+
+@pytest.mark.parametrize("order", [("resumed", "scratch"), ("scratch", "resumed")], ids=["warm-first", "cold-first"])
+def test_discovery_checkpoint_paired_no_effect_fixture(tmp_path, capsys, order):
+    """Report a predeclared goal prefix; never confuse it with stopped-at-goal costs."""
+    from contextlib import closing
+    import sqlite3
+
+    cap, seconds, settle_ms, goal = 4, 5, 150, 185
+    keys = ("a", "w")  # The fixture receives both; only w redraws the marker 35 px to the right.
+    codes = _matched_xvfb_keycodes(keys)
+    assert len(set(codes.values())) == 2 and all(codes.values())
+
+    def body(server, game, profile):
+        row = next(r for r in call(server, "GET", "live/targets/linux-x11") if r["xid"] == str(game.window))
+        target = {key: row[key] for key in ("xid", "pid", "process_start_ticks")}
+        assert int(target["pid"]) == os.getpid()
+        return dict(profile=profile, mode="explore", seconds=seconds, window=target, authorize=True, catalog=[],
+                    remember_controls=True, exploration_options={"stagnation_limit":4,"settle_ms":settle_ms})
+
+    def receipts(profile):
+        profile_root = tmp_path / "profiles" / profile
+        uri = (profile_root / "knowledge.sqlite3").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            return dict(db.execute("SELECT session, summary FROM native_control_observations"))
+
+    def run(server, game, params, checkpoint, prior):
+        assert game.snapshot() == dict(stage=0, position=80, received=[])
+        before_count = game.input_event_count()
+        previous_ledger = inspect(server, params["profile"])
+        assert previous_ledger["profile_sessions"] == previous_ledger["matching_sessions"] == prior
+        assert previous_ledger["eligible_keys"] == (["w"] if prior else [])
+        job = call(server, "POST", "live/start", params | {"discovery_checkpoint": checkpoint})
+        row = wait(server, job["id"])
+        if row["state"] != "complete":
+            return dict(outcome="unknown", censored=True, stop=row["state"],
+                        fixture_keypresses=len(game.snapshot()["received"]))
+        report = row["result"]
+        if report["watchdog_stop"] or report["stop"] != "action budget":
+            return dict(outcome="unknown", censored=True, stop=report["stop"], actions_total=report["actions"],
+                        fixture_keypresses=len(game.snapshot()["received"]))
+        scope = report["control_observations"]
+        assert scope["matching_prior_sessions"] == prior and scope["persistence"] == "committed"
+        assert bool(report["exploration"]["prior_supported_taps"]) == bool(prior)
+        assert report["http_requests"] == 0 and report["reward"] is None and not report["promotion"]
+        folder = tmp_path / "profiles" / params["profile"] / "sessions" / report["session"]
+        events = [json.loads(line) for line in (folder / "events.jsonl").read_text().splitlines()]
+        initial, = (e["frame"] for e in events if e["event"] == "initial_observation")
+        native_target, = (e["target_window"] for e in events if e["event"] == "native_target")
+        asks = [e for e in events if e["event"] == "action_request"]
+        effects = [e for e in events if e["event"] == "action_result"]
+        end = events[-1]
+        assert end["event"] == "session_end" and end["http_requests"] == 0
+        assert end["steps"] == len(asks) == len(effects) == report["actions"] <= cap
+        assert not any(e["event"] in {"action_skipped", "session_error"} for e in events)
+        seen = game.snapshot()
+        assert seen["received"] == [("key", codes[a["key"]]) for a in asks]
+        assert game.input_event_count() - before_count == 2 * len(asks)
+        previous, (x, rgb) = initial, _movement_png(folder, initial)
+        assert x == 80
+        full, prefix, reached = [], [], False
+        for step, (ask, effect) in enumerate(zip(asks, effects, strict=True)):
+            key = ask["key"]
+            assert ask["step"] == effect["step"] == step and ask["before"] == previous
+            assert key in keys and ask["action"] == {"kind": "tap", "key": key}
+            assert ask["source"] == "exploration" and effect["reward"] is None and not effect["terminal"]
+            y, after_rgb = _movement_png(folder, effect["after"])
+            unchanged = previous == effect["after"]
+            assert unchanged == (rgb == after_rgb) == (key == "a")
+            assert y == x + 35 * (key == "w")
+            if not reached:
+                prefix.append((previous, key, unchanged))
+            full.append((previous, key))
+            reached |= y == goal
+            previous, x, rgb = effect["after"], y, after_rgb
+        assert x == seen["position"]
+        assert len(asks) == cap
+        return dict(outcome="success" if reached else "failure", censored=False,
+                    stop=report["stop"], actions=[key for _,key in full], actions_total=len(full),
+                    actions_to_goal=len(prefix) if reached else None, within_arm_exact_repeats=len(full)-len(set(full)),
+                    model_requests=0, elapsed_ms=round(end["elapsed_seconds"]*1000),
+                    prefix=prefix if reached else None, anchor=(initial,native_target,report["capture"]["geometry"]),
+                    session=report["session"], checkpoint=report["discovery_checkpoint"],
+                    ledger=inspect(server, params["profile"]))
+
+    def measure(game):
+        with _dashboard_process(tmp_path, cap) as server:
+            warm = create_profile(server, keys=keys)["id"]
+            start_body = body(server, game, warm)
+            old_pid, old_token = server.pid, server.token
+            first = run(server, game, start_body, {"slices":2}, 0)
+            arms = {"first":first}
+            if first["censored"] or first["outcome"] != "success":
+                return arms
+            pause = first["checkpoint"]
+            assert pause["status"] == "paused" and pause["evidence"] == [first["session"]]
+            assert first["ledger"]["profile_sessions"] == 1
+            first_receipt = receipts(warm)
+            assert set(first_receipt) == {first["session"]}
+            url = f"profiles/{warm}/discovery-checkpoints/{pause['job']}"
+            selection = {"job":pause["job"],"revision":pause["revision"]}
+
+        game.command("reset")
+        with _dashboard_process(tmp_path, cap) as server:
+            assert server.pid != old_pid
+            assert request(server,"GET","/api/v1/jobs",
+                           headers={"Authorization":"Bearer "+old_token})[0] == 401
+            assert call(server,"GET",url)|{"profile":warm} == pause
+            assert body(server,game,warm) == start_body
+            assert inspect(server,warm) == first["ledger"] and receipts(warm) == first_receipt
+            denied = start_body | {"authorize":False,"discovery_checkpoint":selection}
+            assert request(server,"POST","/api/v1/live/start",denied)[0] == 400
+            assert not call(server,"GET","jobs") and not game.snapshot()["received"]
+            for label in order:
+                game.command("reset")
+                if label == "resumed":
+                    arms[label] = run(server,game,start_body,selection,1)
+                    if not arms[label]["censored"]:
+                        final = call(server,"GET",url)
+                        assert final["status"] == "completed" and final["evidence"] == [
+                            first["session"], arms[label]["session"]]
+                        assert arms[label]["ledger"]["profile_sessions"] == 2
+                        observed = receipts(warm)
+                        assert set(observed) == {first["session"], arms[label]["session"]}
+                        assert observed[first["session"]] == first_receipt[first["session"]]
+                else:
+                    cold = create_profile(server,keys=keys)["id"]
+                    scratch_body = body(server,game,cold)
+                    assert cold != warm and scratch_body == start_body|{"profile":cold}
+                    arms[label] = run(server,game,scratch_body,{"slices":1},0)
+                    if not arms[label]["censored"]:
+                        assert arms[label]["checkpoint"]["evidence"] == [arms[label]["session"]]
+                        assert arms[label]["ledger"]["profile_sessions"] == 1
+                        assert set(receipts(cold)) == {arms[label]["session"]}
+        return arms
+
+    with fixture("movement") as game:
+        arms = measure(game)
+    known = [row for row in arms.values() if "anchor" in row]
+    assert all(row["anchor"] == arms["first"]["anchor"] for row in known)
+    assert len({row["session"] for row in known}) == len(known)
+    complete = len(arms) == 3 and all(not row["censored"] and row["outcome"] == "success" for row in arms.values())
+    first_prefix = arms["first"].get("prefix") or []
+    all_reference = {pair[:2] for pair in first_prefix}
+    no_effect = {pair[:2] for pair in first_prefix if pair[2]}
+    comparisons = {}
+    if complete:
+        for label in order:
+            prefix = arms[label]["prefix"]
+            comparisons[label] = dict(
+                first_exact_repeats=sum(pair[:2] in all_reference for pair in prefix),
+                first_no_effect_repeats=sum(pair[:2] in no_effect and pair[2] for pair in prefix))
+    n = comparisons.get("scratch", {}).get("first_no_effect_repeats")
+    reduction = 100 * (n - comparisons["resumed"]["first_no_effect_repeats"]) / n if n else None
+    private = {"prefix", "anchor", "session", "checkpoint", "ledger"}
+    public = {label:{k:v for k,v in row.items() if k not in private} for label,row in arms.items()}
+    for missing in {"first", "resumed", "scratch"} - public.keys():
+        public[missing] = {"outcome":"not_run", "censored":True}
+    with capsys.disabled():
+        print("NATIVE_PAIRED_NO_EFFECT_FIXTURE " + json.dumps(dict(
+            source="built_in_isolated_xvfb_fixture", order=order, visible_goal_x=goal, cap=cap,
+            arms=public, observation_complete=complete, first_no_effect_reference=len(no_effect) if first_prefix else None,
+            goal_prefix_comparison=comparisons, no_effect_reduction_percent=reduction,
+            native_game_delivery_verified=False, promotion=False), sort_keys=True))
+    assert complete, "Incomplete owned-fixture comparison; see arm statuses above"
