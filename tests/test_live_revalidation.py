@@ -111,3 +111,26 @@ def test_scheduler_guarded_menu_dispatch_uses_fresh_recapture(tmp_path,policy,ch
     else:
         assert report["stale_reasons"]["visual_change"]>=1
         assert not report["revalidated"]
+
+
+def test_dialog_requires_unchanged_panel_and_interior_left_click():
+    im = Image.new("RGB",(400,240),"navy")
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((80,60,319,179),fill="white")
+    draw.rectangle((218,132,260,158),fill="green")
+    a = Observation.from_image(im)
+    draw.rectangle((10,80,30,110),fill="gold")
+    b = Observation.from_image(im)
+    click = ExtendedAction("click",point=(.6,.6),button="left")
+    assert match_observation(a,b,click) is None
+    assert match_observation(a,b,click,guarded=True) is None
+    assert match_observation(a,b,click,dialog=True) == "guarded_dialog"
+    for other in (Action("a"),replace(click,button="right"),replace(click,point=(.2,.5))):
+        assert match_observation(a,b,other,dialog=True) is None
+    assert match_observation(a,replace(b,geometry=(0,0,400,240)),click,dialog=True) is None
+    im.putpixel((97,78),(0,0,0))
+    assert match_observation(a,Observation.from_image(im),click,dialog=True) is None
+    draw.rectangle((0,0,399,12),fill="white")
+    im.putpixel((97,78),(255,255,255))
+    assert match_observation(a,Observation.from_image(im),click,dialog=True) is None
+    assert match_observation(*frames((2,2)),click,dialog=True) is None

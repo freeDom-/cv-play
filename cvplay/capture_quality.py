@@ -14,7 +14,7 @@ def capture_quality(image):
         raise ValueError("Invalid capture image")
     sample=image.convert("RGB")
     sample.thumbnail((96,96),Image.Resampling.NEAREST)
-    counts=Counter(sample.getdata())
+    counts=Counter(sample.get_flattened_data() if hasattr(sample, 'get_flattened_data') else sample.getdata())
     total=sample.width*sample.height
     dominant,count=counts.most_common(1)[0]
     fraction=count/total

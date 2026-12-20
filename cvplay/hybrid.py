@@ -8,7 +8,7 @@ import time
 from .actions import capabilities_for, action_dict
 from .capture_stream import LatestFrame
 from .reactive import freeze, propose, MAX_TICKS
-from .live_revalidation import match_observation
+from .live_revalidation import MAX_REQUEST_TIMEOUT, match_observation
 
 
 @dataclass(frozen=True)
@@ -115,7 +115,7 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None, _route_qualification=None, record_host_call_timing=False, _host_timing_interrupted=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", turn_region=None, request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None, _route_qualification=None, record_host_call_timing=False, _host_timing_interrupted=None):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -151,14 +151,15 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 type(fallback_after) is not int or not 0<=fallback_after<=8 or
                 (stop_on_abstain and (not model_history or skills or local_policy is not None)) or
                 (fallback_after and not model_history) or
-                revalidation not in ("exact","guarded_menu_edges") or
+                revalidation not in ("exact","guarded_menu_edges","guarded_menu_dialog","guarded_turn") or
+                (revalidation=="guarded_turn") != (turn_region is not None) or
                 (revalidation!="exact" and (not model_history or not stop_on_abstain or skills or local_policy is not None)) or
-                type(request_window_ms) is not int or not 0<=request_window_ms<=18000 or
+                type(request_window_ms) is not int or not 0<=request_window_ms<=(MAX_REQUEST_TIMEOUT+2)*1000 or
                 (request_window_ms and not max_requests) or
                 ((model_history or stop_on_abstain or fallback_after) and (not max_requests or recording is None)) or
                 (max_reasoning_age_ms is not None and (type(max_reasoning_age_ms) is not int or
                  not max_age_ms <= max_reasoning_age_ms <= 30000)) or
-                type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= 20):
+                type(reasoning_join_timeout) not in (int,float) or not 1 <= reasoning_join_timeout <= MAX_REQUEST_TIMEOUT+4):
             raise ValueError("Invalid hybrid limits")
         if (type(record_host_call_timing) is not bool or
                 (record_host_call_timing and (recording is None or session_mode != "explore" or not callable(_host_timing_interrupted)
@@ -212,9 +213,15 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 raise ValueError("Invalid offline reward learning scope or budget")
             reward_policy.start()
             local_policy=reward_policy
+        if turn_region is not None:
+            from .live_revalidation import turn_bounds, turn_indicator
+            turn_region = turn_bounds(turn_region)
         worker = Reasoner(decide,with_history=model_history)
         history=deque(maxlen=8)
-        if native_history and stop_on_abstain:
+        if turn_region is not None:
+            def history_state(obs, *, remember=False):
+                return turn_indicator(obs,turn_region).hex()
+        elif native_history and stop_on_abstain:
             from .native_visual_state import NativeVisualStates
             history_states=NativeVisualStates()
             history_state=history_states.identify
@@ -293,6 +300,14 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             limit = max_reasoning_age_ms if reasoning and max_reasoning_age_ms is not None else max_age_ms
             return 0 <= age <= limit/1000
 
+        def compare(before, after, action, allow_guard):
+            if allow_guard and revalidation == "guarded_turn":
+                return match_observation(before, after, action, turn_region=turn_region, frame_cache=frame_cache)
+            if allow_guard and revalidation == "guarded_menu_dialog":
+                return match_observation(before, after, action, dialog=True, frame_cache=frame_cache)
+            return match_observation(before, after, action,
+                                     guarded=allow_guard and revalidation == "guarded_menu_edges")
+
         def mismatch(proposal, current, *, reasoning, allow_guard=False):
             if proposal.generation!=generation:
                 return "generation",None
@@ -302,8 +317,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 return "capture_age",None
             if proposal.frame.observation.geometry!=current.observation.geometry:
                 return "geometry",None
-            matched=match_observation(proposal.frame.observation,current.observation,proposal.action,
-                                      guarded=allow_guard and revalidation=="guarded_menu_edges")
+            matched=compare(proposal.frame.observation,current.observation,proposal.action,allow_guard)
             return (None,matched) if matched else ("visual_change",None)
 
         while ticks < MAX_TICKS and not stopping() and generation < max_actions:
@@ -343,6 +357,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             if stopping():
                 break
             stage="decision"
+            frame_cache = {}
             result = worker.poll()
             candidate = None
             local = propose(frame.observation,skills,caps) if skills and fresh(frame) else None
@@ -366,6 +381,12 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     stop = _route_qualification.report()["reason"] or "route abstained"
                     break
             if result is not None:
+                # A menu abstention cannot dispatch input. Background animation
+                # must not turn a stop decision into another billable request.
+                if stop_on_abstain and result.action is None:
+                    abstentions+=1
+                    stop="model abstained"
+                    break
                 reason,_=mismatch(result,frame,reasoning=True,allow_guard=True)
                 if reason:
                     stale += 1
@@ -382,9 +403,6 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     candidate = result
                 else:
                     abstentions+=1
-                    if stop_on_abstain:
-                        stop="model abstained"
-                        break
             if local is not None:
                 caps.authorize(local)
                 if candidate is not None and candidate.action != local:
@@ -408,8 +426,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                         call_intervals.clear()
                     check = mailbox.publish(call("recapture",env.observe))
                     reason,validation=mismatch(candidate,check,reasoning=local is None,allow_guard=local is None)
-                    if reason is None and local is None and revalidation=="guarded_menu_edges":
-                        intermediate=match_observation(frame.observation,check.observation,candidate.action,guarded=True)
+                    if reason is None and local is None and revalidation!="exact":
+                        intermediate=compare(frame.observation,check.observation,candidate.action,True)
                         if intermediate is None:
                             reason="visual_change"
                         elif intermediate!="exact":
@@ -568,6 +586,9 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                     if stop_on_abstain:
                                         state=history_state(check.observation,remember=True)
                                         next_state=history_state(after,remember=True)
+                                        if turn_region is not None and state == next_state:
+                                            stop="turn control unchanged"
+                                            break
                                         entry.update(state=state,coarse_state_changed=state!=next_state)
                                     history.append(entry)
                                     if fallback_after:

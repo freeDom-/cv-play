@@ -29,6 +29,8 @@ def test_menu_intent_clicks_visible_control_then_abstains(tmp_path,monkeypatch):
     click={"kind":"click","point":[.5,.5],"button":"left"}
     def chat(obs,context,system,*args):
         assert "menu navigation intent" in system
+        assert "opens another local menu" in system
+        assert "Play" in context["goal"]
         history=context["recent_evidence"]
         if not history:
             assert obs.pixel(.5,.5)==(0,128,0)
@@ -80,3 +82,30 @@ def test_menu_intent_abstains_from_nonleft_click(monkeypatch):
     caps=ActionCapabilities((),("click",),("left","right"))
     monkeypatch.setattr(model,"_chat",lambda *args,**kwargs:{"action":{"kind":"click","point":[.5,.5],"button":"right"},"skill":None})
     assert model.decide_menu(MenuGame().observe(),caps,[]).action is None
+
+
+def test_long_menu_budget_preserves_exact_recapture(tmp_path):
+    game = MenuGame()
+    click = ExtendedAction("click", point=(.5,.5), button="left")
+    report = run_hybrid(game, (), lambda obs, history: click, seconds=30,
+                        max_requests=1, max_actions=1, model_history=True,
+                        stop_on_abstain=True, recording=Recording(tmp_path),
+                        request_window_ms=27000, max_reasoning_age_ms=29000,
+                        reasoning_join_timeout=29, max_age_ms=500)
+    assert game.actions == [click]
+    assert report["revalidated"] == {"exact": 1}
+
+
+def test_animated_menu_abstention_stops_without_another_request(tmp_path):
+    class Animated(MenuGame):
+        tick = 0
+        def observe(self):
+            self.tick += 1
+            return Observation.from_image(Image.new("RGB",(100,80),(self.tick%255,50,80)))
+    game = Animated()
+    report = run_hybrid(game, (), lambda obs, history: None, seconds=2,
+                        max_requests=3, model_history=True, stop_on_abstain=True,
+                        recording=Recording(tmp_path))
+    assert report["stop"] == "model abstained"
+    assert report["reasoning_requests"] == 1
+    assert not game.actions
