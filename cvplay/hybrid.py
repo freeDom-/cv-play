@@ -300,6 +300,14 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             limit = max_reasoning_age_ms if reasoning and max_reasoning_age_ms is not None else max_age_ms
             return 0 <= age <= limit/1000
 
+        def compare(before, after, action, allow_guard):
+            if allow_guard and revalidation == "guarded_turn":
+                return match_observation(before, after, action, turn_region=turn_region, frame_cache=frame_cache)
+            if allow_guard and revalidation == "guarded_menu_dialog":
+                return match_observation(before, after, action, dialog=True, frame_cache=frame_cache)
+            return match_observation(before, after, action,
+                                     guarded=allow_guard and revalidation == "guarded_menu_edges")
+
         def mismatch(proposal, current, *, reasoning, allow_guard=False):
             if proposal.generation!=generation:
                 return "generation",None
@@ -309,10 +317,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 return "capture_age",None
             if proposal.frame.observation.geometry!=current.observation.geometry:
                 return "geometry",None
-            matched=match_observation(proposal.frame.observation,current.observation,proposal.action,
-                                      guarded=allow_guard and revalidation=="guarded_menu_edges",
-                                      dialog=allow_guard and revalidation=="guarded_menu_dialog", frame_cache=frame_cache,
-                                      turn_region=turn_region if allow_guard else None)
+            matched=compare(proposal.frame.observation,current.observation,proposal.action,allow_guard)
             return (None,matched) if matched else ("visual_change",None)
 
         while ticks < MAX_TICKS and not stopping() and generation < max_actions:
@@ -422,10 +427,7 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     check = mailbox.publish(call("recapture",env.observe))
                     reason,validation=mismatch(candidate,check,reasoning=local is None,allow_guard=local is None)
                     if reason is None and local is None and revalidation!="exact":
-                        intermediate=match_observation(frame.observation,check.observation,candidate.action,
-                                                       guarded=revalidation=="guarded_menu_edges",
-                                                       dialog=revalidation=="guarded_menu_dialog", frame_cache=frame_cache,
-                                                       turn_region=turn_region)
+                        intermediate=compare(frame.observation,check.observation,candidate.action,True)
                         if intermediate is None:
                             reason="visual_change"
                         elif intermediate!="exact":
