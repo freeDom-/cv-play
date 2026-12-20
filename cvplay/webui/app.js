@@ -799,7 +799,7 @@ function liveProfileChanged(){
     $("live-mode").querySelector('option[value="continuous"]').disabled=!!native;
     if((unsupported&&$("live-mode").value==="explore")||(native&&$("live-mode").value==="continuous"))$("live-mode").value="preview";
     if(liveSetupProfile!==profile?.id){
-        liveSetupProfile=profile?.id;liveGeneration++;resetLiveDiscovery();
+        liveSetupProfile=profile?.id;$("live-turn-region").value="";liveGeneration++;resetLiveDiscovery();
         $("live-native-check-status").textContent="";
         $("live-learning-variant").value="relative-v1";
         $("live-catalog").value="";$("live-capture-region").value="";$("window").replaceChildren();liveWindows=[];
@@ -810,12 +810,17 @@ function liveProfileChanged(){
 function liveModeChanged(){
     const mode=$("live-mode").value,continuous=mode==="continuous",learning=mode==="learn",evaluating=mode==="evaluate";
     const menu=mode==="model"&&$("live-model-intent").value==="menu";
-    const regionEnabled=["preview","explore","model"].includes(mode)&&nativeGame(managedProfiles.find(p=>p.id===$("live-profile").value)?.game);
+    const turns=mode==="model"&&$("live-model-intent").value==="turns";
+    $("turn-options").hidden=!turns;
+    $("live-turn-region").disabled=!turns;
+    $("live-model-requests").max=turns?3:16;
+    if(turns&&Number($("live-model-requests").value)>3)$("live-model-requests").value=3;
+    const regionEnabled=!turns&&["preview","explore","model"].includes(mode)&&nativeGame(managedProfiles.find(p=>p.id===$("live-profile").value)?.game);
     $("capture-region-options").hidden=!regionEnabled;$("live-capture-region").disabled=!regionEnabled;
-    $("catalog-options").hidden=(mode!=="play"&&mode!=="model"&&!continuous)||menu;
+    $("catalog-options").hidden=(mode!=="play"&&mode!=="model"&&!continuous)||menu||turns;
     $("model-live-options").hidden=mode!=="model";
     $("menu-guard-options").hidden=!menu;$("live-menu-guard").disabled=!menu;
-    if(!menu)$("live-menu-guard").checked=false;
+    if(!menu)$("live-menu-guard").value="exact";
     $("live-request-timeout").disabled=mode!=="model";
     $("live-model-requests").disabled=mode!=="model";$("live-model-intent").disabled=mode!=="model";
     const model=managedProfiles.find(p=>p.id===$("live-profile").value)?.model;
@@ -841,8 +846,9 @@ function liveModeChanged(){
     if(!nativeExplore)resetLiveDiscovery();
     liveDiscoveryChanged();
     $("live-control-status").textContent="";
-    $("live-seconds").max=continuous||learning?120:30;
-    if(!continuous&&!learning&&Number($("live-seconds").value)>30)$("live-seconds").value=30;
+    const durationLimit=continuous||learning?120:(menu||turns)?90:30;
+    $("live-seconds").max=durationLimit;
+    if(Number($("live-seconds").value)>durationLimit)$("live-seconds").value=durationLimit;
 }
 function clearPreview(){
     if(liveUrl)URL.revokeObjectURL(liveUrl);
@@ -894,8 +900,7 @@ $("list-windows").addEventListener("click",guard(async()=>{
 }));
 $("window").addEventListener("change",()=>{$("live-capture-region").value="";$("live-control-status").textContent="";$("live-remember-controls").checked=false;});
 $("live-capture-region").addEventListener("input",()=>{$("live-remember-controls").checked=false;$("live-control-status").textContent="";});
-function readCaptureRegion(){
-    const input=$("live-capture-region");
+function readCaptureRegion(input=$("live-capture-region")){
     if(input.disabled||!input.value.trim())return null;
     const parts=input.value.split(",").map(v=>v.trim()),bounds=parts.map(Number);
     if(parts.length!==4||parts.some(v=>!v)||bounds.some(v=>!Number.isFinite(v)||v<0||v>1)||bounds[2]-bounds[0]<.05||bounds[3]-bounds[1]<.05)throw Error("Enter four normalized region coordinates with at least 5% width and height.");
@@ -928,7 +933,7 @@ function nativeRetestSummary(row,setup,version){
     const effects=counts(telemetry.visual_effects,["paired","changed"]);
     const stop=enumeration(value.stop,["deadline","cancelled","action budget","tick budget","terminal","error",
         "interrupted","deadline before dispatch","cancelled before capture","model abstained","reasoning budget",
-        "repeated unchanged model action","insufficient time for model request","exploration abstained",
+        "turn control unchanged","repeated unchanged model action","insufficient time for model request","exploration abstained",
         "exploration action budget","visual stagnation","repeated visual cycle","visual stagnation after scoped taps",
         "visual stagnation after authorized holds",
         "repeated visual cycle after scoped taps","no untested scoped action in visual state"]);
@@ -1005,7 +1010,7 @@ $("live-form").addEventListener("submit",guard(async()=>{
         (profile.game==="windows"?{hwnd:selectedWindow.hwnd,tid:selectedWindow.tid,pid:selectedWindow.pid}:
         {xid:selectedWindow.xid,pid:selectedWindow.pid,process_start_ticks:selectedWindow.process_start_ticks}):null;
     const intent=$("live-model-intent").value;
-    const catalog=(mode==="play"||mode==="continuous"||(mode==="model"&&intent!=="menu"))&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
+    const catalog=(mode==="play"||mode==="continuous"||(mode==="model"&&intent==="play"))&&$("live-catalog").value.trim()?JSON.parse($("live-catalog").value):[];
     if(nativeGame(profile.game)&&!window)throw Error("Select an authorized window first");
     const body={profile:profile.id,mode,seconds:Number($("live-seconds").value),window,catalog,authorize:true};
     const region=readCaptureRegion();
@@ -1016,8 +1021,13 @@ $("live-form").addEventListener("submit",guard(async()=>{
     if(mode==="model"){
         if(!profile.model)throw Error("Save model settings first.");
         body.authorize_model=true;body.max_requests=Number($("live-model-requests").value);body.model_target=profile.model;body.model_intent=intent;
-        if($("live-request-timeout").value||$("live-menu-guard").checked){
-            body.reasoning_options={timeout:Number($("live-request-timeout").value||8),revalidation:$("live-menu-guard").checked?"guarded_menu_edges":"exact"};
+        if(intent==="turns"){
+            const bounds=readCaptureRegion($("live-turn-region"));
+            if(!bounds||bounds[2]-bounds[0]>.30||bounds[3]-bounds[1]>.20)throw Error("Enter bounds for the turn control only.");
+            body.turn_region=bounds;
+        }
+        if(intent==="turns"||$("live-request-timeout").value||$("live-menu-guard").value!=="exact"){
+            body.reasoning_options={timeout:Number($("live-request-timeout").value||8),revalidation:intent==="turns"?"guarded_turn":$("live-menu-guard").value};
             if(body.seconds<body.reasoning_options.timeout+3)throw Error("Increase session duration for the selected model wait budget.");
         }
     }
@@ -1046,8 +1056,8 @@ $("live-form").addEventListener("submit",guard(async()=>{
         if(["windows","linux-x11"].includes(profile.game)&&["model","explore"].includes(mode)){
             const budget=body.max_requests;
             liveRetestSetup={job:row.id,backend:profile.game,mode,controlOptIn:body.remember_controls===true,
-                intent:["play","menu"].includes(body.model_intent)?body.model_intent:null,
-                revalidation:body.reasoning_options?.revalidation==="guarded_menu_edges"?"guarded_menu_edges":"exact",
+                intent:["play","menu","turns"].includes(body.model_intent)?body.model_intent:null,
+                revalidation:body.model_intent==="turns"?"guarded_turn":body.reasoning_options?.revalidation||"exact",
                 requestBudget:Number.isInteger(budget)&&budget>0&&budget<=10000?budget:null};
         }
         $("live-remember-controls").checked=false;liveJob=row.id;liveSequence=0;clearPreview();

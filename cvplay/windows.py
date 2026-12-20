@@ -27,7 +27,7 @@ def _key_codes(keys):
 
 
 class WindowsGame:
-    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None, external_stop=None, expected_identity=None, capture_only=False, capture_region=None):
+    def __init__(self, hwnd: int, allowed_keys: tuple[str, ...], *, extended=(), buttons=(), stop_file=None, external_stop=None, expected_identity=None, capture_only=False, capture_region=None, fast_png=False):
         if sys.platform != "win32":
             raise RuntimeError("Native Windows Python is required")
         if (not allowed_keys and not extended) or "f12" in allowed_keys:
@@ -40,6 +40,7 @@ class WindowsGame:
         if type(capture_only) is not bool:
             raise ValueError("Invalid capture-only option")
         self._capture_only = capture_only
+        self._fast_png = fast_png
         self._capture_region = validate_region(capture_region)
         self._observed_region = None
         self._capture_diagnostics = None
@@ -221,7 +222,8 @@ class WindowsGame:
         self._capture_diagnostics["quality"]=quality
         if quality["suspect"] and not getattr(self,"_capture_only",False):
             raise RuntimeError("Native capture is suspect blank; use capture-only preview and verify the target")
-        obs=replace(Observation.from_image(image),geometry=geometry,captured_at=captured_at)
+        obs=replace(Observation.from_image(image,fast_png=getattr(self,'_fast_png',False)),
+                    geometry=geometry,captured_at=captured_at)
         self._geometry=geometry
         self._observed_region=cropped
         self._observed_at=captured_at

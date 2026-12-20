@@ -15,6 +15,7 @@ from .native_hybrid import run_native_hybrid,supported
 from .reactive import freeze
 from .storage import Recording
 from .windows import list_windows,window_identity
+from .live_revalidation import MAX_REQUEST_TIMEOUT
 from .native_backend import NATIVE_ENVIRONMENTS,get_native_backend
 from .live_diagnostics import context,record_failure
 
@@ -151,7 +152,7 @@ class LiveDashboard:
         if type(body) is not dict:
             raise ValueError("Invalid supervised session")
         options=body.get("exploration_options")
-        fields=set(body)-{"exploration_options","model_intent","reasoning_options","learning_variant","capture_region","remember_controls","discovery_checkpoint"}
+        fields=set(body)-{"turn_region","exploration_options","model_intent","reasoning_options","learning_variant","capture_region","remember_controls","discovery_checkpoint"}
         if fields not in (required,required|{"episodes","actions"},required|model_fields,required|learn_fields,required|evaluation_fields):
             raise ValueError("Invalid supervised session")
         mode=body["mode"]
@@ -171,19 +172,29 @@ class LiveDashboard:
             raise ValueError("Learning and holdout do not accept playable catalogs")
         assisted=mode=="model"
         intent=body.get("model_intent","play")
-        if ("model_intent" in body and not assisted) or type(intent) is not str or intent not in ("play","menu"):
+        if ("model_intent" in body and not assisted) or type(intent) is not str or intent not in ("play","menu","turns"):
             raise ValueError("Invalid live model intent")
         reasoning_options=body.get("reasoning_options")
         timeout=8
         revalidation="exact"
         if "reasoning_options" in body:
             if (not assisted or type(reasoning_options) is not dict or set(reasoning_options)!={"timeout","revalidation"} or
-                    type(reasoning_options["timeout"]) is not int or not 5<=reasoning_options["timeout"]<=15 or
-                    reasoning_options["revalidation"] not in ("exact","guarded_menu_edges") or
-                    (reasoning_options["revalidation"]!="exact" and intent!="menu")):
+                    type(reasoning_options["timeout"]) is not int or not 5<=reasoning_options["timeout"]<=MAX_REQUEST_TIMEOUT or
+                    reasoning_options["revalidation"] not in (
+                        ("guarded_turn",) if intent=="turns" else
+                        ("exact","guarded_menu_edges","guarded_menu_dialog") if intent=="menu" else ("exact",))):
                 raise ValueError("Invalid live reasoning options")
             timeout=reasoning_options["timeout"]
             revalidation=reasoning_options["revalidation"]
+        turns = intent == "turns"
+        if turns:
+            from .live_revalidation import turn_bounds
+            turn_region = turn_bounds(body.get("turn_region"))
+            if (body.get("catalog") != [] or "capture_region" in body or revalidation != "guarded_turn"
+                    or type(body.get("max_requests")) is not int or not 1 <= body["max_requests"] <= 3):
+                raise ValueError("Invalid turn control scope")
+        elif "turn_region" in body:
+            raise ValueError("Invalid turn control scope")
         if intent=="menu" and body.get("catalog")!=[]:
             raise ValueError("Menu navigation uses model proposals, not a catalog")
         if assisted!=(fields==required|model_fields):
@@ -195,7 +206,7 @@ class LiveDashboard:
             raise ValueError("Invalid continuous session fields")
         seconds=body["seconds"]
         if (type(mode) is not str or mode not in ("preview","play","explore","continuous","model","learn","evaluate") or
-                type(seconds) is not int or not 1<=seconds<=(120 if continuous or learning else 30) or
+                type(seconds) is not int or not 1<=seconds<=(120 if continuous or learning else 90 if intent in ("menu","turns") else 30) or
                 type(body["authorize"]) is not bool or not body["authorize"] or
                 type(body["catalog"]) is not list or len(body["catalog"])>32):
             raise ValueError("Explicit supervised session authorization and limits required")
@@ -215,10 +226,12 @@ class LiveDashboard:
             left_click="click" in caps.extended and "left" in caps.buttons
             if intent=="menu" and not (caps.keys or left_click):
                 raise ValueError("Menu navigation requires authorized keys or left click")
-            if revalidation=="guarded_menu_edges" and not left_click:
+            if revalidation in ("guarded_menu_edges","guarded_menu_dialog") and not left_click:
                 raise ValueError("Guarded menu revalidation requires authorized left click")
             environment=info["game"]
             native=environment in NATIVE_ENVIRONMENTS
+            if turns and (not native or caps.keys or caps.extended != ("click",) or caps.buttons != ("left",)):
+                raise ValueError("Invalid turn control scope")
             discovery=None
             if "discovery_checkpoint" in body:
                 if not native or mode!="explore":
@@ -260,7 +273,7 @@ class LiveDashboard:
                     raise ValueError("Preview/exploration does not accept a playable catalog")
                 if mode=="explore" and native and (set(caps.extended)-{"hold"} or caps.buttons or not caps.keys or "f12" in caps.keys):
                     raise ValueError("Native exploration requires keys and optional authorized holds, without F12")
-            elif intent!="menu":
+            elif intent not in ("menu","turns"):
                 if body["catalog"]:
                     skills=freeze([Skill.parse(raw) for raw in body["catalog"]],caps)
                 elif not continuous and region is None:
@@ -293,7 +306,7 @@ class LiveDashboard:
                 extra={"status":preview.status}
                 max_requests=body["max_requests"] if assisted else 0
                 if assisted:
-                    extra.update(max_reasoning_age_ms=(timeout+4)*1000,reasoning_join_timeout=timeout+4,settle_ms=150 if intent=="menu" else 0,
+                    extra.update(max_reasoning_age_ms=(timeout+4)*1000,reasoning_join_timeout=timeout+4,settle_ms=950 if turns else 150 if intent=="menu" else 0,
                                  model_history=True,fallback_after=2 if intent=="play" else 0,
                                  revalidation=revalidation,request_window_ms=(timeout+2)*1000 if reasoning_options is not None else 0)
                 def decide(obs,history=None):
@@ -346,13 +359,15 @@ class LiveDashboard:
                     check_storage()
                     if region is not None:
                         extra["capture_region"]=region
+                    if turns:
+                        extra["turn_region"]=turn_region
                     if remember_controls:
                         extra["remember_controls"]=True
                     try:
                         if environment!="windows":
                             extra["environment"]=environment
                         report=run_native_hybrid(profile,hwnd,caps,skills,goal=GOALS[environment],
-                            authorize=True,seconds=seconds,max_requests=max_requests,max_actions=app_discovery.MAX_ACTIONS,
+                            authorize=True,seconds=seconds,max_requests=max_requests,max_actions=max_requests if turns else app_discovery.MAX_ACTIONS,
                             model=model,authorize_model=assisted,
                             preview_only=mode=="preview",stop_event=stop,preview=preview,
                             expected_identity=identity,workflow="dashboard",session_mode=mode,model_intent=intent,**extra)

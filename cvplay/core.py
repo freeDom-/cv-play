@@ -26,11 +26,13 @@ class Observation:
     geometry: tuple[int, int, int, int] | None = None
 
     @classmethod
-    def from_image(cls, image: Image.Image) -> Observation:
+    def from_image(cls, image: Image.Image, *, fast_png=False) -> Observation:
         image = image.convert("RGB")
         image.thumbnail((1280, 960))
         buffer = BytesIO()
-        image.save(buffer, format="PNG")
+        # Latency-sensitive capture can trade file size for compression time.
+        # Leave existing digest-based observations on Pillow's default encoder.
+        image.save(buffer, format="PNG", compress_level=1 if fast_png else -1)
         data = buffer.getvalue()
         if len(data) > MAX_FRAME_BYTES:
             raise ValueError("Observation exceeds frame size limit")

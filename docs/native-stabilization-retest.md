@@ -8,7 +8,7 @@ Back up the profile workspace, stop the running dashboard, and install the publi
 
 ## 2. Marble Age (#183)
 
-Select the exact visible game window. Preview first. Use a mouse-only profile (no keys, click/left; drag only if explicitly required), model-assisted play, menu intent, and separate screenshot authorization. Start with 30 seconds, four model requests, thinking off and exact revalidation. Focus the selected game during the countdown. Record actual screen transitions and compare against native action results; verify at least three consecutive valid model decisions across the test runs. Repeat with low reasoning effort and, if needed, a 15-second request wait budget. A longer request budget may reduce the number of decisions admitted in the same session. Use only clearly visible existing local profile/scenario selections; do not enter purchases, login or destructive menus.
+Select the exact visible game window. Preview first. Use a mouse-only profile (no keys, click/left; drag only if explicitly required), model-assisted play, menu intent, and separate screenshot authorization. Start with 30 seconds, four model requests, thinking off and exact revalidation. Focus the selected game during the countdown. Record actual screen transitions and compare against native action results; verify at least three consecutive valid model decisions across the test runs. Repeat with low reasoning effort and, if needed, a 20- or 25-second request wait budget for slower local models (allow at least the timeout plus three seconds for the session). A longer request budget may reduce the number of decisions admitted in the same session. Use only clearly visible existing local profile/scenario selections; do not enter purchases, login or destructive menus.
 
 Check stop reason, reasoning actions/requests, physical HTTP attempts, status, completion token metadata, stale reasons and capture/dispatch counters. Distinguish:
 - no HTTP request: authorization, effective request budget or capture refusal;
@@ -51,3 +51,28 @@ game reports separate and write down what actually happened on the screen;
 this export cannot prove delivery, restart, or native qualification.
 
 Record version/build revision, OS, display scale, model settings (not secrets), actual game behavior and the retest summary, when available. Export the relevant profile recording and SQLite ledger after stopping the application. Review screenshots for private content before sharing. Pending tests include focus loss, resize, Stop/F12, crop mapping, reviewed catalog, timeout/cancellation and other DPI/monitor cells. Report untested separately from failed. The remaining cross-platform roadmap is broader X11 window manager qualification, followed by consent-based Wayland support.
+
+## Supervised turn advancement
+
+For a slow local vision model, menu and turn sessions allow up to 90 seconds.
+The 25-second wait reserves 27 seconds before each request. Exact matching
+remains the default for menu sessions. The optional fixed-dialog mode accepts
+a click inside a centered high-contrast rectangular panel only when its pixels
+remain unchanged and no more than 3% of the frame changes outside it. This is
+a visual heuristic. Verify the destination yourself.
+
+After entering gameplay, use a separate native profile with only left click
+enabled. Preview the full game window. In model-assisted play select **Advance
+turns only**. Specify normalized left, top, right, bottom bounds enclosing only
+the turn button and its changing counter. Measure from the client area's top
+left. Width must be 5–30% and height 5–20%. Do not include adjacent controls.
+The model sees the entire screenshot and the approved bounds. It can abstain.
+
+Start with one request and keep F12 available. The limit is three requests
+and at most three clicks. Each proposed point must be inside the bounds.
+A fresh check requires unchanged control pixels and a small surrounding margin
+when background motion affects up to 5% of the frame. Focus, window identity,
+geometry and capture age checks still apply. An unchanged control after a
+click stops the session. A hover effect or animation can change control pixels
+without advancing a turn. Verify the turn number independently. This mode
+does not allocate resources, select research or measure strategy quality.

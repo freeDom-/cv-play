@@ -21,7 +21,7 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                       seconds=10, interval_ms=50, max_age_ms=500,
                       max_actions=20, max_requests=10, watchdog_ms=3000,
                       preview_only=False, stop_event=None, preview=None, expected_identity=None,
-                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False, environment="windows", paired_control_probe=None, record_host_call_timing=False):
+                      local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, workflow="cli", session_mode=None, settle_ms=0, model_intent="play", turn_region=None, model_history=False, fallback_after=0, revalidation="exact", request_window_ms=0, capture_region=None, remember_controls=False, environment="windows", paired_control_probe=None, record_host_call_timing=False):
     """No automatic learning: native desktop rewards are unknown.
 
     Only explicitly selected frames go to an explicitly authorized endpoint.
@@ -43,11 +43,20 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
     left_click="click" in caps.extended and "left" in caps.buttons
     if model_intent=="menu" and not (caps.keys or left_click):
         raise ValueError("Menu navigation requires authorized keys or left click")
-    if revalidation=="guarded_menu_edges" and not left_click:
+    if revalidation in ("guarded_menu_edges","guarded_menu_dialog") and not left_click:
         raise ValueError("Guarded menu revalidation requires authorized left click")
-    if revalidation!="exact" and model_intent!="menu":
+    turns = model_intent == "turns"
+    if turns:
+        from .live_revalidation import turn_bounds
+        turn_region = turn_bounds(turn_region)
+        if (caps != ActionCapabilities((), ("click",), ("left",)) or capture_region is not None
+                or revalidation != "guarded_turn" or max_actions > 3 or max_requests > 3):
+            raise ValueError("Invalid turn control scope")
+    elif turn_region is not None or revalidation == "guarded_turn":
+        raise ValueError("Invalid turn control scope")
+    if revalidation!="exact" and model_intent!="menu" and not turns:
         raise ValueError("Guarded revalidation is menu-only")
-    if model_intent not in ("play","menu") or (model_intent=="menu" and (model is None or skills or not model_history)):
+    if model_intent not in ("play","menu","turns") or (model_intent in ("menu","turns") and (model is None or skills or not model_history)):
         raise ValueError("Invalid native model intent")
     if not isinstance(goal,str) or not goal.strip() or len(goal)>1000:
         raise ValueError("Invalid native gameplay goal")
@@ -108,6 +117,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             network_authorized=authorize_model,window=backend.target_metadata(hwnd,identity),model=model)
         if model is not None:
             metadata["model_intent"]=model_intent
+            if turns:
+                metadata["turn_region"]=turn_region
             metadata["revalidation"]=revalidation
             metadata["request_window_ms"]=request_window_ms
         if capture_region is not None:
@@ -137,6 +148,8 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                 extra["capture_only"]=True
             if capture_region is not None:
                 extra["capture_region"]=capture_region
+            if turns and environment=="windows":
+                extra["fast_png"]=True
             env = backend.open(hwnd,caps,stop_file=monitor.stop_file,**extra)
             # The backend has revalidated the identity on the owner thread.
             # Include the observed PID/TID even for CLI sessions without an explicit expected identity.
@@ -176,7 +189,9 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
             def decide(obs,history=None):
                 if model is None or (max_reasoning_age_ms is not None and model.calls>=model.max_calls):
                     return None
-                if model_intent=="menu":
+                if turns:
+                    decision=model.decide_turn(obs,caps,history or [],turn_region)
+                elif model_intent=="menu":
                     decision=model.decide_menu(obs,caps,history or [])
                 elif caps.extended:
                     decision = model.decide_action(obs,caps,history or [],goal)
@@ -199,11 +214,11 @@ def run_native_hybrid(profile, hwnd, caps, skills, *, goal, authorize=False,
                                 cancelled=cancelled,expected_capabilities=caps,
                                 recording=recording,objective=objective,preview=capture_preview if preview is not None else None,local_policy=local_policy,
                                 max_reasoning_age_ms=max_reasoning_age_ms,reasoning_join_timeout=reasoning_join_timeout,status=status,settle_ms=settle_ms,model_history=model_history,
-                                stop_on_abstain=model_intent=="menu",fallback_after=fallback_after,
+                                stop_on_abstain=model_intent in ("menu","turns"),turn_region=turn_region,fallback_after=fallback_after,
                                 revalidation=revalidation,request_window_ms=request_window_ms,
                                 live_model=model if isinstance(model,OpenAIModel) else None,
                                 native_history=model_intent=="menu",session_mode=metadata["mode"],
-                                reasoning_capture_ms=(500 if model_intent=="menu" else 250) if isinstance(model,OpenAIModel) else 0,
+                                reasoning_capture_ms=(500 if model_intent in ("menu","turns") else 250) if isinstance(model,OpenAIModel) else 0,
                                 **paired_options,**timing_options)
             stage="watchdog_cleanup"
             watchdog_stopped = monitor.stopped()

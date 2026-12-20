@@ -32,12 +32,13 @@ def test_model_config_preserves_cli_options(tmp_path,monkeypatch):
     assert profile.setting("model_config")==saved
 
 
-def test_explicit_model_live_authorization_and_action(tmp_path,monkeypatch):
+@pytest.mark.parametrize("timeout", [None, 20, 25])
+def test_explicit_model_live_authorization_and_action(tmp_path,monkeypatch,timeout):
     calls=[]
     def decide(self,obs,keys,history,goal):
         self.calls+=1
         self.decisions+=1
-        calls.append(self.reasoning_fields)
+        calls.append((self.reasoning_fields,self.timeout,self.deadline))
         return Decision(Action("s"))
     monkeypatch.setattr(OpenAIModel,"decide",decide)
     with running(tmp_path) as server:
@@ -52,13 +53,17 @@ def test_explicit_model_live_authorization_and_action(tmp_path,monkeypatch):
         assert request(server,"POST",path,body|{"authorize_model":False})[0]==400
         assert request(server,"POST",path,body|{"max_requests":0})[0]==400
         assert request(server,"POST",path,body|{"model_target":target|{"model":"different"}})[0]==400
+        if timeout:
+            body.update(seconds=timeout+3, reasoning_options={"timeout":timeout,"revalidation":"exact"})
+            assert request(server,"POST",path,body|{"seconds":timeout+2})[0]==400
+            assert request(server,"POST",path,body|{"seconds":30,"reasoning_options":{"timeout":26,"revalidation":"exact"}})[0]==400
         assert not calls
         job=call(server,"POST","live/start",body)
         row=wait(server,job["id"])
         assert row["state"]=="complete",row
         assert row["result"]["reasoning_actions"]==1 and row["result"]["http_requests"]==1
         assert row["result"]["stop"]=="reasoning budget"
-        assert calls==[{"reasoning_effort":"low"}]
+        assert calls==[({"reasoning_effort":"low"},timeout or 8,(timeout or 8)+2)]
 
 
 def test_delayed_reasoning_requires_fresh_exact_recapture():
@@ -73,3 +78,24 @@ def test_delayed_reasoning_requires_fresh_exact_recapture():
     report=run_hybrid(env,[],slow,seconds=1,interval_ms=10,max_age_ms=30,
                       max_reasoning_age_ms=500,max_requests=1)
     assert not env.actions and report["stale_skips"]>0
+
+
+def test_long_dialog_session_is_scoped_to_menu_clicks(tmp_path,monkeypatch):
+    def abstain(self,obs,caps,history):
+        self.calls += 1
+        self.decisions += 1
+        return Decision(None)
+    monkeypatch.setattr(OpenAIModel,"decide_menu",abstain)
+    with running(tmp_path) as server:
+        profile=call(server,"POST","profiles",{"label":"Menu","game":"moving","capabilities":None})
+        target={"endpoint":"http://127.0.0.1:8080/v1","model":"test"}
+        configured=call(server,"POST","profiles/"+profile["id"]+"/model",{"model":target})
+        body=dict(profile=profile["id"],mode="model",seconds=90,window=None,authorize=True,
+                  catalog=[],authorize_model=True,max_requests=4,model_target=configured["model"],
+                  model_intent="menu",reasoning_options=dict(timeout=25,revalidation="guarded_menu_dialog"))
+        for override in ({"seconds":91},{"model_intent":"play","seconds":30}):
+            assert request(server,"POST","/api/v1/live/start",body|override)[0]==400
+        job=call(server,"POST","live/start",body)
+        row=wait(server,job["id"])
+        assert row["state"]=="complete",row
+        assert row["result"]["stop"]=="model abstained"
