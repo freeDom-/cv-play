@@ -451,3 +451,139 @@ def test_legacy_bytes_are_stable_with_new_code(tmp_path):
     assert not db_path(profile).is_symlink()
     with closing(sqlite3.connect(db_path(profile))) as db:
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='moving_appearance_episodes_v1'").fetchone()
+
+
+def compare_cli(home, incumbent, challenger, *, error=None):
+    return cli(home, "compare-moving-frozen-offline", "--incumbent", incumbent[0],
+               "--incumbent-sha256", incumbent[1], "--challenger", challenger[0],
+               "--challenger-sha256", challenger[1], *SELECTED, "--authorize", error=error)
+
+
+def test_scoped_comparison_forward_reverse_and_explicit_replay(fitted, tmp_path):
+    a, b, retained, _ = fitted
+    watched = [a[0], b[0], db_path(retained)]
+    original = [p.read_bytes() for p in watched]
+    result = compare_cli(tmp_path, a, b)
+    assert result["new_coverage"] == ["sand"] and not result["lost_coverage"]
+    assert result["policies"] == {"incumbent": {"coverage": ["stock"], "snapshot_sha256": a[1]},
+                                   "challenger": {"coverage": ["sand", "stock"], "snapshot_sha256": b[1]}}
+    assert result["seeds"] == list(range(731240200, 731240204))
+    assert result["limits"] == dict(seconds=10, max_actions=16, max_age_ms=1000)
+    assert not result["regressions"] and not result["same_coverage_gains"] and not result["incomplete"]
+    assert {row["seed"] for row in result["new_coverage_goals"]} == set(result["seeds"])
+    reverse = compare_cli(tmp_path, b, a)
+    assert reverse["lost_coverage"] == ["sand"] and not reverse["new_coverage"] and not reverse["regressions"]
+    assert not reverse["incomplete"] and not reverse["new_coverage_goals"]
+    for row, rollback in zip(result["pairs"], reverse["pairs"], strict=True):
+        assert (row["appearance"], row["seed"]) == (rollback["appearance"], rollback["seed"])
+        assert row["incumbent"] == rollback["challenger"] and row["challenger"] == rollback["incumbent"]
+        assert row["challenger"]["outcome"] == "goal" and row["challenger"]["actions"] == 2
+        assert row["challenger"]["reasoning_requests"] == row["challenger"]["http_requests"] == 0
+        if row["appearance"] == "stock":
+            assert row["initial_frames_match"] is True and row["classification"] == "retained_goal"
+            assert row["incumbent"] == row["challenger"]
+        else:
+            assert row["initial_frames_match"] is None and row["classification"] == "new_coverage_goal"
+            assert rollback["classification"] == "lost_coverage"
+            assert row["incumbent"] == dict(outcome="uncovered", reason="appearance_not_qualified", actions=0)
+    # Explicitly choose the old pin again using ordinary Play; no comparison
+    # creates or updates an active strategy. Recheck the stable trace identity.
+    first = result["pairs"][0]
+    replay = play(tmp_path, *a, "stock", first["seed"])
+    assert sha256(canonical(replay["trace"]).encode()).hexdigest() == first["incumbent"]["trajectory_sha256"]
+    play(tmp_path, *a, "sand", first["seed"], error="not qualified")
+    assert all(result[field] is False for field in ("start_novelty_checked", "native_desktop", "network_authorized",
+                                                       "recording_retained", "promotion"))
+    assert [p.read_bytes() for p in watched] == original and not list(tmp_path.iterdir())
+
+
+def test_same_coverage_with_nonmatching_rule_is_a_regression(fitted, tmp_path):
+    a, _, _, _ = fitted
+    raw = json.loads(a[0].read_bytes())
+    # A fixture-only malformed *hypothesis*, not a malformed artifact: keep
+    # both stage kinds structurally qualified but make the stock initial
+    # click hypothesis point at a color absent in any actual owned start.
+    changed_positive = 0
+    for row in raw["rows"]:
+        rule = json.loads(row[1])
+        if rule["action"]["kind"] == "click" and rule["target"]["color"] == [7, 6, 1]:
+            rule["target"]["color"] = [0, 0, 0]
+            row[1] = canonical(rule)
+            changed_positive += row[2] > 0
+    assert changed_positive >= 2
+    changed = tmp_path / "different-stock.json"
+    data = canonical(raw).encode()
+    changed.write_bytes(data)
+    result = compare_cli(tmp_path, a, (changed, sha256(data).hexdigest()))
+    assert not result["new_coverage"] and not result["lost_coverage"] and not result["incomplete"]
+    assert result["regressions"] == [dict(appearance="stock", seed=seed) for seed in result["seeds"]]
+    for row in result["pairs"]:
+        if row["appearance"] == "stock":
+            assert row["initial_frames_match"] is True and row["classification"] == "same_coverage_regressed"
+            assert row["challenger"]["outcome"] == "abstained"
+            assert row["challenger"]["reason"] == "no_qualified_rule" and row["challenger"]["actions"] == 0
+        else:
+            assert row["classification"] == "both_uncovered" and row["initial_frames_match"] is None
+    assert list(tmp_path.iterdir()) == [changed]
+
+
+def test_comparison_rejects_second_pin_before_constructing_simulator(fitted, tmp_path, monkeypatch):
+    from cvplay.moving_frozen_comparison import compare
+
+    a, b, _, _ = fitted
+    raw = json.loads(b[0].read_bytes())
+    raw["coverage"].append("charcoal")
+    target = tmp_path / "invalid.json"
+    data = canonical(raw).encode()
+    target.write_bytes(data)
+
+    def unexpected(*_, **__):
+        pytest.fail("both v2 artifacts must be valid before constructing a simulator")
+
+    monkeypatch.setattr(MovingPuzzle, "__init__", unexpected)
+    with pytest.raises(ValueError, match="authorization required"):
+        compare(*a, *b, moving_domain=APPEARANCE_DOMAIN)
+    with pytest.raises(ValueError, match="scope, or coverage"):
+        compare(*a, target, sha256(data).hexdigest(), moving_domain=APPEARANCE_DOMAIN, authorize=True)
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        compare(*a, b[0], "0" * 64, moving_domain=APPEARANCE_DOMAIN, authorize=True)
+    with pytest.raises(ValueError, match="two distinct"):
+        compare(*a, *a, moving_domain=APPEARANCE_DOMAIN, authorize=True)
+    args = ("compare-moving-frozen-offline", "--incumbent", a[0], "--incumbent-sha256", a[1],
+            "--challenger", b[0], "--challenger-sha256", b[1], *SELECTED)
+    cli(tmp_path, *args, error="--authorize")
+    cli(tmp_path, "--profile", tmp_path / "not-created", *args, "--authorize", error="not a profile")
+    compare_cli(tmp_path, a, (target, sha256(data).hexdigest()), error="scope, or coverage")
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_comparison_budget_cutoffs_are_incomplete_not_regressions(fitted, monkeypatch):
+    from cvplay import moving_frozen_comparison as comparison
+
+    a, b, _, _ = fitted
+    monkeypatch.setattr(frozen, "PLAY_MAX_ACTIONS", 1)
+    monkeypatch.setattr(comparison, "PLAY_MAX_ACTIONS", 1)
+    result = comparison.compare(*a, *b, moving_domain=APPEARANCE_DOMAIN, authorize=True)
+    assert len(result["incomplete"]) == len(result["pairs"]) == 8
+    assert not result["regressions"] and not result["new_coverage_goals"]
+    for row in result["pairs"]:
+        assert row["classification"] == "incomplete"
+        assert row["challenger"]["outcome"] == "incomplete" and row["challenger"]["reason"] == "budget"
+        assert row["challenger"]["actions"] == result["limits"]["max_actions"] == 1
+
+
+def test_comparison_refuses_mismatched_actual_starts(fitted, monkeypatch):
+    from cvplay import moving_frozen_comparison as comparison
+
+    a, b, _, _ = fitted
+    actual = comparison._play_validated_rows
+
+    def different_initial(*args, **kw):
+        rows = actual(*args, **kw)
+        if args[1] == b[1]:
+            rows["initial_frame"] = "0" * 64
+        return rows
+
+    monkeypatch.setattr(comparison, "_play_validated_rows", different_initial)
+    with pytest.raises(ValueError, match="paired initial frames differ"):
+        comparison.compare(*a, *b, moving_domain=APPEARANCE_DOMAIN, authorize=True)

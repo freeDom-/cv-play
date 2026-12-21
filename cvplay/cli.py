@@ -153,6 +153,12 @@ def _main(argv=None):
     frozen_play.add_argument("--authorize", action="store_true", required=True)
     frozen_play.add_argument("--moving-domain", choices=("moving-appearance-v1",))
     frozen_play.add_argument("--moving-appearance", choices=("stock", "sand"))
+    moving_compare = sub.add_parser("compare-moving-frozen-offline", help="Compare two scoped pinned Moving snapshots")
+    for arm in ("incumbent", "challenger"):
+        moving_compare.add_argument(f"--{arm}", type=Path, required=True)
+        moving_compare.add_argument(f"--{arm}-sha256", required=True)
+    moving_compare.add_argument("--moving-domain", choices=("moving-appearance-v1",), required=True)
+    moving_compare.add_argument("--authorize", action="store_true", required=True)
     explore_live = sub.add_parser("visual-explore-live",help="Explicitly authorized key-only visual exploration on supported native desktops")
     explore_live.add_argument("--hwnd","--target",dest="hwnd",type=int,required=True)
     explore_live.add_argument("--backend",choices=("windows","linux-x11"),default="windows")
@@ -994,6 +1000,19 @@ def _main(argv=None):
             serve(args.workspace,args.port,enable_native=args.enable_native,live_recording_quota_mib=args.live_recording_quota_mib,live_min_free_mib=args.live_min_free_mib)
         except (ValueError,OSError) as exc:
             parser.error(str(exc))
+        return
+    if args.command == "compare-moving-frozen-offline":
+        from .moving_frozen_comparison import compare
+        if args.profile != Path(".cv-play/demo"):
+            parser.error("Frozen comparison takes pinned snapshots, not a profile")
+        try:
+            report = compare(args.incumbent, args.incumbent_sha256, args.challenger, args.challenger_sha256,
+                             moving_domain=args.moving_domain, authorize=args.authorize)
+        except ValueError as exc:
+            parser.error(str(exc))
+        except (OSError, RuntimeError):
+            parser.error("Could not complete the offline Moving comparison")
+        print(json.dumps(report, indent=2))
         return
     if args.command in ("freeze-moving-offline", "play-moving-frozen-offline"):
         import sqlite3

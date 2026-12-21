@@ -216,3 +216,48 @@ The public CLI tests compare both pins on disjoint held-out layout seeds,
 check each independently visible terminal image, and replay the old pin.
 This test measures retention when adding one known renderer appearance, not
 training efficiency, generic theme transfer, or real-game/native readiness.
+
+### Compare two explicitly pinned scoped snapshots
+
+After freezing both artifacts, compare their observed behavior without a
+training profile or an active selected snapshot. Supply both pins separately
+from the chosen files. Both must be distinct schema-v2 scoped artifacts:
+
+```bash
+cv-play compare-moving-frozen-offline --moving-domain moving-appearance-v1 \
+  --incumbent moving-incumbent.json --incumbent-sha256 INCUMBENT_SHA256 \
+  --challenger moving-candidate.json --challenger-sha256 CANDIDATE_SHA256 \
+  --authorize
+```
+
+The command fully reads and verifies both artifacts before constructing any
+simulator. It deliberately refuses legacy snapshots. It runs each covered
+arm on four fixed public seeds (731240200–731240203) for each of `stock` and
+`sand`. Arms use the ordinary owned frozen Play scheduler with separate
+simulators and recordings, alternating order, and the same ten-second,
+16-action, 1,000 ms observation-age limits. Two recorded starts on the same
+seed and appearance must match before the command reports a paired result.
+An uncovered arm is not run and has no start verification. Seeds are
+outside the scoped training reservation; the snapshots do not establish
+whether the evaluation PNG contents were seen in training.
+
+Coverage is the validated artifact claim, not a goal. A goal requires a
+verified trajectory, a positive terminal simulator outcome, and the blank
+appearance-colored goal frame. An abstention is a reported policy stop, not
+a budget failure; a budget limit, unverified terminal, or unverifiable
+trajectory is incomplete. The report separates new and lost coverage,
+observed goals on new coverage, gains on shared coverage, and regressions
+where an incumbent reached a matched goal but the covered challenger
+abstained. Unknown or invalid artifacts never count as uncovered. An
+incomplete comparison is not evidence that a challenger is safe to select.
+
+For explicit rollback, keep both artifacts and pass the old path and pin to
+ordinary `play-moving-frozen-offline` again. There is no stored selection to
+change. In the owned stock→stock+sand example above, all four stock starts
+retained their goals and all four sand starts were reached only by the newly
+covered artifact. Reversing the pins reported lost sand coverage, not a
+same-coverage regression; explicitly replaying the old stock pin reproduced
+the old trajectory. No profile, registry, artifact, or learning data is
+changed; temporary recordings are not retained. The comparison never runs a
+model, sends network requests, approves a strategy, or qualifies a native
+game or an unseen appearance.

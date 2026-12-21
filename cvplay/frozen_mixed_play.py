@@ -29,6 +29,7 @@ MAX_ROWS = 256
 MAX_RULE_BYTES = 4096
 MAX_SQL_VALUE_BYTES = 16_384
 MAX_DB_BYTES = 64 * 1024 * 1024
+PLAY_SECONDS, PLAY_MAX_ACTIONS, PLAY_MAX_AGE_MS = 10, 16, 1000
 SCOPE = canonical(dict(game=GAME, backend="owned-offline-simulator", image_size=[320, 240],
                        encoder="mixed-reward-v2-context-v1", variant=VARIANT, capabilities=CAPS.describe()))
 LEDGER_SCOPE = canonical(dict(version=2, game=GAME, capabilities=CAPS.describe()))
@@ -227,7 +228,7 @@ def _read_pinned(path, expected_digest):
         raise ValueError("Invalid bounded frozen snapshot") from exc
 
 
-def _read_appearance(path, digest, appearance):
+def _read_appearance(path, digest):
     from .moving_appearance_scope import validate
     data = _pinned_bytes(path, digest)
     try:
@@ -240,9 +241,11 @@ def _read_appearance(path, digest, appearance):
             raise ValueError("Invalid appearance snapshot scope or coverage")
     except (ValueError, RecursionError, OverflowError, TypeError):
         raise ValueError("Invalid bounded Moving appearance snapshot, scope, or coverage") from None
-    if appearance not in coverage:
-        raise ValueError("Selected Moving appearance is not qualified in this pinned snapshot")
-    return rows
+    return rows, tuple(coverage)
+
+
+class IncompleteFrozenTrajectory(ValueError):
+    """The simulator ran, but its recorded trajectory could not be verified."""
 
 
 def _no_reasoning(_obs):
@@ -256,16 +259,24 @@ def play(path, expected_digest, *, authorize=False, seed=720000000, moving_domai
     if type(seed) is not int or not 0 <= seed < 1000000000:
         raise ValueError("Invalid owned simulator reset seed")
     scoped = moving_domain is not None or moving_appearance is not None
-    domain_report = {}
     if scoped:
         from .moving_appearance_scope import END_SEED, LOW_SEED, selection
         selection(moving_domain, moving_appearance)
         if LOW_SEED <= seed < END_SEED:
             raise ValueError("Moving appearance Play requires a reset seed outside the reserved training band")
-        rows = _read_appearance(path, expected_digest, moving_appearance)
-        domain_report = dict(moving_domain=moving_domain, moving_appearance=moving_appearance)
+        rows, coverage = _read_appearance(path, expected_digest)
+        if moving_appearance not in coverage:
+            raise ValueError("Selected Moving appearance is not qualified in this pinned snapshot")
     else:
         rows = _read_pinned(path, expected_digest)
+    return _play_validated_rows(rows, expected_digest, seed, moving_appearance=moving_appearance,
+                                _measure_latency=_measure_latency)
+
+
+def _play_validated_rows(rows, expected_digest, seed, *, moving_appearance=None, _measure_latency=False):
+    """Shared owned-simulator loop, after the caller validates pins and scope."""
+    scoped = moving_appearance is not None
+    domain_report = dict(moving_domain=APPEARANCE_DOMAIN, moving_appearance=moving_appearance) if scoped else {}
     policy = RegionLearner(CAPS, rows, frozen=True, variant=VARIANT)
     with TemporaryDirectory(prefix="cv-play-frozen-") as root:
         tape = Recording(Path(root), max_bytes=1_048_576, terminal_reserve=8192)
@@ -277,15 +288,19 @@ def play(path, expected_digest, *, authorize=False, seed=720000000, moving_domai
         except BaseException:
             env.close()
             raise
-        report = run_hybrid(env, (), _no_reasoning, max_requests=0, seconds=10, max_actions=16,
-                            max_age_ms=1000, recording=tape, expected_capabilities=CAPS,
+        report = run_hybrid(env, (), _no_reasoning, max_requests=0, seconds=PLAY_SECONDS,
+                            max_actions=PLAY_MAX_ACTIONS, max_age_ms=PLAY_MAX_AGE_MS,
+                            recording=tape, expected_capabilities=CAPS,
                             reward_policy=policy, session_mode="play",
                             _measure_frozen_moving_latency=_measure_latency)
         latency = report.pop("latency_samples_ms", None)
         tape.event("session_end", steps=report["actions"], **report)
         if latency is not None:
             report["latency_samples_ms"] = latency
-        trajectory = _trace(tape, report, CAPS)
+        try:
+            trajectory = _trace(tape, report, CAPS)
+        except ValueError as exc:
+            raise IncompleteFrozenTrajectory(str(exc)) from None
         return dict(report, game=GAME, seed=seed, snapshot_sha256=expected_digest, network_authorized=False,
                     initial_frame=trajectory["initial_frame"], trace=trajectory["trace"],
                     http_requests=0, native_desktop=False, reward_authority="trusted_offline_simulator",
