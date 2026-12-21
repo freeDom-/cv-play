@@ -27,6 +27,10 @@ Use the original keyboard-only profile and the same capture scope for all sessio
 Use the [offline Explore summary comparison](native-explore-retest-summary.md)
 to check prior session count changes across the ordered downloads. Verify
 restart, exact profile/crop and actual in-game behavior separately.
+If the original completed Explore recordings are available, document visible
+movement separately with [exact operator objective labels](discovery-mechanics.md#attach-an-operators-visible-objective-label).
+The labels are not part of the sanitized downloads and do not change reward
+or qualify the run on their own.
 
 ## 4. Automated native testability
 

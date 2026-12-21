@@ -11,11 +11,12 @@ from .actions import ExtendedAction, action_dict
 from .contextual_controls import ControlContext, _control_scope, _inspect_scoped, _schedule
 from .core import Action
 from .discovery_evidence import _capabilities
-from .discovery_states import VERSION, _connect, _contexts, _evidence
+from .discovery_states import VERSION, _connect, _contexts, _evidence, _hash
 from .storage import canonical
 
 MAX_SESSIONS = 16
 MAX_ACTIONS = 256
+_NO_LABELS = object()
 
 
 def _recorded_action(raw, caps):
@@ -26,14 +27,21 @@ def _recorded_action(raw, caps):
     return canonical(raw)
 
 
-def _collect_actions(groups, body, session, caps):
+def _collect_actions(groups, body, session, caps, *, targets=None, digest=None):
     context = iter(_contexts(body))
     next(context)  # Initial frame, not an issued action.
     for action in body["actions"]:
         before, history = next(context)
         frames = action["frames"]
-        for _ in frames[1:]:
-            next(context)
+        for index, frame in enumerate(frames[1:], 1):
+            after, after_history = next(context)
+            if targets is not None:
+                target = dict(session=session, step=action["step"], observation=index,
+                              evidence_sha256=digest, role=frame["role"], state=f"{after}:{after_history}")
+                location = session, action["step"], index
+                if location in targets:
+                    raise ValueError("Repeated indexed objective target")
+                targets[location] = target
         first_change = next((frame["role"] for frame in frames[1:]
                              if frame["sha256"] != before), None)
         reward, source = action["reward"], action["reward_source"]
@@ -70,13 +78,17 @@ def _hypotheses(observations):
     )
 
 
-def inspect_mechanics(root, sessions, *, control_offsets_ms=None):
+def inspect_mechanics(root, sessions, *, control_offsets_ms=None,
+                      objective_label_targets=False, objective_labels=_NO_LABELS):
     """Report exact contextual hypotheses, keeping control comparisons separate."""
     if (type(sessions) not in (tuple, list) or not 1 <= len(sessions) <= MAX_SESSIONS or
             any(type(s) is not str for s in sessions) or len(set(sessions)) != len(sessions)):
         raise ValueError("Select 1–16 distinct indexed sessions")
     if control_offsets_ms is not None:
         _schedule(control_offsets_ms)
+    if objective_label_targets and objective_labels is not _NO_LABELS:
+        raise ValueError("Select objective targets or annotations, not both")
+    targets = {} if objective_label_targets or objective_labels is not _NO_LABELS else None
     groups = defaultdict(list)
     sources = {}
     scope = None
@@ -111,10 +123,15 @@ def inspect_mechanics(root, sessions, *, control_offsets_ms=None):
                     raise ValueError("Profile binding does not match the discovery scope")
             elif scope_key != current:
                 raise ValueError("Cannot compare different discovery scopes")
+            if targets is not None and (
+                type(body.get("schema_version")) is not int or body["schema_version"] != 1
+                or body.get("source") != "native_recording" or body.get("mode") not in ("explore", "learn")
+            ):
+                raise ValueError("Objective labels require indexed native Explore or Learn evidence")
             action_count += len(body["actions"])
             if action_count > MAX_ACTIONS:
                 raise ValueError("Mechanics action budget exceeded; select fewer sessions")
-            _collect_actions(groups, body, session, caps)
+            _collect_actions(groups, body, session, caps, targets=targets, digest=digest)
 
         result = []
         for (frame, history, action), observations in sorted(groups.items()):
@@ -124,9 +141,18 @@ def inspect_mechanics(root, sessions, *, control_offsets_ms=None):
                 db, control_scope, ControlContext(frame, history), action, control_offsets_ms)
             result.append(dict(frame=frame, history=history, action=json.loads(action),
                                control_comparison=control, **_hypotheses(observations)))
+        extra = {}
+        if targets is not None:
+            scope_sha256 = _hash([VERSION, scope])
+            if objective_label_targets:
+                extra["operator_objective_targets"] = dict(schema_version=1, scope_sha256=scope_sha256,
+                                                           targets=[targets[k] for k in sorted(targets)])
+            else:
+                from .discovery_objective_labels import bind_labels
+                extra["operator_objectives"] = bind_labels(objective_labels, scope_sha256, targets)
     return dict(scope=scope, state_encoder=VERSION, sources=sources,
                 control_offsets_ms=control_offsets_ms, hypotheses=result,
-                authority="descriptive_only", causal=False, reward_inferred=False, promotion=False)
+                authority="descriptive_only", causal=False, reward_inferred=False, promotion=False, **extra)
 
 
 def main(argv=None):
@@ -134,10 +160,23 @@ def main(argv=None):
     parser.add_argument("--profile", required=True, type=Path)
     parser.add_argument("--sessions", required=True, nargs="+")
     parser.add_argument("--control-offsets-ms", nargs="+", type=int)
+    labels = parser.add_mutually_exclusive_group()
+    labels.add_argument("--objective-label-targets", action="store_true",
+                        help="List exact result/passive observation targets for manual labels")
+    labels.add_argument("--objective-labels", type=Path, metavar="MANIFEST",
+                        help="Attach bounded caller-supplied objective labels to the report only")
     args = parser.parse_args(argv)
+    manifest = _NO_LABELS
+    if args.objective_labels is not None:
+        from .discovery_objective_labels import read_manifest
+        try:
+            manifest = read_manifest(args.objective_labels)
+        except (OSError, ValueError, RecursionError):
+            parser.error("Expected a bounded local UTF-8 objective label manifest")
     offsets = None if args.control_offsets_ms is None else tuple(args.control_offsets_ms)
     try:
-        report = inspect_mechanics(args.profile, args.sessions, control_offsets_ms=offsets)
+        report = inspect_mechanics(args.profile, args.sessions, control_offsets_ms=offsets,
+                                   objective_label_targets=args.objective_label_targets, objective_labels=manifest)
     except (OSError, ValueError, sqlite3.Error) as exc:
         parser.error(str(exc))
     print(canonical(report))
