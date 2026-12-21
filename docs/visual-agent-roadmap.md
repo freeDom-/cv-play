@@ -1,5 +1,8 @@
 # Visual agent learning: training-to-gameplay architecture
 
+See [current evidence and the operator retests](status.md#visual-agent-acceptance)
+for what has merged and what remains open. This page describes the targets.
+
 ## Objective and operating contract
 
 The primary product is a visual game-learning agent that first spends time
