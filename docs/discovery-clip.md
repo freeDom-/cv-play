@@ -206,3 +206,43 @@ verification uses the same aggregate limits as pinned raw route verification:
 64 MiB bytes, 48 Mi pixels, 8,192 events and 4,096 frame references. The result
 limit is 64 distinct indexed identities. There are no writes or changes to
 ordinary per-frame candidate output.
+
+### Measure what the ordered frames add over the final screenshot
+
+Add `--compare-screenshot-baseline` to the same pinned-history command.
+It accepts 2–8 ordered frames from any of the three clip input modes. Frames
+must be unambiguously opaque RGB and at least two must differ in decoded
+pixels. The first and last can be identical. This can reveal a transient
+change an endpoint-only screenshot misses, like the away-and-back marker
+in the capture-only fixture described above. The test for this option
+uses separately constructed owned recordings, not a live preview export.
+
+Both arms examine the **same** selected pinned and reverified recordings
+within the **same** snapshot and read budgets, without matching across
+recording boundaries:
+
+- The ordered arm, `historical_candidates`, returns the indexed identity
+  at the end of each exact full contiguous decoded-RGB window.
+- Its `screenshot_baseline` returns the indexed identities with exact
+  decoded-RGB equality to the final supplied screenshot alone, regardless
+  of preceding frames. This is not the ordinary profile-wide perceptual
+  candidate lookup.
+
+Both deduplicate by indexed PNG digest and action-context key. The ordered
+candidate set is a subset of the endpoint set: it can reduce ambiguity,
+leave it unresolved, or eliminate all matches. In the owned regression,
+an A→B→A clip yields one ordered identity versus three endpoint identities
+(origin plus two action contexts); another selected reference that shows
+the same A→B→A under a different context makes the ordered result ambiguous.
+The 64-identity limit applies to either arm; if either exceeds it or has
+an unverifiable match, the whole comparison is refused.
+
+The result is conditional on the supplied frames and references. In the
+recordings, adjacency means consecutive indexed frame references, not
+consecutive frames from a capture device. Offsets and optional recorded
+host-call brackets do not participate. For eligible native Explore
+recordings, review those brackets separately with `temporal-analyze`;
+they cannot align the supplied clip or establish actual delivery.
+No action, effect, freshness, game result, reward, or permission to play
+is established by the comparison. Omit the new flag to keep the existing
+two-different-frame historical report unchanged.
