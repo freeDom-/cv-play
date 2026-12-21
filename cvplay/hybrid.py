@@ -115,7 +115,8 @@ class Reasoner:
 def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                max_age_ms=100, max_actions=32, max_requests=32, cancelled=None,
                expected_capabilities=None, recording=None, objective=None, preview=None,
-               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", turn_region=None, request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None, _route_qualification=None, record_host_call_timing=False, _host_timing_interrupted=None):
+               local_policy=None, max_reasoning_age_ms=None, reasoning_join_timeout=1, status=None, settle_ms=0, model_history=False, stop_on_abstain=False, fallback_after=0, revalidation="exact", turn_region=None, request_window_ms=0, reward_policy=None, live_model=None, native_history=False, reasoning_capture_ms=0, session_mode=None, paired_control_probe=None, _route_qualification=None, record_host_call_timing=False, _host_timing_interrupted=None,
+               _measure_frozen_moving_latency=False):
     """Experimental supervised scheduler. Callback receives only immutable pixels.
 
     Exact fresh-frame and generation checks precede owner-thread dispatch.
@@ -213,6 +214,14 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                 raise ValueError("Invalid offline reward learning scope or budget")
             reward_policy.start()
             local_policy=reward_policy
+        if type(_measure_frozen_moving_latency) is not bool:
+            raise ValueError("Invalid frozen Moving latency selection")
+        if _measure_frozen_moving_latency:
+            from .moving import MovingPuzzle
+            if (type(env) is not MovingPuzzle or reward_policy is None or not reward_policy.frozen or
+                    reward_policy.variant != "mixed-v2" or session_mode != "play"):
+                raise ValueError("Latency sampling requires exact offline frozen Moving Play")
+            telemetry=SessionTelemetry(sample_limit=MAX_TICKS)
         if turn_region is not None:
             from .live_revalidation import turn_bounds, turn_indicator
             turn_region = turn_bounds(turn_region)
@@ -368,7 +377,10 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
             if fallback_active:
                 local=None
             if local_policy is not None and fresh(frame):
-                local = local_policy.propose(frame.observation,caps)
+                if _measure_frozen_moving_latency:
+                    local = telemetry.timed("local_decision",lambda:local_policy.propose(frame.observation,caps))
+                else:
+                    local = local_policy.propose(frame.observation,caps)
                 if local is None:
                     stop = local_policy.reason or "exploration abstained"
                     break
@@ -602,6 +614,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                                     effect = (reward_policy.observe(check.observation,candidate.action,after,outcome) if reward_policy is not None else
                                               local_policy.observe(check.observation,candidate.action,after))
                                     recording.event("visual_effect",step=generation-1,**effect)
+                                if _measure_frozen_moving_latency:
+                                    telemetry.record_duration("completed_tick",tick_start,time.monotonic())
                                 if objective is not None and outcome.reward is None and not outcome.terminal:
                                     proxy = objective.assess(check.observation,after,outcome)
                                     recording.event("objective_diagnostic",step=generation-1,
@@ -656,6 +670,8 @@ def run_hybrid(env, skills, decide, *, seconds=5, interval_ms=30,
                     **({"model_proposal_age_ms":None if not proposal_ages else dict(mean=sum(proposal_ages)/len(proposal_ages),maximum=max(proposal_ages))} if max_reasoning_age_ms is not None else {}),
                     capture_to_dispatch_ms=None if not dispatch_ages else dict(
                         mean=sum(dispatch_ages)/len(dispatch_ages),maximum=max(dispatch_ages)))
+        if _measure_frozen_moving_latency:
+            report["latency_samples_ms"] = telemetry.samples
         return report
     except BaseException as exc:
         primary_error=exc

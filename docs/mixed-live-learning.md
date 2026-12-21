@@ -98,6 +98,67 @@ relocated layouts, not keyboard/modal qualification, screenshot-only native
 Play, a reviewed catalog, or a new dashboard mode.
 
 
+### Frozen Play CPU latency benchmark
+
+Use the unscoped stock snapshot trained by the following fixed recipe on a new,
+disposable profile:
+
+```bash
+cv-play --profile data/moving-latency learn-live-offline --game moving --variant mixed-v2 --authorize --authorize-learning --seconds 10 --episodes 2 --max-actions 48
+cv-play --profile data/moving-latency learn-live-offline --game moving --variant mixed-v2 --authorize --authorize-learning --seconds 10 --episodes 4 --max-actions 64
+cv-play --profile data/moving-latency freeze-moving-offline --output moving-latency.json
+python -m cvplay.frozen_moving_benchmark --snapshot moving-latency.json --expected-sha256 PIN_FROM_FREEZE --authorize
+```
+
+The optional benchmark runs stock frozen Play with the same scheduler, candidate
+selection and exact pre-dispatch revalidation as the ordinary command. Each
+round repeats four fixed layouts in rotated order, with no samples discarded
+for warm-up. It uses a fresh simulator, policy and disposable recording on
+every run, not a new process or a verified cold filesystem cache. It reports
+per-run outcomes based on trusted simulator terminal/reward signals, action
+counts and model/HTTP request counts, and pools host monotonic wall-time
+samples by stage.
+Missing stages (for example after abstention) report zero samples and null
+percentiles, not a time of zero. Percentiles use nearest rank. Runtime metadata
+uses Python's platform ID and pointer width. Machine architecture is null
+where the OS has no `uname` (including Windows); no hostname is queried.
+
+- `local_decision` is the frozen policy's actual proposal call (screen
+  feature extraction and scoped candidate selection). It excludes capture,
+  fresh-frame revalidation, dispatch, and recording I/O.
+- `capture`, `recapture` and `post_capture` are separate calls to the
+  simulator's renderer/PNG observation adapter. `dispatch` measures only the
+  simulator step, not keyboard/mouse or OS input latency.
+- `completed_tick` covers the start of an action-bearing scheduler iteration
+  through its recorded outcome and visual-effect processing. This includes
+  capture, decision, exact revalidation, dispatch and temporary recording
+  overhead, but excludes inter-tick waits. `full_play_call` also includes
+  waits, snapshot reload and verification, simulator setup, trace and cleanup;
+  it excludes interpreter startup, training and export. Timing overhead
+  was not subtracted. Stage percentiles are not additive.
+
+On one Linux x86-64 cloud worker with an AMD EPYC 9V74, Python 3.12.16 and Pillow 12.3.0,
+the snapshot pin was
+`b7553ff00f668f90041db1e763cb0cea0df7c52b6fcfe3aba536bacb4a8ffca0`.
+All 32 runs ended positively in two actions (eight repeats of four layouts);
+there were no stale skips, model requests or HTTP requests.
+
+| Host timing | Samples | p50 (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Initial observation call per tick | 64 | 1.840 | 3.976 |
+| Frozen local decision | 64 | 10.300 | 15.829 |
+| Fresh recapture | 64 | 1.670 | 3.398 |
+| Simulator dispatch | 64 | 0.027 | 0.111 |
+| Post-action observation | 64 | 1.645 | 3.501 |
+| Completed tick | 64 | 17.338 | 27.511 |
+| Full Play call | 32 | 56.542 | 69.699 |
+
+These measurements use a small offline simulator and repeated layouts.
+They are not a CI speed gate or evidence of native capture, input delivery,
+hard real-time pacing, or new-game generalization. The benchmark includes
+ordinary abstentions; a playback error exits nonzero rather than publishing
+a partial aggregate. It does not change or promote the snapshot.
+
 ### Explicit named-appearance extension
 
 The owned MovingPuzzle can also be trained in the separate

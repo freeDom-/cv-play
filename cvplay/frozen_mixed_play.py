@@ -249,7 +249,8 @@ def _no_reasoning(_obs):
     raise AssertionError("Offline frozen playback forbids reasoning")
 
 
-def play(path, expected_digest, *, authorize=False, seed=720000000, moving_domain=None, moving_appearance=None):
+def play(path, expected_digest, *, authorize=False, seed=720000000, moving_domain=None, moving_appearance=None,
+         _measure_latency=False):
     if authorize is not True:
         raise ValueError("Explicit offline frozen Play authorization required")
     if type(seed) is not int or not 0 <= seed < 1000000000:
@@ -278,8 +279,12 @@ def play(path, expected_digest, *, authorize=False, seed=720000000, moving_domai
             raise
         report = run_hybrid(env, (), _no_reasoning, max_requests=0, seconds=10, max_actions=16,
                             max_age_ms=1000, recording=tape, expected_capabilities=CAPS,
-                            reward_policy=policy, session_mode="play")
+                            reward_policy=policy, session_mode="play",
+                            _measure_frozen_moving_latency=_measure_latency)
+        latency = report.pop("latency_samples_ms", None)
         tape.event("session_end", steps=report["actions"], **report)
+        if latency is not None:
+            report["latency_samples_ms"] = latency
         trajectory = _trace(tape, report, CAPS)
         return dict(report, game=GAME, seed=seed, snapshot_sha256=expected_digest, network_authorized=False,
                     initial_frame=trajectory["initial_frame"], trace=trajectory["trace"],
