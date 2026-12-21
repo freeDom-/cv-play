@@ -62,3 +62,7 @@ or make database commits or file edits. Read-only SQLite may still use its
 normal WAL coordination sidecars. Aggregate bounds are 17 sessions, 64 MiB
 of parser bytes, 48 Mi decoded pixels, 8,192 events and 4,096 frame
 references (including repeats), in addition to the per-recording limits.
+
+To compare exact next steps across several separately verified candidates,
+use the [offline frozen route set](discovery-route-set.md). It retains
+contextual preconditions and postconditions and abstains on conflict.
