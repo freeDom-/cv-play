@@ -4,12 +4,14 @@ import time
 
 
 class SessionTelemetry:
-    def __init__(self):
+    def __init__(self, *, sample_limit=0):
         self.captures=Counter()
         self.timings={}
         self.actions=Counter()
         self.rewards=Counter()
         self.effects=Counter()
+        self.sample_limit=sample_limit
+        self.samples={}
 
     def timed(self,kind,fn, *, clock=None, intervals=None):
         clock=time.monotonic if clock is None else clock
@@ -17,22 +19,27 @@ class SessionTelemetry:
         try:
             result=fn()
         except BaseException:
-            self._duration(kind,start,clock())
+            self.record_duration(kind,start,clock())
             raise
         end=clock()
-        self._duration(kind,start,end)
+        self.record_duration(kind,start,end)
         if intervals is not None:
             intervals[kind]=(start,end)
         if kind in ("capture","recapture","post_capture"):
             self.captures[kind]+=1
         return result
 
-    def _duration(self,kind,start,end):
+    def record_duration(self,kind,start,end):
         duration=max(0.,(end-start)*1000)
         row=self.timings.setdefault(kind,[0,0.,0.])
         row[0]+=1
         row[1]+=duration
         row[2]=max(row[2],duration)
+        if self.sample_limit:
+            samples=self.samples.setdefault(kind,[])
+            if len(samples) >= self.sample_limit:
+                raise RuntimeError("Timing sample limit exceeded")
+            samples.append(duration)
 
     def action(self,source,outcome):
         self.actions[source]+=1
