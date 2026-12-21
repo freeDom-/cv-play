@@ -16,7 +16,7 @@ the summary JSON.
 | `--resumed` | Restart the dashboard, reauthorize the same target, re-enable opt-in, then complete a second Explore run. |
 | `--opt-out` | Run a nonempty Explore session with **Remember observed controls** off. |
 | `--after-opt-out` | Re-enable opt-in and complete another Explore run. This gives the first available pre-commit counts after opt-out. |
-| `--interrupted` | Optional: start another opted-in Explore run, and stop it before completion. |
+| `--interrupted` | Optional: start another opted-in Explore run. Stop after observing at least one key tap, but before session completion. |
 | `--after-interrupted` | Optional: opt in again and collect the first available pre-commit counts after interruption. |
 
 On a computer with the checkout or updated package, compare your local
@@ -38,7 +38,10 @@ profile session between each pair of reads, representing the earlier
 opted-in run's commit. The opt-out export does **not** contain its own
 ledger counts. An after-opt-out export is needed to check the resulting
 totals. The interruption comparison starts from the after-opt-out export
-and requires that run to report a fresh commit.
+and requires that run to report a fresh commit. A cancellation before the
+first reported action, or a cancelled export without an action count, is
+inconclusive: the export does not show that the test interrupted active
+exploration.
 
 - `consistent` means the supplied exports report the expected counter
   change under the operator's ordering and same-scope assumptions.

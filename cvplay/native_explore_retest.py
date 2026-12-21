@@ -73,9 +73,14 @@ def _check(before, after, *, opt_out=None, interrupted=None):
             return dict(status="inconsistent", reason="unexpected_intervening_commit_report")
         if opt_out is not None and (mem["opt_in"] or not _clean(mid) or (mid["actions"] or 0) == 0):
             return dict(status="inconclusive", reason="completed_nonempty_opt_out_not_reported")
-        if interrupted is not None and (not mem["opt_in"] or not (
-                mid["state"] == "cancelled" or mid["cancel_requested"] is True or mid["watchdog_stop"] is True)):
-            return dict(status="inconclusive", reason="opted_in_interruption_not_reported")
+        if interrupted is not None:
+            if not mem["opt_in"] or not (
+                    mid["state"] == "cancelled" or mid["cancel_requested"] is True or mid["watchdog_stop"] is True):
+                return dict(status="inconclusive", reason="opted_in_interruption_not_reported")
+            if mid["actions"] is None:
+                return dict(status="inconclusive", reason="interrupted_action_count_unavailable")
+            if mid["actions"] == 0:
+                return dict(status="inconclusive", reason="interrupted_before_reported_action")
     if not after["control_memory"]["opt_in"]:
         return dict(status="inconclusive", reason="later_opted_in_load_not_reported")
     left = [before["control_memory"][k] for k in _COUNTERS[:2]]

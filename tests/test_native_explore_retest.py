@@ -101,6 +101,18 @@ def test_completed_run_needs_positive_evidence_and_interrupted_run_can_have_no_r
     assert checks["post_interruption_prior_counts"]["status"] == "consistent"
 
 
+@pytest.mark.parametrize(("actions", "reason"), [
+    (0, "interrupted_before_reported_action"),
+    (None, "interrupted_action_count_unavailable"),
+])
+def test_interrupt_arm_requires_a_reported_action(actions, reason):
+    runs = scenario()
+    runs["interrupted"].update(actions=actions)
+    runs["interrupted"]["control_memory"].update(observed_tap_keys=None, prior_supported_taps=None)
+    assert retest.compare(runs)["checks"]["post_interruption_prior_counts"] == dict(
+        status="inconclusive", reason=reason)
+
+
 def test_rejects_mixed_exports_and_malformed_counters():
     for field, invalid in (("app_version", "0.25.0"), ("backend", "linux-x11"), ("mode", "model"),
                            ("schema_version", True), ("actions", True), ("state", "running")):
@@ -165,7 +177,13 @@ def test_cli_accepts_export_from_shipped_dashboard_projector(tmp_path):
           prior_eligible_keys:[], session_counts:{w:[2,2]}}}},
       {job:"id", mode:"explore", backend:"windows",controlOptIn:true}, "v0.26.0")
     '''
-    code = projector + "\nconst sample = " + capture + "; console.log(JSON.stringify([sample(0), sample(1)]));"
+    code = projector + "\nconst sample = " + capture + """
+      const precapture = nativeRetestSummary(
+        {id:"id", kind:"native-explore", state:"cancelled", cancel_requested:true,
+         result:{stop:"cancelled before capture",actions:0,native_delivery_verified:false}},
+        {job:"id", mode:"explore", backend:"windows",controlOptIn:true}, "v0.26.0");
+      console.log(JSON.stringify([sample(0), sample(1), precapture]));
+    """
     rows = json.loads(subprocess.check_output(["node", "-e", code], timeout=10))
     first, resumed = tmp_path / "first.json", tmp_path / "resumed.json"
     first.write_text(json.dumps(rows[0]), encoding="utf-8")
@@ -173,3 +191,17 @@ def test_cli_accepts_export_from_shipped_dashboard_projector(tmp_path):
     out = _cli("--first", str(first), "--resumed", str(resumed))
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout)["checks"]["resumed_prior_counts"]["status"] == "consistent"
+
+    assert rows[2]["stop"] == "cancelled before capture" and rows[2]["actions"] == 0
+    runs = scenario()
+    runs["interrupted"] = rows[2]
+    args = []
+    for arm, row in runs.items():
+        path = tmp_path / (arm + ".json")
+        path.write_text(json.dumps(row), encoding="utf-8")
+        args += ["--" + arm.replace("_", "-"), str(path)]
+    out = _cli(*args)
+    assert out.returncode == 0, out.stderr
+    checks = json.loads(out.stdout)["checks"]
+    assert checks["post_interruption_prior_counts"] == dict(
+        status="inconclusive", reason="interrupted_before_reported_action")
