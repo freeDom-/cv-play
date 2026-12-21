@@ -1,6 +1,65 @@
 # Development status
 
-Current milestone: v0.26.0 release PR #217 merged at `a0a5b506dee12999c4c8f0f8ab2699b845a01331` after 133/133 feature and release PR CI jobs; integrated feature CI passed. Final release-merge CI and publication are separate gates. Next primary workstream: persistent visual discovery and model-free strategy ([visual agent roadmap](visual-agent-roadmap.md)); Wayland actual desktop qualification remains separate. Marble Age/Roguelike operator retests and physical display/DPI/focus/stop remain open.
+Latest published release: [v0.26.0](https://github.com/freeDom-/cv-play/releases/tag/v0.26.0)
+([release notes](releases/v0.26.0.md)). The [visual agent roadmap](visual-agent-roadmap.md)
+is the active workstream. Its v0.27–v0.30 targets are not published releases.
+
+## Visual agent acceptance
+
+These are merged development capabilities through [#279](https://github.com/freeDom-/cv-play/pull/279),
+not a release checklist marked complete. Reviewed feature tests, integrated
+main tests, release checks, and publication are separate from game acceptance.
+
+| Roadmap target | Merged capabilities and evidence | Still open |
+| --- | --- | --- |
+| v0.27: persistent discovery | [Native Explore/Learn import and indexed lookup](discovery-evidence.md), [paired retest pack](discovery-paired-retest.md), and [#273](https://github.com/freeDom-/cv-play/pull/273) [Explore export comparison](native-explore-retest-summary.md) for before/after count consistency. | Actual #183 and #184 evidence below. Native Windows/X11 fixtures show only their tested targets, scopes and safety behavior. |
+| v0.28: mechanics and reusable skills | [#278](https://github.com/freeDom-/cv-play/pull/278) [offline operator labels](discovery-mechanics.md#attach-an-operators-visible-objective-label) bind to exact indexed Explore/Learn observations. [#275](https://github.com/freeDom-/cv-play/pull/275) [frozen route sets](discovery-route-set.md) suggest one exact next step and abstain on conflict. [Owned offline MovingPuzzle Play](mixed-live-learning.md#pinned-frozen-play-pilot-the-owned-movingpuzzle-simulator) runs without a model from a pinned snapshot. | A label is a human judgment, not verified reward or delivery. Neither labels nor route proposals authorize Play. Broader learned skill integration and independent end-to-end comparisons remain open. |
+| v0.29: ordered frames and reactive play | [#276](https://github.com/freeDom-/cv-play/pull/276) [ordered clip comparison](discovery-clip.md#measure-what-the-ordered-frames-add-over-the-final-screenshot) narrowed three still-image matches to one with the full sequence in a constructed fixture. [#274](https://github.com/freeDom-/cv-play/pull/274) [MovingPuzzle latency](mixed-live-learning.md#frozen-play-cpu-latency-benchmark) measured 15.829 ms p95 decision time excluding capture and dispatch. [#277](https://github.com/freeDom-/cv-play/pull/277) [clock-driven hurdles](reactive-gameplay.md#paired-clock-driven-hurdle-holdout): hand-authored visible cues reached 6/6 goals versus 2/6 for the fixed-key control. The two simulator studies made zero model or HTTP calls. | These are indexed fixtures or owned simulators, not native-game timing, action-aligned capture, raw-video ingest, learned reactive control or a completed cross-genre evaluation. |
+| v0.30: continual improvement and rollback | [#270](https://github.com/freeDom-/cv-play/pull/270) and [#279](https://github.com/freeDom-/cv-play/pull/279) [pinned MovingPuzzle snapshot comparison](mixed-live-learning.md#compare-two-explicitly-pinned-scoped-snapshots) retained 4/4 stock goals and reached 4/4 newly covered sand goals in the owned simulator. Explicitly choosing the older file and pin reproduced its trajectory. | This is limited to the tested appearance scope. It establishes neither an active strategy registry nor automatic promotion, general transfer, or reliable upgrades across actual game sessions. |
+
+### P0: run the operator retests
+
+Use the [native retest protocol](native-stabilization-retest.md): note the
+exact tested build and use the reviewed checkout for an unreleased feature.
+Run the disposable adapter fixture and start with capture-only preview of the
+intended window. Follow the production
+authorization, freshness, focus and stop checks before sending any input.
+
+1. **[Marble Age #183](https://github.com/freeDom-/cv-play/issues/183)**:
+   In the ordinary dashboard, retest a reversible local menu route with the
+   left-click-only profile, the separately authorized local model/screenshot
+   request, and exact revalidation first. Do not use a test-only veto.
+   Observe arrival and return, not just HTTP success or OS click admission;
+   also check that stopping during a pending request produces no late input.
+   [#272](https://github.com/freeDom-/cv-play/pull/272) reached the board with
+   a test-only guard and advanced three confirmed turns across separate runs;
+   it did not qualify ordinary navigation or sustained play.
+2. **[Roguelike #184](https://github.com/freeDom-/cv-play/issues/184)**:
+   Keep the same original game, keyboard-only profile and capture crop.
+   Complete an opted-in Explore run, restart the dashboard process, then
+   reauthorize and complete another opted-in run. Verify actual movement,
+   matching prior evidence and eligible hints separately. Complete a
+   nonempty opt-out run and use a later opted-in reading to check that it
+   added nothing. Repeat with an opted-in interruption after at least one
+   reported action, then collect a follow-up reading. Keep the
+   [summary downloads](native-explore-retest-summary.md) in order; they
+   cannot prove the restart, scope equality, unchanged per-key contents, or
+   delivery. [Objective labels](discovery-mechanics.md#attach-an-operators-visible-objective-label)
+   are optional for complete indexed Explore/Learn recordings, not for Model
+   Play or sanitized downloads.
+3. **[Windows paired-probe draft #243](https://github.com/freeDom-/cv-play/pull/243)**:
+   Separately qualify the [draft branch's disposable Windows fixture](https://github.com/freeDom-/cv-play/blob/9533727c939bfdac369417c8dd5f1e56038e0ac5/docs/windows-worker-paired-probe.md#interactive-windows-qualification-fixture).
+   Check exactly one fresh authorized tap and the fixture-side down/up and
+   terminal pair record; no authorization must refuse. For the lost-target
+   check, close the original fixture during countdown and keep its original
+   HWND, never substituting another valid window. A generic adapter fixture
+   pass does not qualify this timing probe, and neither fixture qualifies a game.
+
+Keep raw recordings and screenshots private. Report missing evidence as
+unmeasured, not passed or failed. Wayland consent, desktop pixels and input
+remain separate qualification work.
+
+## Historical development notes
 
 Baseline: PR #5 merged into `main` at `89811a0bd9dfc8ead1ae91147ab68f685be11782`; its reviewed PR CI passed. The merged push CI was in progress at the initial check. The checked-out tree matched the merged tree; baseline local regression suite: 91 passed, three Docker tests skipped (no local daemon).
 
