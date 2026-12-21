@@ -119,7 +119,9 @@ per-run outcomes based on trusted simulator terminal/reward signals, action
 counts and model/HTTP request counts, and pools host monotonic wall-time
 samples by stage.
 Missing stages (for example after abstention) report zero samples and null
-percentiles, not a time of zero. Percentiles use nearest rank.
+percentiles, not a time of zero. Percentiles use nearest rank. Runtime metadata
+uses Python's platform ID and pointer width. Machine architecture is null
+where the OS has no `uname` (including Windows); no hostname is queried.
 
 - `local_decision` is the frozen policy's actual proposal call (screen
   feature extraction and scoped candidate selection). It excludes capture,

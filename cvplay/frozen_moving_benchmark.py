@@ -2,8 +2,10 @@
 from argparse import ArgumentParser
 import json
 import math
+import os
 from pathlib import Path
-import platform
+import struct
+import sys
 import time
 
 import PIL
@@ -24,6 +26,15 @@ def _summary(values):
         return round(values[math.ceil(p * len(values)) - 1], 3)
     return dict(samples=len(values), p50=percentile(.5), p95=percentile(.95),
                 maximum=round(values[-1], 3))
+
+
+def _runtime_metadata():
+    # platform.system()/machine() can query a hostname if os.uname is absent.
+    # This offline benchmark reports only local runtime information.
+    uname = getattr(os, "uname", None)
+    return dict(system=sys.platform, machine=uname().machine if uname is not None else None,
+                pointer_bits=struct.calcsize("P") * 8, python=sys.version.split()[0],
+                pillow=PIL.__version__)
 
 
 def benchmark(snapshot, expected_digest, *, authorize=False, rounds=8):
@@ -56,8 +67,7 @@ def benchmark(snapshot, expected_digest, *, authorize=False, rounds=8):
                 http_requests=sum(r["http_requests"] for r in runs), native_desktop=False,
                 reward_authority="trusted_offline_simulator",
                 timing_ms=metrics, clock="host_monotonic_wall", percentile="nearest_rank",
-                runtime=dict(system=platform.system(), machine=platform.machine(),
-                             python=platform.python_version(), pillow=PIL.__version__))
+                runtime=_runtime_metadata())
 
 
 def main():
