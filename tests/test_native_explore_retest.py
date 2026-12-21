@@ -131,7 +131,7 @@ def test_rejects_mixed_exports_and_malformed_counters():
 
 def _cli(*args):
     return subprocess.run([sys.executable, "-B", "-m", "cvplay.native_explore_retest", *args],
-                          capture_output=True, text=True, timeout=15)
+                          capture_output=True, text=True, timeout=60)
 
 
 def test_cli_uses_only_input_exports(tmp_path):
@@ -184,7 +184,11 @@ def test_cli_accepts_export_from_shipped_dashboard_projector(tmp_path):
         {job:"id", mode:"explore", backend:"windows",controlOptIn:true}, "v0.26.0");
       console.log(JSON.stringify([sample(0), sample(1), precapture]));
     """
-    rows = json.loads(subprocess.check_output(["node", "-e", code], timeout=10))
+    # Keep the generated input off the Windows command line and allow
+    # startup on loaded hosted runners without leaving the test unbounded.
+    script_path = tmp_path / "dashboard-retest-projector.cjs"
+    script_path.write_text(code, encoding="utf-8")
+    rows = json.loads(subprocess.check_output(["node", str(script_path)], timeout=60))
     first, resumed = tmp_path / "first.json", tmp_path / "resumed.json"
     first.write_text(json.dumps(rows[0]), encoding="utf-8")
     resumed.write_text(json.dumps(rows[1]), encoding="utf-8")
