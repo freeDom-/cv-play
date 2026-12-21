@@ -1,4 +1,5 @@
-"""Descriptive two-frame historical candidate matching, never action alignment."""
+"""Descriptive ordered historical candidate matching, never action alignment."""
+from collections import deque
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -13,6 +14,7 @@ from .temporal import _time
 
 MAX_REFERENCES = 4
 MAX_MATCHES = 64
+MAX_BASELINE_FRAMES = 8
 
 
 @dataclass(frozen=True)
@@ -21,8 +23,11 @@ class ClipHistory:
 
     raw_recordings_root: Path
     references: tuple[str, ...]
+    compare_screenshot_baseline: bool = False
 
     def __post_init__(self):
+        if type(self.compare_screenshot_baseline) is not bool:
+            raise ValueError("Invalid screenshot baseline selection")
         if not isinstance(self.raw_recordings_root, Path) or type(self.references) is not tuple or not (
                 1 <= len(self.references) <= MAX_REFERENCES):
             raise ValueError("Select a trusted raw sessions tree and 1–4 indexed history references")
@@ -105,10 +110,28 @@ def history_scope(db, session):
     return scope, bound["image_size"]
 
 
+def _matching_candidates(found, match):
+    return dict(
+        status="unique_in_selected_references" if len(found) == 1 else "ambiguous_in_selected_references" if found
+               else "no_match_in_selected_references",
+        candidates=[dict(sha256=exact, context=context) for exact, context in sorted(found)],
+        match=match,
+    )
+
+
 def compare_history(db, scope, history, frames):
-    """Return all matching indexed identities in the explicitly selected occurrences."""
-    if len(frames) != 2 or any(frame is None for frame in frames) or frames[0] == frames[1]:
+    """Match contiguous windows and optionally their same-cohort endpoint baseline."""
+    baseline = history.compare_screenshot_baseline
+    if baseline:
+        if (not 2 <= len(frames) <= MAX_BASELINE_FRAMES or any(frame is None for frame in frames) or
+                all(frame == frames[0] for frame in frames)):
+            raise ValueError("Screenshot baseline comparison needs 2–8 opaque RGB observations with a visible change")
+    elif len(frames) != 2 or any(frame is None for frame in frames) or frames[0] == frames[1]:
         raise ValueError("Historical clip comparison requires two different opaque RGB observations")
+    # Keep only integer labels for raw-frame matches. Equality is on decoded
+    # bytes; equal supplied images (e.g. A→B→A) deliberately share a label.
+    labels = {rgb: ordinal for ordinal, rgb in enumerate(frames, 1)}
+    target = tuple(labels[rgb] for rgb in frames)
     selected = []
     for ref in history.references:
         session, expected = ref.split(":")
@@ -117,7 +140,16 @@ def compare_history(db, scope, history, frames):
             raise ValueError("Pinned history reference has a different discovery scope")
         selected.append((session, raw, bound["game"]))
 
-    found = set()
+    def add_indexed(matches, identity):
+        if identity not in matches:
+            if len(matches) >= MAX_MATCHES:
+                raise ValueError("Historical clip candidate budget exceeded")
+            if not db.execute("""SELECT 1 FROM discovery_state_v1
+                WHERE scope=? AND exact=? AND context=?""", (scope, *identity)).fetchone():
+                raise ValueError("Pinned historical identity is missing from the index")
+            matches.add(identity)
+
+    found, endpoint = set(), set()
     budget = _Budget()
     with pinned_recordings_root(history.raw_recordings_root) as fd:
         for session, raw, game in selected:
@@ -129,11 +161,9 @@ def compare_history(db, scope, history, frames):
                 if not _comparable_png(png) or not _opaque_png(image):
                     raise ValueError("Pinned history observation cannot be compared as opaque RGB")
                 with image.convert("RGB") as color:
-                    rgb = color.tobytes()
-                if rgb == frames[0]:
-                    roles[digest] = 1
-                elif rgb == frames[1]:
-                    roles[digest] = 2
+                    label = labels.get(color.tobytes())
+                if label is not None:
+                    roles[digest] = label
 
             try:
                 observed = read_pinned_recording(fd, session, game, budget, on_frame_png=compare_frame)
@@ -141,22 +171,28 @@ def compare_history(db, scope, history, frames):
                 raise ValueError("Invalid pinned raw history recording") from exc
             if canonical(observed) != raw:
                 raise ValueError("Raw history recording differs from pinned discovery evidence")
-            previous = 0
-            for exact, context in _contexts(observed):
-                current = roles.get(exact, 0)
-                if previous == 1 and current == 2 and (exact, context) not in found:
-                    if not db.execute("""SELECT 1 FROM discovery_state_v1
-                        WHERE scope=? AND exact=? AND context=?""", (scope, exact, context)).fetchone():
-                        raise ValueError("Pinned historical identity is missing from the index")
-                    found.add((exact, context))
-                    if len(found) > MAX_MATCHES:
-                        raise ValueError("Historical clip candidate budget exceeded")
-                previous = current
-    return dict(
-        status="unique_in_selected_references" if len(found) == 1 else "ambiguous_in_selected_references" if found
-               else "no_match_in_selected_references",
-        candidates=[dict(sha256=exact, context=context) for exact, context in sorted(found)],
-        reference_count=len(selected), raw_references_checked=True, match="adjacent_exact_decoded_rgb",
+            window = deque(maxlen=len(target))  # never cross a recording boundary
+            for identity in _contexts(observed):
+                current = roles.get(identity[0], 0)
+                window.append(current)  # 0 preserves unmatched frames as gaps
+                if current != target[-1]:
+                    continue
+                if baseline:
+                    add_indexed(endpoint, identity)
+                if tuple(window) == target:
+                    # In baseline mode this subset has already been checked
+                    # against the index and its own maximum is the same.
+                    if baseline:
+                        found.add(identity)
+                    else:
+                        add_indexed(found, identity)
+    report = dict(
+        _matching_candidates(found, "contiguous_exact_decoded_rgb" if baseline else "adjacent_exact_decoded_rgb"),
+        reference_count=len(selected), raw_references_checked=True,
         authority="descriptive_only", globally_exhaustive=False, capture_verified=False,
         freshness_verified=False, action_alignment=False,
     )
+    if baseline:
+        report.update(observation_count=len(frames),
+                      screenshot_baseline=_matching_candidates(endpoint, "endpoint_exact_decoded_rgb"))
+    return report

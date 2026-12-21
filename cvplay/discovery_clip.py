@@ -201,8 +201,13 @@ def _replay_samples(root, session, source, timed, count, frames, history):
     rows = []
     history_report, observed_rgb = None, []
     if history is not None:
-        from .discovery_clip_history import ClipHistory, compare_history, history_scope
-        if type(history) is not ClipHistory or count != 2:
+        from .discovery_clip_history import MAX_BASELINE_FRAMES, ClipHistory, compare_history, history_scope
+        if type(history) is not ClipHistory:
+            raise ValueError("Invalid historical clip selection")
+        if history.compare_screenshot_baseline:
+            if not 2 <= count <= MAX_BASELINE_FRAMES:
+                raise ValueError("Screenshot baseline comparison requires 2–8 ordered frames")
+        elif count != 2:
             raise ValueError("Historical clip comparison requires exactly two ordered frames")
     with closing(_connect(root)) as db:
         db.execute("PRAGMA query_only=ON")
@@ -263,6 +268,8 @@ def main(argv=None):
                         help="include a pinned indexed source for optional two-frame historical comparison (1–4)")
     parser.add_argument("--raw-recordings-root", type=Path,
                         help="separately trusted raw sessions tree for historical comparison only")
+    parser.add_argument("--compare-screenshot-baseline", action="store_true",
+                        help="compare 2–8 ordered frames with the final screenshot in the same pinned references")
     parser.add_argument("input", type=Path, help="PNG manifest, animated PNG, or numbered PNG directory")
     args = parser.parse_args(argv)
     try:
@@ -273,9 +280,11 @@ def main(argv=None):
         else:
             replay = replay_clip
         options = {}
-        if args.history_reference is not None or args.raw_recordings_root is not None:
+        if (args.history_reference is not None or args.raw_recordings_root is not None or
+                args.compare_screenshot_baseline):
             from .discovery_clip_history import ClipHistory
-            options["history"] = ClipHistory(args.raw_recordings_root, tuple(args.history_reference or ()))
+            options["history"] = ClipHistory(args.raw_recordings_root, tuple(args.history_reference or ()),
+                                             compare_screenshot_baseline=args.compare_screenshot_baseline)
         report = replay(args.profile, args.session, args.input, **options)
     except (OSError, ValueError, sqlite3.Error) as exc:
         parser.error(str(exc))

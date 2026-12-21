@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import ExitStack, closing
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -81,8 +81,9 @@ def owned(tmp_path):
 def _input(path, frames, mode="manifest", times=None):
     path.mkdir()
     if mode == "apng":
-        with Image.open(BytesIO(frames[0])) as a, Image.open(BytesIO(frames[1])) as b:
-            a.save(path/"clip.png", save_all=True, append_images=[b], duration=70, loop=0, disposal=0, blend=0)
+        with ExitStack() as files:
+            first, *rest = [files.enter_context(Image.open(BytesIO(png))) for png in frames]
+            first.save(path/"clip.png", save_all=True, append_images=rest, duration=70, loop=0, disposal=0, blend=0)
         return path/"clip.png"
     samples = []
     for i, png in enumerate(frames):
@@ -273,3 +274,148 @@ def test_malformed_pinned_history_returns_cli_error_without_partial_output(owned
     assert result.returncode==2 and not result.stdout and "Traceback" not in result.stderr
     message = "Missing or oversized pinned history evidence" if kind=="oversized" else "Invalid pinned history evidence"
     assert message in result.stderr
+
+
+def _excursion(profile, colors, action, *, host_timing=False):
+    """Own the recorded frames; no game, desktop capture, or dispatch."""
+    from cvplay.host_call_timing import CLOCK
+
+    start = fixture._screen(0)
+    frames = [start, *(Observation.from_image(Image.new("RGB", fixture._SIZE, c)) for c in colors), start]
+    rec = Recording(profile)
+    geo = dict(geometry=fixture._GEOMETRY)
+    rec.event("session_context", environment=fixture._EVIDENCE_FORMAT_ENV, mode="explore")
+    optional = dict(host_call_clock=CLOCK, seconds=2) if host_timing else {}
+    rec.event("configuration", mode="hybrid", session_mode="explore",
+              action_capabilities=fixture._CAPS.describe(), **optional)
+    rec.event("initial_observation", frame=rec.frame(start), **geo)
+    rec.event("action_request", step=0, key=action.key, action=action_dict(action),
+              before=rec.frame(start), **geo)
+    optional = dict(host_call_intervals_us=dict(recapture=[100, 200], dispatch=[300, 400],
+                                               post_capture=[500, 600])) if host_timing else {}
+    rec.event("action_result", step=0, after=rec.frame(frames[1]), terminal=False, **geo, **optional)
+    for remaining in frames[2:]:
+        rec.event("temporal_sample", step=0, frame=rec.frame(remaining), **geo)
+    optional = dict(host_call_timing_eligible=True, watchdog_stop=False) if host_timing else {}
+    rec.event("session_end", steps=1, stop="action budget", terminal=False, **optional)
+    assert import_recording(profile, rec.id, fixture._GAME)["status"] == "imported"
+    pin = index_session(profile, rec.id)["evidence_sha256"]
+    return rec.id, f"{rec.id}:{pin}", tuple(view.png for view in frames)
+
+
+@pytest.fixture
+def excursions(tmp_path):
+    if not clip._SECURE_OPEN:
+        pytest.skip("Requires descriptor-relative no-follow opens")
+    profile = tmp_path / "profile"
+    Profile(profile).bind_environment(fixture._EVIDENCE_FORMAT_ENV)
+    a = _excursion(profile, ("red",), fixture._TAP, host_timing=True)
+    b = _excursion(profile, ("orange",), fixture._IDLE)
+    conflict = _excursion(profile, ("red",), fixture._IDLE)
+    return profile, a, b, conflict
+
+
+def _baseline_cli(profile, selector, path, *refs, mode=None, flag=True):
+    cmd = [sys.executable, "-m", "cvplay.discovery_clip", "--profile", str(profile), "--session", selector]
+    if flag:
+        cmd.append("--compare-screenshot-baseline")
+    if mode is not None:
+        cmd.append(mode)
+    if refs:
+        cmd.extend(("--raw-recordings-root", str(profile / "sessions")))
+    for ref in refs:
+        cmd.extend(("--history-reference", ref))
+    return subprocess.run([*cmd, str(path)], capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize("mode", ["manifest", "numbered", "apng"])
+def test_public_baseline_reports_transient_recovery_missed_by_the_endpoint(excursions, tmp_path, mode):
+    from cvplay.temporal import analyze_temporal
+
+    if mode == "numbered" and not clip._SECURE_SCAN:
+        pytest.skip("Requires descriptor-relative scan")
+    p, red, orange, _ = excursions
+    db = p / "knowledge.sqlite3"
+    before = db.read_bytes()
+    path = _input(tmp_path / "ordered", red[2], mode, times=[0, 100, 220] if mode == "manifest" else None)
+    arg = {"manifest": None, "numbered": "--numbered-frames", "apng": "--apng"}[mode]
+    result = _baseline_cli(p, red[0], path, red[1], orange[1], mode=arg)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    context = report.pop("historical_candidates")
+    endpoint = context["screenshot_baseline"]
+    assert context["status"] == "unique_in_selected_references"
+    assert context["match"] == "contiguous_exact_decoded_rgb"
+    assert context["reference_count"] == 2 and context["observation_count"] == 3
+    assert endpoint["status"] == "ambiguous_in_selected_references"
+    assert endpoint["match"] == "endpoint_exact_decoded_rgb"
+    assert len(endpoint["candidates"]) == 3  # original frame, plus both action contexts
+    assert context["candidates"][0] in endpoint["candidates"]
+    assert context["candidates"][0]["sha256"] == sha256(red[2][0]).hexdigest()
+    assert report["samples"][0]["sha256"] == report["samples"][2]["sha256"]
+    assert [row["change_from_previous"]["decoded_rgb_changed"] for row in report["samples"][1:]] == [True, True]
+    assert not any(context[k] for k in ("globally_exhaustive", "capture_verified", "freshness_verified",
+                                        "action_alignment"))
+    assert not any(report[k] for k in ("capture_verified", "action_alignment", "dispatch_authority",
+                                      "reward_inferred", "causal", "promotion"))
+    vanilla = _baseline_cli(p, red[0], path, mode=arg, flag=False)
+    assert vanilla.returncode == 0
+    assert json.loads(vanilla.stdout) == report
+    # Valid host-call metadata is reported only by the separate analyzer.
+    temporal = analyze_temporal(p, red[0])
+    assert temporal["host_call_timing"]["timed_transitions"] == 1
+    assert "host_call_timing" not in report and "host_call_timing" not in context
+    assert db.read_bytes() == before
+
+
+def test_public_baseline_refuses_to_guess_when_order_or_context_is_missing(excursions, tmp_path):
+    p, red, orange, conflict = excursions
+    start, flash, end = red[2]
+    ordered = _input(tmp_path / "ambiguous", (start, flash, end))
+    result = _baseline_cli(p, red[0], ordered, red[1], orange[1], conflict[1])
+    assert result.returncode == 0, result.stderr
+    ambiguous = json.loads(result.stdout)["historical_candidates"]
+    assert ambiguous["status"] == "ambiguous_in_selected_references"
+    assert len(ambiguous["candidates"]) == 2
+    orange_flash = orange[2][1]
+    four = _excursion(p, ("red", "orange"), fixture._TAP)
+    for name, sequence, refs in (
+        ("reordered", (flash, start, end), (red[1], orange[1])),
+        ("cross-recording", (flash, end, start, start, orange_flash, end), (red[1], orange[1])),
+        ("omitted-intermediate", (start, orange_flash, end), (red[1], four[1])),
+    ):
+        # The supplied result still ends on the known same RGB screenshot,
+        # but these whole ordered windows occur in neither selected recording.
+        path = _input(tmp_path / name, sequence)
+        result = _baseline_cli(p, red[0], path, *refs)
+        assert result.returncode == 0, result.stderr
+        row = json.loads(result.stdout)["historical_candidates"]
+        assert row["status"] == "no_match_in_selected_references"
+        assert not row["candidates"]
+        assert row["screenshot_baseline"]["status"] == "ambiguous_in_selected_references"
+    path = _input(tmp_path / "unknown", (start, flash, orange_flash))
+    result = _baseline_cli(p, red[0], path, red[1])
+    assert result.returncode == 0, result.stderr
+    row = json.loads(result.stdout)["historical_candidates"]
+    assert row["status"] == row["screenshot_baseline"]["status"] == "no_match_in_selected_references"
+
+
+def test_public_baseline_requires_pinned_inputs_changes_and_frame_budget(excursions, tmp_path, monkeypatch):
+    from cvplay import discovery_clip_history
+
+    p, red, orange, _ = excursions
+    start, flash, end = red[2]
+    for name, frames in (("flat", (start, _reencode(end))), ("many", (start, flash, end) * 3),
+                         ("single", (start,)), ("transparent", (start, _reencode(flash, alpha=True), end))):
+        path = _input(tmp_path / name, frames)
+        result = _baseline_cli(p, red[0], path, red[1], orange[1])
+        assert result.returncode == 2 and not result.stdout
+    path = _input(tmp_path / "good", red[2])
+    for refs in ((), (red[0]+":"+"0"*64, orange[1])):
+        result = _baseline_cli(p, red[0], path, *refs)
+        assert result.returncode == 2 and not result.stdout
+    # No partial report if the screenshot arm alone is over budget.
+    monkeypatch.setattr(discovery_clip_history, "MAX_MATCHES", 2)
+    selection = ClipHistory(p / "sessions", (red[1], orange[1]), compare_screenshot_baseline=True)
+    with pytest.raises(ValueError, match="candidate budget"):
+        clip.replay_clip(p, red[0], path, history=selection)
