@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import time
 
+import PIL
 from PIL import Image
 import pytest
 
@@ -90,6 +92,80 @@ def test_fresh_frozen_cli_plays_owned_fixture_without_a_profile_or_model(trained
         assert all(r["before"] not in train_before for r in trace)
         assert trace[-1]["after"] == expected_goal
     assert sha256(artifact.read_bytes()).hexdigest() == digest and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("without_uname", [False, True], ids=("native_metadata", "without_uname"))
+def test_benchmark_uses_real_frozen_play_with_disjoint_stage_metrics(trained, tmp_path, without_uname):
+    artifact, digest, _ = trained
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(SOURCE), os.environ.get("PYTHONPATH", ""))),
+               PYTHONDONTWRITEBYTECODE="1")
+    script = OFFLINE.replace("from cvplay.cli import main", "from cvplay.frozen_moving_benchmark import main")
+    if without_uname:
+        # Windows has no os.uname. Exercise that branch under the same strict
+        # socket audit on every CI host, not only on the Windows runners.
+        script = script.replace(
+            "\nmain()", "\nimport importlib, os, platform\n"
+            "if hasattr(os, 'uname'):\n    del os.uname\n"
+            "importlib.reload(platform)  # Do not let an earlier uname cache hide a lookup.\nmain()"
+        )
+    result = subprocess.run(
+        [sys.executable, "-c", script, "--snapshot", str(artifact), "--expected-sha256", digest,
+         "--rounds", "1", "--authorize"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["snapshot_sha256"] == digest
+    assert report["positive_terminal_runs"] == 4 and len(report["runs"]) == 4
+    assert report["model_requests"] == report["http_requests"] == 0
+    assert not report["native_desktop"]
+    assert report["reward_authority"] == "trusted_offline_simulator"
+    machine = os.uname().machine if not without_uname and hasattr(os, "uname") else None
+    assert report["runtime"] == dict(system=sys.platform, machine=machine,
+                                     pointer_bits=struct.calcsize("P") * 8,
+                                     python=sys.version.split()[0], pillow=PIL.__version__)
+    counts = {name: row["samples"] for name, row in report["timing_ms"].items()}
+    assert counts == dict(capture=8, local_decision=8, recapture=8, dispatch=8, post_capture=8,
+                          completed_tick=8, full_play_call=4)
+    for row in report["timing_ms"].values():
+        assert 0 <= row["p50"] <= row["p95"] <= row["maximum"]
+    assert sha256(artifact.read_bytes()).hexdigest() == digest and not list(tmp_path.iterdir())
+
+    # Each complete actual tick contains its own decision and all four adapter
+    # spans, without adding one stage to another in the timing output.
+    from cvplay.frozen_moving_benchmark import SEEDS
+    row = frozen.play(artifact, digest, authorize=True, seed=SEEDS[0], _measure_latency=True)
+    samples = row["latency_samples_ms"]
+    actual = [samples[k] for k in ("capture", "local_decision", "recapture", "dispatch", "post_capture")]
+    for total, *parts in zip(samples["completed_tick"], *actual, strict=True):
+        assert total >= sum(parts)
+
+    # The instrumentation is absent from the ordinary report.
+    ordinary = frozen.play(artifact, digest, authorize=True, seed=SEEDS[0])
+    assert ordinary["trace"] == row["trace"]
+    assert "latency_samples_ms" not in ordinary
+    assert "local_decision" not in ordinary["session_telemetry"]["timings_ms"]
+
+
+def test_benchmark_reports_abstention_without_inventing_dispatch_samples(trained, tmp_path):
+    from cvplay.frozen_moving_benchmark import benchmark, MAX_ROUNDS
+    artifact, digest, _ = trained
+    with pytest.raises(ValueError, match="authorization"):
+        benchmark(artifact, digest)
+    with pytest.raises(ValueError, match="Rounds"):
+        benchmark(artifact, digest, authorize=True, rounds=MAX_ROUNDS+1)
+    scope = json.loads(artifact.read_bytes())
+    scope["rows"] = [row for row in scope["rows"] if json.loads(row[0])["previous_positive"] == "click"]
+    incomplete = tmp_path / "partial.json"
+    incomplete.write_bytes(canonical(scope).encode())
+    pin = sha256(incomplete.read_bytes()).hexdigest()
+    report = benchmark(incomplete, pin, rounds=1, authorize=True)
+    assert report["positive_terminal_runs"] == 0
+    assert all(r["actions"] == 0 and not r["terminal"] and r["stop"] == "no qualified mixed rule"
+               for r in report["runs"])
+    for stage in ("capture", "local_decision", "full_play_call"):
+        assert report["timing_ms"][stage]["samples"] == 4
+    for stage in ("recapture", "dispatch", "post_capture", "completed_tick"):
+        assert report["timing_ms"][stage] == dict(samples=0, p50=None, p95=None, maximum=None)
 
 
 def test_independent_authorization_and_unknown_before_input(trained, tmp_path):

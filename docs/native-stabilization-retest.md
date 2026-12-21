@@ -24,6 +24,10 @@ Stop once with a request pending; confirm no late input. Never disable fresh rec
 
 Use the original keyboard-only profile and the same capture scope for all sessions. Authorize only w,a,s,d,space, use supervised visual exploration, 30 seconds, 150 ms settling. Inspect saved control observations before the first run; record matching and total sessions, counts and eligible keys. Opt in separately for each run. Allow a complete bounded session to finish without Stop, focus loss or F12. Check persistence status (committed, skipped, capacity or failed), per-key changed/trial counts, and unknown reward. Inspect again. Restart the dashboard and repeat using the same profile and crop. Expect matching prior session counts and, after repeated qualifying changes, eligible hints and prior-supported taps. Hints are a soft ranking preference, not guaranteed selection. Run once with opt-in disabled; ledger counts must not change. Test cancellation separately; interrupted sessions must not commit. Capture-scope changes intentionally produce distinct ledgers. A key requires at least two trials and at least two thirds changed observations to qualify as a hint.
 
+Use the [offline Explore summary comparison](native-explore-retest-summary.md)
+to check prior session count changes across the ordered downloads. Verify
+restart, exact profile/crop and actual in-game behavior separately.
+
 ## 4. Automated native testability
 
 On a Linux machine with Xvfb and xauth, install `python -m pip install -e '.[dev,x11]'`. Run only on a disposable X server:
